@@ -6,7 +6,10 @@
  *  - le coût d'un relevé de jetons (tarif lot = moitié prix) ;
  *  - controlePlafonds aux bornes (égal au plafond = accepté, au-dessus = refusé avec motif) ;
  *  - le vrai chemin d'envoi (routes.js → soumettreAnalyse) avec une base factice dont la
- *    consommation du mois est piégée : au-dessus du plafond, AUCUN lot n'est soumis.
+ *    consommation du mois est piégée : au-dessus du plafond, AUCUN lot n'est soumis ;
+ *  - l'estimation d'un PDF numérisé se fait PAR PAGE, jamais au poids (constat DG du 01/12/2026 :
+ *    deux scans de 47 pages estimés 6,58 USD et refusés, 87 et 43 versions refusées en boucle) ;
+ *  - une étude refusée porte la clé de son refus et le tick ne la relance pas tant que rien n'a changé.
  * Nécessite les dépendances de l'API (cd api && npm ci). Lancer : node test/etude-plafonds.test.js
  * ========================================================================= */
 'use strict';
@@ -33,6 +36,40 @@ var r2 = M.controlePlafonds(2, 38.5, P);
 check('mois à 38,50 USD + 2 > 40 : refusée, motif nommé', r2.ok === false && /plafond du mois atteint : 38\.50 \+ 2\.00 USD dépasse 40 USD/.test(r2.motif), r2.motif);
 check('coût non estimable : refusé', M.controlePlafonds(null, 0, P).ok === false);
 
+console.log("\n=== Estimation d'un PDF numérisé : par page, jamais au poids (01/12/2026) ===");
+/* Fixture = AO 44/2026 tel que refusé en prod : CPS 24 pages / 909 668 octets, RC 23 pages / 889 546 octets, opus, lot. */
+var scans = [{ origine: 'dce', fichier: 'CPS.pdf', pages_total: 24, octets: Buffer.alloc(909668, 1) }, { origine: 'dce', fichier: 'RC.pdf', pages_total: 23, octets: Buffer.alloc(889546, 1) }];
+var reqOcr = scans.map(function (d, i) { return CL.requeteOcr(d, i, 'claude-opus-5-5'); });
+var estOcr = M.estimerCout(CL.caracteresEnvoyes(reqOcr), CL.sortieMax(reqOcr), 'claude-opus-5-5', true);
+check('47 pages scannées (1,8 Mo) : estimation sous le plafond de 3 USD (était 6,58 USD au poids)', estOcr > 0 && estOcr <= 3, estOcr);
+check('entrée estimée = pages × ' + CL.JETONS_PAGE_PDF + ' jetons (×1,7 caractères), pas le poids du fichier', Math.abs(CL.caracteresEnvoyes(reqOcr) - (Math.round(24 * CL.JETONS_PAGE_PDF * 1.7) + Math.round(23 * CL.JETONS_PAGE_PDF * 1.7) + 2 * CL.CONSIGNE_OCR.length + 2 * CL.SYSTEME.length)) <= 2, CL.caracteresEnvoyes(reqOcr));
+var lourd = CL.requeteOcr({ origine: 'dce', fichier: 'CPS.pdf', pages_total: 15, octets: Buffer.alloc(6805088, 1) }, 0, 'claude-opus-5-5');
+var leger = CL.requeteOcr({ origine: 'dce', fichier: 'AE.pdf', pages_total: 2, octets: Buffer.alloc(776080, 1) }, 1, 'claude-opus-5-5');
+check('15 pages de 6,8 Mo coûtent 7,5 fois 2 pages de 0,8 Mo (le poids ne compte pas)', Math.abs(CL.caracteresEnvoyes([lourd]) - CL.SYSTEME.length - CL.CONSIGNE_OCR.length) / (CL.caracteresEnvoyes([leger]) - CL.SYSTEME.length - CL.CONSIGNE_OCR.length) === 7.5);
+check('sortie bornée par les pages : 2 p → 8 000, 15 p → 60 000, 24 p → 64 000 (plafond de l\'API)', leger.params.max_tokens === 8000 && lourd.params.max_tokens === 60000 && reqOcr[0].params.max_tokens === 64000, [leger.params.max_tokens, lourd.params.max_tokens, reqOcr[0].params.max_tokens].join(' '));
+check('pages inconnues : estimées à 100 Ko la page (borne haute)', CL.requeteOcr({ origine: 'dce', fichier: 'x.pdf', octets: Buffer.alloc(250000, 1) }, 0).pages === 3 && CL.pagesEstimees(1) === 1);
+check('ce qui part à l\'API ne porte que custom_id et params (le champ pages reste chez nous)', CL.requetesPourLot(reqOcr).every(function (r) { return Object.keys(r).sort().join(',') === 'custom_id,params'; }) && CL.requetesPourLot(reqOcr)[0].params === reqOcr[0].params);
+
+console.log("\n=== Clé du refus et anti-boucle du tick ===");
+var PR = { modele: 'claude-opus-5-5', plafond_etude_usd: 3, plafond_mois_usd: 40 };
+var cle = M.cleRefus(PR, '2026-12', CL.VERSION_ESTIMATION);
+check('la clé nomme mois, modèle, plafonds et méthode d\'estimation', cle === '2026-12|claude-opus-5-5|3|40|' + CL.VERSION_ESTIMATION, cle);
+check('un plafond relevé, un autre mois ou une autre méthode changent la clé', M.cleRefus({ modele: 'claude-opus-5-5', plafond_etude_usd: 5, plafond_mois_usd: 40 }, '2026-12', CL.VERSION_ESTIMATION) !== cle && M.cleRefus(PR, '2027-01', CL.VERSION_ESTIMATION) !== cle && M.cleRefus(PR, '2026-12', 'autre') !== cle);
+var DCE1 = 'dce/a.zip';
+var refusMemeCle = { version: 87, statut: 'refusee', dce: { blob: DCE1 }, refus: { cle: cle } };
+var refusAncien = { version: 86, statut: 'refusee', dce: { blob: DCE1 } };
+var m1 = M.motifDejaEtudie([refusMemeCle, refusAncien], DCE1, cle);
+check('refusée pour la même clé : NON relancée, motif nommé', /refusée \(version 87\) pour ces plafonds/.test(m1), m1);
+check('refusée sans clé (ancienne méthode) : relancée une fois', M.motifDejaEtudie([refusAncien], DCE1, cle) === null);
+check('refusée pour une autre clé (plafond relevé) : relancée', M.motifDejaEtudie([{ version: 1, statut: 'refusee', dce: { blob: DCE1 }, refus: { cle: 'x' } }], DCE1, cle) === null);
+check('refusée sur un AUTRE DCE : relancée sur le nouveau', M.motifDejaEtudie([refusMemeCle], 'dce/b.zip', cle) === null);
+check('étude prête sur ce DCE : jamais relancée', /déjà étudié sur ce DCE \(version 2, prete\)/.test(M.motifDejaEtudie([{ version: 2, statut: 'prete', dce: { blob: DCE1 } }, refusMemeCle], DCE1, 'autre')));
+check('en cours (ocr_en_cours) : jamais relancée', M.motifDejaEtudie([{ version: 1, statut: 'ocr_en_cours', dce: { blob: DCE1 } }], DCE1, cle) !== null);
+var ech = function (v) { return { version: v, statut: 'echec', dce: { blob: DCE1 } }; };
+check('2 échecs : relancée ; 3 échecs : arrêt, motif nommé', M.motifDejaEtudie([ech(1), ech(2)], DCE1, cle) === null && /3 échecs sur ce DCE/.test(M.motifDejaEtudie([ech(1), ech(2), ech(3)], DCE1, cle)));
+check('aucune étude : à lancer', M.motifDejaEtudie([], DCE1, cle) === null);
+check('eligiblePreEtude reprend le motif du refus tel quel', M.eligiblePreEtude({ dce_status: 'ready', dce_blob_name: DCE1, score: 70 }, PR, m1).motif === m1);
+
 console.log("\n=== Chemin réel d'envoi : un plafond atteint ne soumet rien ===");
 var soumis = 0;
 CL.soumettre = function () { soumis++; return Promise.resolve({ id: 'msgbatch_fixture' }); };
@@ -47,6 +84,20 @@ R._interne.soumettreAnalyse(base(params.plafond_mois_usd), eRefus, textes, param
   var eOk = { id: 'etude_fixture_v2', type: 'complete', type_ao: 'travaux', cout_usd: 0, journal: [] };
   return R._interne.soumettreAnalyse(base(0), eOk, textes, params).then(function () {
     check('mois vide : lot soumis, estimation conservée sur l\'étude', soumis === 1 && eOk.statut === 'analyse_en_cours' && eOk.estimation_usd > 0, eOk.statut + ' ' + eOk.estimation_usd);
-    fin();
+    console.log("\n=== Chemin réel OCR : les 47 pages de l'AO 44/2026 partent, un plafond serré refuse AVEC sa clé ===");
+    var docsOcr = scans.map(function (d) { return { fichier: d.fichier, classe: 'cps', lecture: 'ocr', pages_total: d.pages_total, octets: d.octets }; });
+    var eOcr = { id: 'etude_fixture_v3', type: 'pre', type_ao: 'travaux', cout_usd: 0, journal: [] };
+    return R._interne.soumettreOcr(base(0), eOcr, docsOcr, params).then(function () {
+      check('OCR soumis (1 lot), 47 pages comptées, estimation posée sur l\'étude', soumis === 2 && eOcr.statut === 'ocr_en_cours' && eOcr.ocr_pages === 47 && eOcr.estimation_usd > 0 && eOcr.estimation_usd <= 3, eOcr.statut + ' ' + eOcr.ocr_pages + ' ' + eOcr.estimation_usd);
+      check('libellé : fichiers, pages et estimation', /2 fichier\(s\) numérisé\(s\), 47 page\(s\)/.test(eOcr.statut_libelle), eOcr.statut_libelle);
+      var serre = Object.assign({}, params, { plafond_etude_usd: 1 });
+      var eRef = { id: 'etude_fixture_v4', type: 'pre', type_ao: 'travaux', cout_usd: 0, journal: [] };
+      return R._interne.soumettreOcr(base(0), eRef, docsOcr, serre).then(function () {
+        check('plafond à 1 USD : refusée, rien soumis, motif « OCR non envoyé »', soumis === 2 && eRef.statut === 'refusee' && /^OCR non envoyé : coût estimé/.test(eRef.statut_libelle), eRef.statut_libelle);
+        check('le refus porte sa clé (celle du tick) et le tick ne relance pas cette étude', eRef.refus && eRef.refus.cle === R._interne.cleRefusCourante(serre) && M.motifDejaEtudie([Object.assign({ version: 4, dce: { blob: DCE1 } }, eRef)], DCE1, R._interne.cleRefusCourante(serre)) !== null, JSON.stringify(eRef.refus));
+        check('plafond relevé à 3 USD : la clé change, le tick relance', M.motifDejaEtudie([Object.assign({ version: 4, dce: { blob: DCE1 } }, eRef)], DCE1, R._interne.cleRefusCourante(params)) === null);
+        fin();
+      });
+    });
   });
 }).catch(function (e) { check("chemin d'envoi exécuté", false, e.stack); fin(); });

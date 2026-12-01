@@ -600,8 +600,32 @@
     if (veille.dce_status !== 'ready' || !veille.dce_blob_name) return { ok: false, motif: 'DCE non téléchargé' };
     if (veille.statut === 'no_go') return { ok: false, motif: 'AO classé « no go »' };
     if (!(Number(veille.score) >= seuil)) return { ok: false, motif: 'score ' + (veille.score == null ? 'inconnu' : veille.score) + ' sous le seuil ' + seuil };
-    if (dejaEtudie) return { ok: false, motif: 'déjà étudié sur ce DCE' };
+    if (dejaEtudie) return { ok: false, motif: typeof dejaEtudie === 'string' ? dejaEtudie : 'déjà étudié sur ce DCE' };
     return { ok: true, motif: 'score ' + veille.score + ' au-dessus du seuil ' + seuil };
+  }
+  /* Clé d'un refus : une étude refusée n'est relancée automatiquement que si l'un de ces termes change
+   * (mois, modèle, plafonds, méthode d'estimation) ou si le DCE change. Constat DG du 01/12/2026 : sans cette
+   * clé, le tick relançait la pré-étude à chaque passage (87 versions refusées sur un même AO). */
+  function cleRefus(params, mois, versionEstimation) {
+    params = params || {};
+    return [mois || '', params.modele || '', params.plafond_etude_usd == null ? 3 : params.plafond_etude_usd,
+      params.plafond_mois_usd == null ? 40 : params.plafond_mois_usd, versionEstimation || ''].join('|');
+  }
+  /* Motif pour ne PAS relancer la pré-étude sur ce DCE (null = à lancer). etudes : versions de l'AO, toutes. */
+  function motifDejaEtudie(etudes, dceBlob, cle) {
+    var memes = (etudes || []).filter(function (e) { return !e.dce || !dceBlob || e.dce.blob === dceBlob; });
+    var i, e, echecs = 0;
+    for (i = 0; i < memes.length; i++) {
+      e = memes[i];
+      if (e.statut !== 'echec' && e.statut !== 'refusee') return 'déjà étudié sur ce DCE (version ' + e.version + ', ' + e.statut + ')';
+    }
+    for (i = 0; i < memes.length; i++) {
+      e = memes[i];
+      if (e.statut === 'refusee' && e.refus && e.refus.cle === cle) return 'refusée (version ' + e.version + ') pour ces plafonds : relancer à la main ou relever le plafond';
+      if (e.statut === 'echec') echecs++;
+    }
+    if (echecs >= 3) return echecs + ' échecs sur ce DCE : relancer à la main';
+    return null;
   }
   /* Tarifs USD par million de jetons (docs.claude.com, relus le 01/11/2026) ; traitement par lot = moitié prix. */
   var TARIFS = {
@@ -642,6 +666,7 @@
     versionCourante: versionCourante, etatPieceCoffre: etatPieceCoffre, alertesCoffre: alertesCoffre,
     originePiece: originePiece, ligneDossier: ligneDossier, compteursDossier: compteursDossier,
     lireBordereauFeuilles: lireBordereauFeuilles, choisirFeuilles: choisirFeuilles, chercherPA: chercherPA, prixVente: prixVente, totauxBordereau: totauxBordereau,
-    eligiblePreEtude: eligiblePreEtude, coutUsd: coutUsd, estimerCout: estimerCout, controlePlafonds: controlePlafonds
+    eligiblePreEtude: eligiblePreEtude, cleRefus: cleRefus, motifDejaEtudie: motifDejaEtudie,
+    coutUsd: coutUsd, estimerCout: estimerCout, controlePlafonds: controlePlafonds
   };
 }));

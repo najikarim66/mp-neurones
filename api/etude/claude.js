@@ -183,13 +183,27 @@ function requetesEtude(docs, type, ctx) {
   return { requetes: out, documents: env };
 }
 
-/* Transcription d'un PDF numérisé (sans citations : le texte transcrit servira de document cité ensuite). */
+/* Estimation d'un PDF envoyé en document (docs.claude.com, relues le 01/12/2026) : chaque page coûte 1 500 à 3 000 jetons
+ * en entrée (texte extrait + image de la page) ; on retient la borne haute. La taille en octets n'est PAS un prix : un scan
+ * de 900 Ko par 24 pages fut estimé 6,58 USD (refus) alors que l'étude réelle coûte moins de 1 USD (constat DG du 01/12/2026). */
+const JETONS_PAGE_PDF = 3000;
+/* Transcription : 4 000 jetons de sortie par page (une page dense ≈ 1 500 jetons, marge ×2,5), entre 8 000 et 64 000. */
+function sortieOcrMax(pages) { return pages > 0 ? Math.min(64000, Math.max(8000, pages * 4000)) : 64000; }
+/* Pages d'un PDF à défaut de compte : un scan pèse 100 Ko à 500 Ko par page, on retient 100 Ko (borne haute en pages). */
+function pagesEstimees(octets) { return Math.max(1, Math.ceil(octets / 100000)); }
+/* Change quand la méthode d'estimation change : une étude refusée sur l'ancienne méthode est ré-estimée une fois. */
+const VERSION_ESTIMATION = "pages-v2";
+
+/* Transcription d'un PDF numérisé (sans citations : le texte transcrit servira de document cité ensuite).
+ * Le champ pages (hors params) sert à l'estimation, requetesPourLot le retire avant l'envoi. */
 function requeteOcr(d, i, modele) {
   if (d.origine !== "dce") throw new Error("Document refusé : seul le DCE est envoyé à l'API (" + d.fichier + ").");
+  const pages = d.pages_total > 0 ? d.pages_total : pagesEstimees(Buffer.byteLength(d.octets || ""));
   return {
     custom_id: "ocr_" + i,
+    pages,
     params: {
-      model: modele || MODELE_DEFAUT, max_tokens: 64000, system: SYSTEME,
+      model: modele || MODELE_DEFAUT, max_tokens: sortieOcrMax(pages), system: SYSTEME,
       messages: [{ role: "user", content: [
         { type: "document", source: { type: "base64", media_type: "application/pdf", data: Buffer.from(d.octets).toString("base64") }, title: String(d.fichier).split("/").pop().slice(0, 180) },
         { type: "text", text: CONSIGNE_OCR }
@@ -203,16 +217,22 @@ function caracteresEnvoyes(requetes) {
   for (const r of requetes) for (const m of r.params.messages) for (const c of m.content) {
     if (c.type === "text") n += c.text.length;
     else if (c.source && c.source.type === "text") n += c.source.data.length;
-    else if (c.source && c.source.type === "base64") n += Math.round(c.source.data.length * 0.75 / 1000) * 2500; // ~2 500 jetons par page estimés
+    else if (c.source && c.source.type === "base64") {
+      // PDF en document : JETONS_PAGE_PDF jetons par page, rendus en caractères (× 1,7, le diviseur d'estimerCout).
+      const pages = r.pages > 0 ? r.pages : pagesEstimees(Math.round(c.source.data.length * 0.75));
+      n += Math.round(pages * JETONS_PAGE_PDF * 1.7);
+    }
   }
   return n + SYSTEME.length * requetes.length;
 }
 function sortieMax(requetes) { return requetes.reduce((a, r) => a + r.params.max_tokens, 0); }
+/* Ce qui part à l'API : custom_id et params seulement (l'API refuse tout champ en plus). */
+function requetesPourLot(requetes) { return requetes.map((r) => ({ custom_id: r.custom_id, params: r.params })); }
 
 async function soumettre(requetes) {
   const c = client();
   if (!c) throw new Error("Clé de l'étude d'AO non configurée côté API (" + NOM_CLE + ").");
-  const b = await c.messages.batches.create({ requests: requetes });
+  const b = await c.messages.batches.create({ requests: requetesPourLot(requetes) });
   return { id: b.id, statut: b.processing_status, cree: b.created_at };
 }
 async function etatLot(id) {
@@ -230,5 +250,6 @@ async function resultatsLot(id) {
 
 module.exports = {
   MODELE_DEFAUT, NOM_CLE, client, SYSTEME, consigneAnalyse, consigneMemoire, consigneConformite, CONSIGNE_BORDEREAU, CONSIGNE_OCR,
-  blocDocument, documentsEtudies, requetesEtude, requeteOcr, caracteresEnvoyes, sortieMax, soumettre, etatLot, resultatsLot
+  blocDocument, documentsEtudies, requetesEtude, requeteOcr, caracteresEnvoyes, sortieMax, soumettre, etatLot, resultatsLot,
+  JETONS_PAGE_PDF, VERSION_ESTIMATION, sortieOcrMax, pagesEstimees, requetesPourLot
 };

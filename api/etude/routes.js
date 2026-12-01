@@ -39,6 +39,12 @@ function blobSvc() {
 async function conteneurBlob(nom) { const c = blobSvc().getContainerClient(nom); await c.createIfNotExists(); return c; }
 const maintenantISO = () => new Date().toISOString();
 const moisCourant = () => new Date().toISOString().slice(0, 7);
+const cleRefusCourante = (params) => MPEtude.cleRefus(params, moisCourant(), CL.VERSION_ESTIMATION);
+/* Refus d'envoi : statut « refusee », motif, et la clé qui interdit au tick de relancer la même étude en boucle. */
+function refuser(etude, params, prefixe, motif) {
+  etude.refus = { cle: cleRefusCourante(params), motif, le: maintenantISO() };
+  majStatut(etude, "refusee", prefixe + motif);
+}
 
 async function lireParams(db) {
   try { const r = (await db.container(C_CONFIG).item("etude_params", "etude_params").read()).resource; return Object.assign({}, PARAMS_DEFAUT, r || {}); }
@@ -123,7 +129,7 @@ async function soumettreAnalyse(db, etude, textes, params) {
   const est = MPEtude.estimerCout(CL.caracteresEnvoyes(requetes), CL.sortieMax(requetes), params.modele, true);
   const pl = MPEtude.controlePlafonds(est + (etude.cout_usd || 0), await consoMois(db, moisCourant()) - (etude.cout_usd || 0), params);
   etude.estimation_usd = est;
-  if (!pl.ok) { majStatut(etude, "refusee", "Non envoyée : " + pl.motif); return; }
+  if (!pl.ok) { refuser(etude, params, "Non envoyée : ", pl.motif); return; }
   etude.documents_envoyes = documents.map((d) => ({ fichier: d.fichier, classe: d.classe, lecture: d.lecture, caracteres: d.texte.length }));
   const lot = await CL.soumettre(requetes);
   etude.lots = (etude.lots || []).concat([{ phase: "analyse", id: lot.id, soumis_le: maintenantISO(), requetes: requetes.map((r) => r.custom_id) }]);
@@ -135,11 +141,13 @@ async function soumettreOcr(db, etude, docs, params) {
   const requetes = aOcr.map((x) => CL.requeteOcr(Object.assign({ origine: "dce" }, x.d), x.i, params.modele));
   const est = MPEtude.estimerCout(CL.caracteresEnvoyes(requetes), CL.sortieMax(requetes), params.modele, true);
   const pl = MPEtude.controlePlafonds(est, await consoMois(db, moisCourant()), params);
-  if (!pl.ok) { majStatut(etude, "refusee", "OCR non envoyé : " + pl.motif); return; }
+  etude.estimation_usd = est;
+  etude.ocr_pages = requetes.reduce((a, r) => a + (r.pages || 0), 0);
+  if (!pl.ok) { refuser(etude, params, "OCR non envoyé : ", pl.motif); return; }
   const lot = await CL.soumettre(requetes);
   etude.lots = (etude.lots || []).concat([{ phase: "ocr", id: lot.id, soumis_le: maintenantISO(), requetes: requetes.map((r) => r.custom_id) }]);
   etude.soumise_le = etude.soumise_le || maintenantISO();
-  majStatut(etude, "ocr_en_cours", aOcr.length + " fichier(s) numérisé(s) envoyés en lecture OCR : en file chez Anthropic");
+  majStatut(etude, "ocr_en_cours", aOcr.length + " fichier(s) numérisé(s), " + etude.ocr_pages + " page(s), envoyés en lecture OCR (" + pl.motif + ") : en file chez Anthropic");
 }
 
 async function lancer(db, veille, type, par, params) {
@@ -302,7 +310,8 @@ async function tick(db, context) {
     const depuis = params.pre_etude_depuis || "2026-11-01T00:00:00Z";
     const cands = (await db.container("mp_veille_ao").items.query({ query: "SELECT * FROM c WHERE c.dce_status = 'ready' AND c.dce_uploaded_at >= @d", parameters: [{ name: "@d", value: depuis }] }).fetchAll()).resources;
     for (const v of cands.slice(0, 20)) {
-      const deja = (await etudesDe(db, v.id)).some((e) => e.statut !== "echec" && e.statut !== "refusee" && (!e.dce || e.dce.blob === v.dce_blob_name));
+      // Une étude refusée (plafond) ou en échec répété sur CE DCE n'est pas relancée tant que rien n'a changé (clé du refus).
+      const deja = MPEtude.motifDejaEtudie(await etudesDe(db, v.id), v.dce_blob_name, cleRefusCourante(params));
       const el = MPEtude.eligiblePreEtude(v, params, deja);
       if (!el.ok) { bilan.pre_ecartees.push({ ref: v.reference_ao || "AO sans référence", motif: el.motif }); continue; }
       if (bilan.pre_lancees.length >= 2) { bilan.pre_ecartees.push({ ref: v.reference_ao, motif: "reporté au tick suivant (2 par tick)" }); continue; }
@@ -546,4 +555,4 @@ module.exports = async function routesEtude(fn, context, req, outils) {
   }
   return false;
 };
-module.exports._interne = { preparer, soumettreAnalyse, soumettreOcr, articlesTableur, contextePieces, tick, lancer, finaliser, PIECES, semainesDe, catalogueAchats, PARAMS_DEFAUT, texteOcrEnPages };
+module.exports._interne = { preparer, soumettreAnalyse, soumettreOcr, articlesTableur, contextePieces, tick, lancer, finaliser, PIECES, semainesDe, catalogueAchats, PARAMS_DEFAUT, texteOcrEnPages, cleRefusCourante };
