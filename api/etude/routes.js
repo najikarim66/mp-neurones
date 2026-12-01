@@ -322,6 +322,33 @@ async function tick(db, context) {
   return Object.assign({ ok: true }, bilan);
 }
 
+/* ---------- Purge des versions refusées (décision DG 01/12/2026) ----------
+ * Dry-run par défaut : liste ce qui serait supprimé et ce qui est gardé, ne touche à rien.
+ * apply : 1) archive JSON des documents et de la liste des blobs dans mp-etudes/archives/purge-refusees/ ;
+ *         2) suppression des blobs de chaque version purgée ; 3) suppression des documents Cosmos ;
+ *         4) document d'audit (type_doc « purge ») dans mp_etudes_ao. Si l'archive échoue, rien n'est supprimé. */
+async function purgerRefusees(db, veilleId, apply, par, cont) {
+  const veille = await lireVeille(db, veilleId);
+  if (!veille) throw Object.assign(new Error("AO de la veille introuvable"), { status: 404 });
+  const C = db.container(C_ETUDES);
+  const sel = MPEtude.etudesAPurger(await etudesDe(db, veilleId));
+  cont = cont || await conteneurBlob(B_ETUDES);
+  const blobs = [];
+  for (const e of sel.purger) for await (const b of cont.listBlobsFlat({ prefix: e.id + "/" })) blobs.push({ nom: b.name, octets: (b.properties && b.properties.contentLength) || 0 });
+  const bilan = { veilleId, ref: veille.reference_ao || null, apply: !!apply, a_purger: sel.purger.length, versions: sel.purger.map((e) => e.version),
+    gardees: sel.gardees, blobs: blobs.length, octets: blobs.reduce((a, b) => a + b.octets, 0), le: maintenantISO(), par };
+  if (!apply || !sel.purger.length) return bilan;
+  const archive = "archives/purge-refusees/" + String(veilleId).replace(/[^A-Za-z0-9_-]/g, "_") + "-" + bilan.le.replace(/[:.]/g, "-") + ".json";
+  await cont.getBlockBlobClient(archive).uploadData(Buffer.from(JSON.stringify({ bilan, documents: sel.purger, blobs })), { blobHTTPHeaders: { blobContentType: "application/json" } });
+  bilan.archive = archive;
+  let supprBlobs = 0, supprDocs = 0;
+  for (const b of blobs) { await cont.deleteBlob(b.nom); supprBlobs++; }
+  for (const e of sel.purger) { await C.item(e.id, veilleId).delete(); supprDocs++; }
+  bilan.supprimes = { blobs: supprBlobs, documents: supprDocs };
+  await C.items.create({ id: "purge_" + bilan.le.replace(/[:.]/g, "-"), veilleId, type_doc: "purge", bilan });
+  return bilan;
+}
+
 /* ---------- Pièces générées ---------- */
 async function societe(db) {
   try {
@@ -491,6 +518,16 @@ module.exports = async function routesEtude(fn, context, req, outils) {
       context.res = { status: 200, isRaw: true, body: buf, headers: { "Content-Type": MIME[ext] || "application/octet-stream", "Content-Disposition": "attachment; filename*=UTF-8''" + encodeURIComponent(nom), "Cache-Control": "no-store" } };
       return true;
     }
+    if (fn === "etudePurger") {
+      if ((req.method || "GET").toUpperCase() !== "POST") { json(405, { error: "POST attendu" }); return true; }
+      const role = await getRoleFromDb(par);
+      if (role !== "dg") { json(403, { error: "Purge des versions refusées : réservée au DG." }); return true; }
+      const b = req.body || {};
+      if (!b.veilleId) { json(400, { error: "veilleId manquant" }); return true; }
+      try { json(200, await purgerRefusees(db, b.veilleId, b.apply === true, par)); }
+      catch (e) { json(e.status || 500, { error: e.message }); }
+      return true;
+    }
     if (fn === "etudeParams") {
       const params = await lireParams(db);
       if ((req.method || "GET").toUpperCase() === "POST") {
@@ -555,4 +592,4 @@ module.exports = async function routesEtude(fn, context, req, outils) {
   }
   return false;
 };
-module.exports._interne = { preparer, soumettreAnalyse, soumettreOcr, articlesTableur, contextePieces, tick, lancer, finaliser, PIECES, semainesDe, catalogueAchats, PARAMS_DEFAUT, texteOcrEnPages, cleRefusCourante };
+module.exports._interne = { preparer, soumettreAnalyse, soumettreOcr, articlesTableur, contextePieces, tick, lancer, finaliser, PIECES, semainesDe, catalogueAchats, PARAMS_DEFAUT, texteOcrEnPages, cleRefusCourante, purgerRefusees };

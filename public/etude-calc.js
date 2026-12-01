@@ -627,6 +627,18 @@
     if (echecs >= 3) return echecs + ' échecs sur ce DCE : relancer à la main';
     return null;
   }
+  /* Purge (décision DG 01/12/2026) : seules les versions REFUSÉES (jamais envoyées, coût 0) se purgent ;
+   * tout le reste (prête, en cours, échec, préparation) est gardé et nommé. */
+  function etudesAPurger(etudes) {
+    var purger = [], gardees = [];
+    (etudes || []).forEach(function (e) {
+      if (e.type_doc && e.type_doc !== 'etude') return;
+      if (e.statut === 'refusee' && !(e.cout_usd > 0) && !(e.lots && e.lots.length)) purger.push(e);
+      else gardees.push({ id: e.id, version: e.version, statut: e.statut, motif: e.statut === 'refusee' ? 'refusée mais a consommé (lot ou coût) : gardée' : 'version ' + e.statut });
+    });
+    purger.sort(function (a, b) { return (a.version || 0) - (b.version || 0); });
+    return { purger: purger, gardees: gardees };
+  }
   /* Tarifs USD par million de jetons (docs.claude.com, relus le 01/11/2026) ; traitement par lot = moitié prix. */
   var TARIFS = {
     'claude-opus-5-5': { entree: 4, sortie: 20, lecture_cache: 0.2, ecriture_cache_5m: 5, ecriture_cache_1h: 8 },
@@ -666,7 +678,7 @@
     versionCourante: versionCourante, etatPieceCoffre: etatPieceCoffre, alertesCoffre: alertesCoffre,
     originePiece: originePiece, ligneDossier: ligneDossier, compteursDossier: compteursDossier,
     lireBordereauFeuilles: lireBordereauFeuilles, choisirFeuilles: choisirFeuilles, chercherPA: chercherPA, prixVente: prixVente, totauxBordereau: totauxBordereau,
-    eligiblePreEtude: eligiblePreEtude, cleRefus: cleRefus, motifDejaEtudie: motifDejaEtudie,
+    eligiblePreEtude: eligiblePreEtude, cleRefus: cleRefus, motifDejaEtudie: motifDejaEtudie, etudesAPurger: etudesAPurger,
     coutUsd: coutUsd, estimerCout: estimerCout, controlePlafonds: controlePlafonds
   };
 }));

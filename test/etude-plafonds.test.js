@@ -9,7 +9,8 @@
  *    consommation du mois est piégée : au-dessus du plafond, AUCUN lot n'est soumis ;
  *  - l'estimation d'un PDF numérisé se fait PAR PAGE, jamais au poids (constat DG du 01/12/2026 :
  *    deux scans de 47 pages estimés 6,58 USD et refusés, 87 et 43 versions refusées en boucle) ;
- *  - une étude refusée porte la clé de son refus et le tick ne la relance pas tant que rien n'a changé.
+ *  - une étude refusée porte la clé de son refus et le tick ne la relance pas tant que rien n'a changé ;
+ *  - la purge (DG 01/12/2026) ne retire que les versions refusées sans coût, archive AVANT de supprimer, et un dry-run ne touche à rien.
  * Nécessite les dépendances de l'API (cd api && npm ci). Lancer : node test/etude-plafonds.test.js
  * ========================================================================= */
 'use strict';
@@ -96,8 +97,58 @@ R._interne.soumettreAnalyse(base(params.plafond_mois_usd), eRefus, textes, param
         check('plafond à 1 USD : refusée, rien soumis, motif « OCR non envoyé »', soumis === 2 && eRef.statut === 'refusee' && /^OCR non envoyé : coût estimé/.test(eRef.statut_libelle), eRef.statut_libelle);
         check('le refus porte sa clé (celle du tick) et le tick ne relance pas cette étude', eRef.refus && eRef.refus.cle === R._interne.cleRefusCourante(serre) && M.motifDejaEtudie([Object.assign({ version: 4, dce: { blob: DCE1 } }, eRef)], DCE1, R._interne.cleRefusCourante(serre)) !== null, JSON.stringify(eRef.refus));
         check('plafond relevé à 3 USD : la clé change, le tick relance', M.motifDejaEtudie([Object.assign({ version: 4, dce: { blob: DCE1 } }, eRef)], DCE1, R._interne.cleRefusCourante(params)) === null);
-        fin();
+        return purge();
       });
     });
   });
 }).catch(function (e) { check("chemin d'envoi exécuté", false, e.stack); fin(); });
+
+function purge() {
+  console.log("\n=== Purge des versions refusées : sélection pure ===");
+  var V = 'veille_1';
+  var docs = [
+    { id: 'e_v1', veilleId: V, type_doc: 'etude', version: 1, statut: 'refusee', cout_usd: 0 },
+    { id: 'e_v2', veilleId: V, type_doc: 'etude', version: 2, statut: 'refusee', cout_usd: 0 },
+    { id: 'e_v3', veilleId: V, type_doc: 'etude', version: 3, statut: 'prete', cout_usd: 0.86 },
+    { id: 'e_v4', veilleId: V, type_doc: 'etude', version: 4, statut: 'refusee', cout_usd: 0.2, lots: [{ phase: 'ocr' }] },
+    { id: 'e_v5', veilleId: V, type_doc: 'etude', version: 5, statut: 'echec', cout_usd: 0 },
+    { id: 'purge_x', veilleId: V, type_doc: 'purge' }
+  ];
+  var sel = M.etudesAPurger(docs);
+  check('seules les refusées sans coût ni lot partent (v1, v2)', sel.purger.map(function (e) { return e.version; }).join(',') === '1,2', JSON.stringify(sel.purger.map(function (e) { return e.version; })));
+  check('prête, échec et refusée ayant consommé sont GARDÉES avec leur motif', sel.gardees.length === 3 && sel.gardees.some(function (g) { return g.version === 4 && /a consommé/.test(g.motif); }) && sel.gardees.some(function (g) { return g.version === 3 && g.statut === 'prete'; }), JSON.stringify(sel.gardees));
+  check('un document d\'audit (type_doc purge) n\'est ni purgé ni listé', !sel.purger.concat(sel.gardees).some(function (g) { return g.id === 'purge_x'; }));
+
+  console.log("\n=== Purge : chemin réel avec base et Blob factices ===");
+  var etudes = docs.slice(0, 5), supprimes = [], crees = [], blobs = { 'e_v1/dce/CPS.pdf': 909668, 'e_v1/textes.json': 400, 'e_v2/dce/CPS.pdf': 909668, 'e_v3/dce/CPS.pdf': 909668 }, archives = {}, ordre = [];
+  var db = { container: function (nom) {
+    return { items: {
+      query: function (q) { return { fetchAll: function () {
+        if (nom === 'mp_veille_ao' || (q.parameters && q.parameters.some(function (p) { return p.name === '@id'; }))) return Promise.resolve({ resources: [{ id: V, reference_ao: '44/2026' }] });
+        return Promise.resolve({ resources: etudes.filter(function (e) { return !supprimes.some(function (s) { return s === e.id; }); }) });
+      } }; },
+      create: function (d) { crees.push(d); ordre.push('audit'); return Promise.resolve({}); }
+    }, item: function (id) { return { delete: function () { supprimes.push(id); ordre.push('doc:' + id); return Promise.resolve({}); } }; } };
+  } };
+  var cont = {
+    listBlobsFlat: function (o) { var noms = Object.keys(blobs).filter(function (n) { return n.indexOf(o.prefix) === 0; }); var i = 0; return { next: function () { return Promise.resolve(i < noms.length ? { value: { name: noms[i], properties: { contentLength: blobs[noms[i++]] } }, done: false } : { done: true }); }, [Symbol.asyncIterator]: function () { return this; } }; },
+    getBlockBlobClient: function (n) { return { uploadData: function (buf) { archives[n] = JSON.parse(buf.toString('utf8')); ordre.push('archive'); return Promise.resolve({}); } }; },
+    deleteBlob: function (n) { delete blobs[n]; ordre.push('blob:' + n); return Promise.resolve({}); }
+  };
+  R._interne.purgerRefusees(db, V, false, 'dg@test', cont).then(function (dry) {
+    check('dry-run : 2 versions, 3 blobs, octets comptés, rien supprimé, rien archivé', dry.a_purger === 2 && dry.blobs === 3 && dry.octets === 909668 * 2 + 400 && supprimes.length === 0 && Object.keys(archives).length === 0 && Object.keys(blobs).length === 4, JSON.stringify(dry));
+    check('dry-run nomme ce qui est gardé (v3 prête, v4 a consommé, v5 échec)', dry.gardees.length === 3, JSON.stringify(dry.gardees));
+    return R._interne.purgerRefusees(db, V, true, 'dg@test', cont);
+  }).then(function (ap) {
+    var arch = archives[ap.archive];
+    check('apply : archive écrite dans archives/purge-refusees/ avec les 2 documents et les 3 blobs', !!arch && arch.documents.length === 2 && arch.blobs.length === 3 && /^archives\/purge-refusees\/veille_1-/.test(ap.archive), ap.archive);
+    check('apply : l\'archive précède toute suppression', ordre[0] === 'archive' && ordre.indexOf('archive') < ordre.findIndex(function (x) { return /^(blob|doc):/.test(x); }), ordre.join(' > '));
+    check('apply : 3 blobs et 2 documents supprimés, v3 (prête) intacte avec son blob', ap.supprimes.blobs === 3 && ap.supprimes.documents === 2 && supprimes.join(',') === 'e_v1,e_v2' && Object.keys(blobs).join(',') === 'e_v3/dce/CPS.pdf', JSON.stringify(ap.supprimes) + ' ' + Object.keys(blobs));
+    check('apply : document d\'audit type_doc « purge » créé en dernier, avec le bilan', crees.length === 1 && crees[0].type_doc === 'purge' && crees[0].veilleId === V && crees[0].bilan.supprimes.documents === 2 && ordre[ordre.length - 1] === 'audit');
+    var contKO = Object.assign({}, cont, { getBlockBlobClient: function () { return { uploadData: function () { return Promise.reject(new Error('stockage indisponible')); } }; } });
+    etudes.push({ id: 'e_v6', veilleId: V, type_doc: 'etude', version: 6, statut: 'refusee', cout_usd: 0 }); blobs['e_v6/textes.json'] = 10;
+    return R._interne.purgerRefusees(db, V, true, 'dg@test', contKO).then(function () { check('archive en échec : la purge refuse', false, 'aucune erreur levée'); }, function (e) {
+      check('archive en échec : la purge refuse et ne supprime rien', /stockage indisponible/.test(e.message) && supprimes.length === 2 && blobs['e_v6/textes.json'] === 10, e.message);
+    });
+  }).then(fin).catch(function (e) { check('chemin de purge exécuté', false, e.stack); fin(); });
+}
