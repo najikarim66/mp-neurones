@@ -126,6 +126,7 @@ function purge() {
     return { items: {
       query: function (q) { return { fetchAll: function () {
         if (nom === 'mp_veille_ao' || (q.parameters && q.parameters.some(function (p) { return p.name === '@id'; }))) return Promise.resolve({ resources: [{ id: V, reference_ao: '44/2026' }] });
+        if (/type_doc = 'purge'/.test(q.query || q)) return Promise.resolve({ resources: crees.filter(function (d) { return d.type_doc === 'purge'; }) });
         return Promise.resolve({ resources: etudes.filter(function (e) { return !supprimes.some(function (s) { return s === e.id; }); }) });
       } }; },
       create: function (d) { crees.push(d); ordre.push('audit'); return Promise.resolve({}); }
@@ -134,11 +135,13 @@ function purge() {
   var cont = {
     listBlobsFlat: function (o) { var noms = Object.keys(blobs).filter(function (n) { return n.indexOf(o.prefix) === 0; }); var i = 0; return { next: function () { return Promise.resolve(i < noms.length ? { value: { name: noms[i], properties: { contentLength: blobs[noms[i++]] } }, done: false } : { done: true }); }, [Symbol.asyncIterator]: function () { return this; } }; },
     getBlockBlobClient: function (n) { return { uploadData: function (buf) { archives[n] = JSON.parse(buf.toString('utf8')); ordre.push('archive'); return Promise.resolve({}); } }; },
+    getBlobClient: function (n) { return { exists: function () { return Promise.resolve(!!archives[n]); } }; },
     deleteBlob: function (n) { delete blobs[n]; ordre.push('blob:' + n); return Promise.resolve({}); }
   };
   R._interne.purgerRefusees(db, V, false, 'dg@test', cont).then(function (dry) {
     check('dry-run : 2 versions, 3 blobs, octets comptés, rien supprimé, rien archivé', dry.a_purger === 2 && dry.blobs === 3 && dry.octets === 909668 * 2 + 400 && supprimes.length === 0 && Object.keys(archives).length === 0 && Object.keys(blobs).length === 4, JSON.stringify(dry));
     check('dry-run nomme ce qui est gardé (v3 prête, v4 a consommé, v5 échec)', dry.gardees.length === 3, JSON.stringify(dry.gardees));
+    check('dry-run : les fichiers des versions gardées sont comptés (v3 : 1 blob) et aucune purge précédente', dry.gardees.some(function (g) { return g.version === 3 && g.blobs === 1; }) && dry.purges_precedentes.length === 0, JSON.stringify(dry.gardees));
     return R._interne.purgerRefusees(db, V, true, 'dg@test', cont);
   }).then(function (ap) {
     var arch = archives[ap.archive];
@@ -159,7 +162,10 @@ function purge() {
       check('tranches : « reste » décroît 12/4 → 0/0 et seul le dernier appel est terminé', liste[0].reste.documents === 4 && liste[0].reste.blobs === 12 && liste.slice(0, 4).every(function (r) { return r.termine === false; }) && liste[4].termine === true && liste[4].reste.documents === 0, liste.map(function (r) { return r.reste.documents + '/' + r.reste.blobs; }).join(' '));
       check('tranches : une archive par appel, couvrant exactement sa tranche', liste.every(function (r) { var a = archives[r.archive]; return a && a.documents.length === 1 && a.blobs.length === 3 && a.tranche.documents === 1; }));
       check('tranches : v3 (prête) toujours intacte, 5 documents de plus supprimés dans l\'ordre des versions', Object.keys(blobs).join(',') === 'e_v3/dce/CPS.pdf' && supprimes.slice(2).join(',') === 'e_v10,e_v11,e_v12,e_v13,e_v14', supprimes.join(','));
-      return ap;
+      return R._interne.purgerRefusees(db, V, false, 'dg@test', cont).then(function (relu) {
+        check('relecture après purge : 6 purges précédentes listées, chacune avec son archive présente et ses comptes', relu.purges_precedentes.length === 6 && relu.purges_precedentes.every(function (p) { return p.archive_presente === true && p.supprimes && p.supprimes.documents >= 1; }) && relu.a_purger === 0 && relu.termine === true, JSON.stringify(relu.purges_precedentes.map(function (p) { return p.archive_presente; })));
+        return ap;
+      });
     });
   }).then(function (ap) {
     var contKO = Object.assign({}, cont, { getBlockBlobClient: function () { return { uploadData: function () { return Promise.reject(new Error('stockage indisponible')); } }; } });

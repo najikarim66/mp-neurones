@@ -343,8 +343,16 @@ async function purgerRefusees(db, veilleId, apply, par, cont) {
     parDoc.push({ e, blobs: b });
   }
   const tous = parDoc.reduce((a, d) => a.concat(d.blobs), []);
+  // Relecture : les versions gardées ont-elles toujours leurs fichiers ? Et quelles purges ont déjà eu lieu (audit + archive présente) ?
+  for (const g of sel.gardees) { let n = 0; for await (const x of cont.listBlobsFlat({ prefix: g.id + "/" })) n++; g.blobs = n; }
+  const audits = (await C.items.query({ query: "SELECT c.id, c.bilan FROM c WHERE c.veilleId = @v AND c.type_doc = 'purge' ORDER BY c.id", parameters: [{ name: "@v", value: veilleId }] }).fetchAll()).resources;
+  const purges = [];
+  for (const a of audits) {
+    const b = a.bilan || {};
+    purges.push({ le: b.le, par: b.par, archive: b.archive || null, archive_presente: b.archive ? await cont.getBlobClient(b.archive).exists() : null, supprimes: b.supprimes || null, reste: b.reste || null });
+  }
   const bilan = { veilleId, ref: veille.reference_ao || null, apply: !!apply, a_purger: sel.purger.length, versions: sel.purger.map((e) => e.version),
-    gardees: sel.gardees, blobs: tous.length, octets: tous.reduce((a, b) => a + b.octets, 0), le: maintenantISO(), par };
+    gardees: sel.gardees, blobs: tous.length, octets: tous.reduce((a, b) => a + b.octets, 0), purges_precedentes: purges, le: maintenantISO(), par };
   if (!apply || !sel.purger.length) return Object.assign(bilan, { termine: !sel.purger.length });
   // Tranche : documents dans l'ordre des versions, tant que les bornes ne sont pas dépassées (au moins un document).
   const tranche = [];
