@@ -10,7 +10,8 @@
  *  - l'estimation d'un PDF numérisé se fait PAR PAGE, jamais au poids (constat DG du 01/12/2026 :
  *    deux scans de 47 pages estimés 6,58 USD et refusés, 87 et 43 versions refusées en boucle) ;
  *  - une étude refusée porte la clé de son refus et le tick ne la relance pas tant que rien n'a changé ;
- *  - la purge (DG 01/12/2026) ne retire que les versions refusées sans coût, archive AVANT de supprimer, et un dry-run ne touche à rien.
+ *  - la purge (DG 01/12/2026) ne retire que les versions refusées sans coût, archive AVANT de supprimer, un dry-run ne touche à rien,
+ *    et chaque appel ne traite qu'une tranche bornée (l'API coupe à 45 s) en rendant ce qui reste.
  * Nécessite les dépendances de l'API (cd api && npm ci). Lancer : node test/etude-plafonds.test.js
  * ========================================================================= */
 'use strict';
@@ -145,10 +146,26 @@ function purge() {
     check('apply : l\'archive précède toute suppression', ordre[0] === 'archive' && ordre.indexOf('archive') < ordre.findIndex(function (x) { return /^(blob|doc):/.test(x); }), ordre.join(' > '));
     check('apply : 3 blobs et 2 documents supprimés, v3 (prête) intacte avec son blob', ap.supprimes.blobs === 3 && ap.supprimes.documents === 2 && supprimes.join(',') === 'e_v1,e_v2' && Object.keys(blobs).join(',') === 'e_v3/dce/CPS.pdf', JSON.stringify(ap.supprimes) + ' ' + Object.keys(blobs));
     check('apply : document d\'audit type_doc « purge » créé en dernier, avec le bilan', crees.length === 1 && crees[0].type_doc === 'purge' && crees[0].veilleId === V && crees[0].bilan.supprimes.documents === 2 && ordre[ordre.length - 1] === 'audit');
+    check('apply : tout tenait dans la tranche → termine = true, reste 0/0', ap.termine === true && ap.reste.documents === 0 && ap.reste.blobs === 0, JSON.stringify(ap.reste));
+    // Tranches : 5 versions refusées de 3 blobs chacune, bornes à 2 documents / 4 blobs → 1 document par appel (4 < 6), 5 appels.
+    var LOT = R._interne.PURGE_LOT, sauve = Object.assign({}, LOT);
+    LOT.documents = 2; LOT.blobs = 4;
+    for (var k = 10; k < 15; k++) { etudes.push({ id: 'e_v' + k, veilleId: V, type_doc: 'etude', version: k, statut: 'refusee', cout_usd: 0 }); ['a', 'b', 'c'].forEach(function (s) { blobs['e_v' + k + '/' + s] = 1; }); }
+    var appels = [];
+    function suite() { return R._interne.purgerRefusees(db, V, true, 'dg@test', cont).then(function (r) { appels.push(r); return r.termine || appels.length > 8 ? appels : suite(); }); }
+    return suite().then(function (liste) {
+      Object.assign(LOT, sauve);
+      check('tranches : 5 appels, chacun 1 document / 3 blobs (la borne de 4 blobs interdit le 2e document)', liste.length === 5 && liste.every(function (r) { return r.supprimes.documents === 1 && r.supprimes.blobs === 3; }), liste.map(function (r) { return r.supprimes.documents + '/' + r.supprimes.blobs; }).join(' '));
+      check('tranches : « reste » décroît 12/4 → 0/0 et seul le dernier appel est terminé', liste[0].reste.documents === 4 && liste[0].reste.blobs === 12 && liste.slice(0, 4).every(function (r) { return r.termine === false; }) && liste[4].termine === true && liste[4].reste.documents === 0, liste.map(function (r) { return r.reste.documents + '/' + r.reste.blobs; }).join(' '));
+      check('tranches : une archive par appel, couvrant exactement sa tranche', liste.every(function (r) { var a = archives[r.archive]; return a && a.documents.length === 1 && a.blobs.length === 3 && a.tranche.documents === 1; }));
+      check('tranches : v3 (prête) toujours intacte, 5 documents de plus supprimés dans l\'ordre des versions', Object.keys(blobs).join(',') === 'e_v3/dce/CPS.pdf' && supprimes.slice(2).join(',') === 'e_v10,e_v11,e_v12,e_v13,e_v14', supprimes.join(','));
+      return ap;
+    });
+  }).then(function (ap) {
     var contKO = Object.assign({}, cont, { getBlockBlobClient: function () { return { uploadData: function () { return Promise.reject(new Error('stockage indisponible')); } }; } });
     etudes.push({ id: 'e_v6', veilleId: V, type_doc: 'etude', version: 6, statut: 'refusee', cout_usd: 0 }); blobs['e_v6/textes.json'] = 10;
     return R._interne.purgerRefusees(db, V, true, 'dg@test', contKO).then(function () { check('archive en échec : la purge refuse', false, 'aucune erreur levée'); }, function (e) {
-      check('archive en échec : la purge refuse et ne supprime rien', /stockage indisponible/.test(e.message) && supprimes.length === 2 && blobs['e_v6/textes.json'] === 10, e.message);
+      check('archive en échec : la purge refuse et ne supprime rien', /stockage indisponible/.test(e.message) && supprimes.length === 7 && blobs['e_v6/textes.json'] === 10, e.message);
     });
   }).then(fin).catch(function (e) { check('chemin de purge exécuté', false, e.stack); fin(); });
 }

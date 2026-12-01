@@ -326,25 +326,42 @@ async function tick(db, context) {
  * Dry-run par défaut : liste ce qui serait supprimé et ce qui est gardé, ne touche à rien.
  * apply : 1) archive JSON des documents et de la liste des blobs dans mp-etudes/archives/purge-refusees/ ;
  *         2) suppression des blobs de chaque version purgée ; 3) suppression des documents Cosmos ;
- *         4) document d'audit (type_doc « purge ») dans mp_etudes_ao. Si l'archive échoue, rien n'est supprimé. */
+ *         4) document d'audit (type_doc « purge ») dans mp_etudes_ao. Si l'archive échoue, rien n'est supprimé.
+ * L'API MP coupe à 45 s : chaque appel apply ne traite qu'une TRANCHE (PURGE_LOT) et rend « reste » ; l'appelant rappelle
+ * jusqu'à termine = true (première application du 01/12 : 776 blobs en un appel → 500 à 45 s, rien de perdu, archive écrite). */
+const PURGE_LOT = { documents: 40, blobs: 200, parallele: 16 };
 async function purgerRefusees(db, veilleId, apply, par, cont) {
   const veille = await lireVeille(db, veilleId);
   if (!veille) throw Object.assign(new Error("AO de la veille introuvable"), { status: 404 });
   const C = db.container(C_ETUDES);
   const sel = MPEtude.etudesAPurger(await etudesDe(db, veilleId));
   cont = cont || await conteneurBlob(B_ETUDES);
-  const blobs = [];
-  for (const e of sel.purger) for await (const b of cont.listBlobsFlat({ prefix: e.id + "/" })) blobs.push({ nom: b.name, octets: (b.properties && b.properties.contentLength) || 0 });
+  const parDoc = [];
+  for (const e of sel.purger) {
+    const b = [];
+    for await (const x of cont.listBlobsFlat({ prefix: e.id + "/" })) b.push({ nom: x.name, octets: (x.properties && x.properties.contentLength) || 0 });
+    parDoc.push({ e, blobs: b });
+  }
+  const tous = parDoc.reduce((a, d) => a.concat(d.blobs), []);
   const bilan = { veilleId, ref: veille.reference_ao || null, apply: !!apply, a_purger: sel.purger.length, versions: sel.purger.map((e) => e.version),
-    gardees: sel.gardees, blobs: blobs.length, octets: blobs.reduce((a, b) => a + b.octets, 0), le: maintenantISO(), par };
-  if (!apply || !sel.purger.length) return bilan;
+    gardees: sel.gardees, blobs: tous.length, octets: tous.reduce((a, b) => a + b.octets, 0), le: maintenantISO(), par };
+  if (!apply || !sel.purger.length) return Object.assign(bilan, { termine: !sel.purger.length });
+  // Tranche : documents dans l'ordre des versions, tant que les bornes ne sont pas dépassées (au moins un document).
+  const tranche = [];
+  let nb = 0;
+  for (const d of parDoc) { if (tranche.length && (tranche.length >= PURGE_LOT.documents || nb + d.blobs.length > PURGE_LOT.blobs)) break; tranche.push(d); nb += d.blobs.length; }
+  const docs = tranche.map((d) => d.e), blobs = tranche.reduce((a, d) => a.concat(d.blobs), []);
   const archive = "archives/purge-refusees/" + String(veilleId).replace(/[^A-Za-z0-9_-]/g, "_") + "-" + bilan.le.replace(/[:.]/g, "-") + ".json";
-  await cont.getBlockBlobClient(archive).uploadData(Buffer.from(JSON.stringify({ bilan, documents: sel.purger, blobs })), { blobHTTPHeaders: { blobContentType: "application/json" } });
+  await cont.getBlockBlobClient(archive).uploadData(Buffer.from(JSON.stringify({ bilan, tranche: { documents: docs.length, blobs: blobs.length }, documents: docs, blobs })), { blobHTTPHeaders: { blobContentType: "application/json" } });
   bilan.archive = archive;
   let supprBlobs = 0, supprDocs = 0;
-  for (const b of blobs) { await cont.deleteBlob(b.nom); supprBlobs++; }
-  for (const e of sel.purger) { await C.item(e.id, veilleId).delete(); supprDocs++; }
+  for (let i = 0; i < blobs.length; i += PURGE_LOT.parallele) {
+    await Promise.all(blobs.slice(i, i + PURGE_LOT.parallele).map((b) => cont.deleteBlob(b.nom).then(() => { supprBlobs++; })));
+  }
+  for (const e of docs) { await C.item(e.id, veilleId).delete(); supprDocs++; }
   bilan.supprimes = { blobs: supprBlobs, documents: supprDocs };
+  bilan.reste = { documents: sel.purger.length - supprDocs, blobs: tous.length - supprBlobs };
+  bilan.termine = bilan.reste.documents === 0 && bilan.reste.blobs === 0;
   await C.items.create({ id: "purge_" + bilan.le.replace(/[:.]/g, "-"), veilleId, type_doc: "purge", bilan });
   return bilan;
 }
@@ -592,4 +609,4 @@ module.exports = async function routesEtude(fn, context, req, outils) {
   }
   return false;
 };
-module.exports._interne = { preparer, soumettreAnalyse, soumettreOcr, articlesTableur, contextePieces, tick, lancer, finaliser, PIECES, semainesDe, catalogueAchats, PARAMS_DEFAUT, texteOcrEnPages, cleRefusCourante, purgerRefusees };
+module.exports._interne = { preparer, soumettreAnalyse, soumettreOcr, articlesTableur, contextePieces, tick, lancer, finaliser, PIECES, semainesDe, catalogueAchats, PARAMS_DEFAUT, texteOcrEnPages, cleRefusCourante, purgerRefusees, PURGE_LOT };
