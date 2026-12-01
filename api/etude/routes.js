@@ -309,14 +309,23 @@ async function tick(db, context) {
   if (params.pre_etude_active !== false && CL.client()) {
     const depuis = params.pre_etude_depuis || "2026-11-01T00:00:00Z";
     const cands = (await db.container("mp_veille_ao").items.query({ query: "SELECT * FROM c WHERE c.dce_status = 'ready' AND c.dce_uploaded_at >= @d", parameters: [{ name: "@d", value: depuis }] }).fetchAll()).resources;
+    let aPurger = null;
     for (const v of cands.slice(0, 20)) {
+      const etudesAo = await etudesDe(db, v.id);
+      // Purge automatique : premier AO qui garde d'anciennes versions refusées (la dernière reste, voir etudesAPurgerAuto).
+      if (!aPurger && MPEtude.etudesAPurgerAuto(etudesAo).purger.length) aPurger = v;
       // Une étude refusée (plafond) ou en échec répété sur CE DCE n'est pas relancée tant que rien n'a changé (clé du refus).
-      const deja = MPEtude.motifDejaEtudie(await etudesDe(db, v.id), v.dce_blob_name, cleRefusCourante(params));
+      const deja = MPEtude.motifDejaEtudie(etudesAo, v.dce_blob_name, cleRefusCourante(params));
       const el = MPEtude.eligiblePreEtude(v, params, deja);
       if (!el.ok) { bilan.pre_ecartees.push({ ref: v.reference_ao || "AO sans référence", motif: el.motif }); continue; }
       if (bilan.pre_lancees.length >= 2) { bilan.pre_ecartees.push({ ref: v.reference_ao, motif: "reporté au tick suivant (2 par tick)" }); continue; }
       const e = await lancer(db, v, "pre", "pré-étude automatique", params);
       bilan.pre_lancees.push({ ref: v.reference_ao, statut: e.statut, libelle: e.statut_libelle });
+    }
+    // Une tranche de purge par tick, seulement si aucune pré-étude n'a été lancée (le tick doit tenir sous 45 s). Archive + audit comme à la main.
+    if (aPurger && !bilan.pre_lancees.length) {
+      try { const p = await purgerRefusees(db, aPurger.id, true, "purge automatique (tick)", null, true); bilan.purge = { ref: aPurger.reference_ao, supprimes: p.supprimes, reste: p.reste, archive: p.archive, gardees: p.gardees.length }; }
+      catch (e) { bilan.purge = { ref: aPurger.reference_ao, erreur: e.message }; context.log.error("purge automatique " + aPurger.id + " : " + e.message); }
     }
   }
   return Object.assign({ ok: true }, bilan);
@@ -330,11 +339,11 @@ async function tick(db, context) {
  * L'API MP coupe à 45 s : chaque appel apply ne traite qu'une TRANCHE (PURGE_LOT) et rend « reste » ; l'appelant rappelle
  * jusqu'à termine = true (première application du 01/12 : 776 blobs en un appel → 500 à 45 s, rien de perdu, archive écrite). */
 const PURGE_LOT = { documents: 40, blobs: 200, parallele: 16 };
-async function purgerRefusees(db, veilleId, apply, par, cont) {
+async function purgerRefusees(db, veilleId, apply, par, cont, auto) {
   const veille = await lireVeille(db, veilleId);
   if (!veille) throw Object.assign(new Error("AO de la veille introuvable"), { status: 404 });
   const C = db.container(C_ETUDES);
-  const sel = MPEtude.etudesAPurger(await etudesDe(db, veilleId));
+  const sel = (auto ? MPEtude.etudesAPurgerAuto : MPEtude.etudesAPurger)(await etudesDe(db, veilleId));
   cont = cont || await conteneurBlob(B_ETUDES);
   const parDoc = [];
   for (const e of sel.purger) {
@@ -351,7 +360,7 @@ async function purgerRefusees(db, veilleId, apply, par, cont) {
     const b = a.bilan || {};
     purges.push({ le: b.le, par: b.par, archive: b.archive || null, archive_presente: b.archive ? await cont.getBlobClient(b.archive).exists() : null, supprimes: b.supprimes || null, reste: b.reste || null });
   }
-  const bilan = { veilleId, ref: veille.reference_ao || null, apply: !!apply, a_purger: sel.purger.length, versions: sel.purger.map((e) => e.version),
+  const bilan = { veilleId, ref: veille.reference_ao || null, apply: !!apply, auto: !!auto, a_purger: sel.purger.length, versions: sel.purger.map((e) => e.version),
     gardees: sel.gardees, blobs: tous.length, octets: tous.reduce((a, b) => a + b.octets, 0), purges_precedentes: purges, le: maintenantISO(), par };
   if (!apply || !sel.purger.length) return Object.assign(bilan, { termine: !sel.purger.length });
   // Tranche : documents dans l'ordre des versions, tant que les bornes ne sont pas dépassées (au moins un document).

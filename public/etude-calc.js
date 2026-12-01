@@ -639,6 +639,16 @@
     purger.sort(function (a, b) { return (a.version || 0) - (b.version || 0); });
     return { purger: purger, gardees: gardees };
   }
+  /* Purge AUTOMATIQUE (DG 01/12/2026, « oui » à l'automatisation) : comme etudesAPurger, mais la DERNIÈRE version refusée
+   * est gardée : elle porte la clé du refus qui empêche le tick de relancer l'étude en boucle. */
+  function etudesAPurgerAuto(etudes) {
+    var sel = etudesAPurger(etudes);
+    if (!sel.purger.length) return sel;
+    var derniere = sel.purger[sel.purger.length - 1];
+    sel.purger = sel.purger.slice(0, -1);
+    sel.gardees.push({ id: derniere.id, version: derniere.version, statut: derniere.statut, motif: 'dernière version refusée gardée : elle porte la clé du refus (anti-boucle)' });
+    return sel;
+  }
   /* Tarifs USD par million de jetons (docs.claude.com, relus le 01/11/2026) ; traitement par lot = moitié prix. */
   var TARIFS = {
     'claude-opus-5-5': { entree: 4, sortie: 20, lecture_cache: 0.2, ecriture_cache_5m: 5, ecriture_cache_1h: 8 },
@@ -678,7 +688,7 @@
     versionCourante: versionCourante, etatPieceCoffre: etatPieceCoffre, alertesCoffre: alertesCoffre,
     originePiece: originePiece, ligneDossier: ligneDossier, compteursDossier: compteursDossier,
     lireBordereauFeuilles: lireBordereauFeuilles, choisirFeuilles: choisirFeuilles, chercherPA: chercherPA, prixVente: prixVente, totauxBordereau: totauxBordereau,
-    eligiblePreEtude: eligiblePreEtude, cleRefus: cleRefus, motifDejaEtudie: motifDejaEtudie, etudesAPurger: etudesAPurger,
+    eligiblePreEtude: eligiblePreEtude, cleRefus: cleRefus, motifDejaEtudie: motifDejaEtudie, etudesAPurger: etudesAPurger, etudesAPurgerAuto: etudesAPurgerAuto,
     coutUsd: coutUsd, estimerCout: estimerCout, controlePlafonds: controlePlafonds
   };
 }));

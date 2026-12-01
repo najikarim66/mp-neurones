@@ -11,7 +11,8 @@
  *    deux scans de 47 pages estimés 6,58 USD et refusés, 87 et 43 versions refusées en boucle) ;
  *  - une étude refusée porte la clé de son refus et le tick ne la relance pas tant que rien n'a changé ;
  *  - la purge (DG 01/12/2026) ne retire que les versions refusées sans coût, archive AVANT de supprimer, un dry-run ne touche à rien,
- *    et chaque appel ne traite qu'une tranche bornée (l'API coupe à 45 s) en rendant ce qui reste.
+ *    et chaque appel ne traite qu'une tranche bornée (l'API coupe à 45 s) en rendant ce qui reste ;
+ *  - la purge AUTOMATIQUE (tick) garde la dernière version refusée : elle porte la clé anti-boucle.
  * Nécessite les dépendances de l'API (cd api && npm ci). Lancer : node test/etude-plafonds.test.js
  * ========================================================================= */
 'use strict';
@@ -173,5 +174,25 @@ function purge() {
     return R._interne.purgerRefusees(db, V, true, 'dg@test', contKO).then(function () { check('archive en échec : la purge refuse', false, 'aucune erreur levée'); }, function (e) {
       check('archive en échec : la purge refuse et ne supprime rien', /stockage indisponible/.test(e.message) && supprimes.length === 7 && blobs['e_v6/textes.json'] === 10, e.message);
     });
-  }).then(fin).catch(function (e) { check('chemin de purge exécuté', false, e.stack); fin(); });
+  }).then(auto).then(fin).catch(function (e) { check('chemin de purge exécuté', false, e.stack); fin(); });
+
+  function auto() {
+    console.log("\n=== Purge automatique : la dernière version refusée reste (clé anti-boucle) ===");
+    var cleT = R._interne.cleRefusCourante(params);
+    etudes.push({ id: 'e_v20', veilleId: V, type_doc: 'etude', version: 20, statut: 'refusee', cout_usd: 0, dce: { blob: DCE1 }, refus: { cle: 'ancienne' } });
+    etudes.push({ id: 'e_v21', veilleId: V, type_doc: 'etude', version: 21, statut: 'refusee', cout_usd: 0, dce: { blob: DCE1 }, refus: { cle: cleT } });
+    blobs['e_v20/textes.json'] = 5; blobs['e_v21/textes.json'] = 7;
+    var selA = M.etudesAPurgerAuto(etudes.filter(function (e) { return supprimes.indexOf(e.id) < 0; }));
+    check('sélection auto : v6 et v20 partent, v21 (dernière refusée) gardée avec le motif anti-boucle', selA.purger.map(function (e) { return e.version; }).join(',') === '6,20' && selA.gardees.some(function (g) { return g.version === 21 && /anti-boucle/.test(g.motif); }), JSON.stringify(selA.purger.map(function (e) { return e.version; })));
+    check('sélection auto sur une liste sans refusée : rien à purger, rien d\'ajouté', M.etudesAPurgerAuto([{ id: 'p', version: 1, statut: 'prete' }]).purger.length === 0 && M.etudesAPurgerAuto([]).gardees.length === 0);
+    return R._interne.purgerRefusees(db, V, true, 'purge automatique (tick)', cont, true).then(function (pa) {
+      check('apply auto : v6 et v20 supprimées avec leurs fichiers, v21 intacte, bilan auto = true', pa.auto === true && pa.supprimes.documents === 2 && supprimes.slice(-2).join(',') === 'e_v6,e_v20' && blobs['e_v21/textes.json'] === 7 && !blobs['e_v20/textes.json'] && pa.termine === true, JSON.stringify(pa.supprimes) + ' ' + supprimes.join(','));
+      check('apply auto : audit porte « purge automatique (tick) »', crees[crees.length - 1].bilan.par === 'purge automatique (tick)');
+      var restantes = etudes.filter(function (e) { return supprimes.indexOf(e.id) < 0 && e.statut === 'refusee'; }); // les refusées seules : la prête (v3) primerait
+      check('après purge auto, le tick ne relance toujours pas l\'étude (v21 porte la clé courante)', /refusée \(version 21\)/.test(M.motifDejaEtudie(restantes, DCE1, cleT)), M.motifDejaEtudie(restantes, DCE1, cleT));
+      return R._interne.purgerRefusees(db, V, false, 'tick', cont, true).then(function (d2) {
+        check('dry-run auto suivant : plus rien à purger, v21 toujours listée gardée', d2.a_purger === 0 && d2.termine === true && d2.gardees.some(function (g) { return g.version === 21; }));
+      });
+    });
+  }
 }
