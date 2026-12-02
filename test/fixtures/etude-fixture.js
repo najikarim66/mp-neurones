@@ -127,4 +127,15 @@ function reponseApi(opts) {
   };
 }
 
-module.exports = { DOCS: DOCS, BLOCS: BLOCS, FEUILLES: FEUILLES, CATALOGUE: CATALOGUE, FICHE: FICHE, VEILLE: VEILLE, COFFRE: COFFRE, etudeComplete: etudeComplete, reponseApi: reponseApi, avecPages: avecPages };
+/* Documents d'études tels que la liste (/api/etudes sans veilleId) les lit : trois AO, versions multiples, un en cours, un refusé. */
+function listeDocs() {
+  return [
+    { id: 'etude_veille_fixture_v1', veilleId: 'veille_fixture', version: 1, type: 'pre', statut: 'refusee', statut_libelle: 'OCR non envoyé : coût estimé 6.58 USD au-dessus du plafond par étude (3 USD)', ref: 'AO 44/2026', objet: FICHE.objet, moa: FICHE.maitre_ouvrage, cree_le: '2026-11-30T10:00:00Z', maj_le: '2026-11-30T10:00:05Z', cout_usd: 0 },
+    { id: 'etude_veille_fixture_v2', veilleId: 'veille_fixture', version: 2, type: 'complete', statut: 'prete', statut_libelle: 'Étude prête — coût 0.86 USD', ref: 'AO 44/2026', objet: FICHE.objet, moa: FICHE.maitre_ouvrage, cree_le: '2026-12-01T12:52:15Z', terminee_le: '2026-12-01T12:55:40Z', cout_usd: 0.86, dce_telecharge_le: '2026-11-16T09:00:00Z' },
+    { id: 'etude_veille_b_v1', veilleId: 'veille_b', version: 1, type: 'pre', statut: 'analyse_en_cours', statut_libelle: 'Analyse en file chez Anthropic depuis 3 min (0 sur 1 terminée(s))', ref: '87/I/2026', objet: 'Fourniture et installation d\'un réseau informatique au siège', moa: 'Office national', cree_le: '2026-12-02T08:00:00Z', maj_le: '2026-12-02T08:03:00Z', cout_usd: 0.16 },
+    { id: 'etude_veille_c_v3', veilleId: 'veille_c', version: 3, type: 'pre', statut: 'refusee', statut_libelle: 'Non envoyée : plafond du mois atteint : 39.50 + 1.20 USD dépasse 40 USD', ref: '11/ISM/2026', objet: 'Travaux de câblage', moa: 'Institut', cree_le: '2026-11-16T11:18:51Z', maj_le: '2026-11-16T11:18:52Z', cout_usd: 0, refus: { cle: 'x' } },
+    { id: 'purge_x', veilleId: 'veille_c', type_doc: 'purge', bilan: {} }
+  ];
+}
+
+module.exports = { DOCS: DOCS, BLOCS: BLOCS, FEUILLES: FEUILLES, CATALOGUE: CATALOGUE, FICHE: FICHE, VEILLE: VEILLE, COFFRE: COFFRE, etudeComplete: etudeComplete, reponseApi: reponseApi, avecPages: avecPages, listeDocs: listeDocs };

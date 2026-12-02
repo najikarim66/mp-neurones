@@ -8,10 +8,11 @@
   `mp_config`, `mp_banques`, `mp_releves_banque`, `mp_paiements`, `mp_avenants`, `mp_avancements`, `mp_bordereau`, `mp_indices`,
   `mp_etudes_ao`, `mp_coffre_docs`, `mp_ocr_cache`, `mp_ocr_comparaisons`, `mp_mail_to`. Inventaire par `grep -rhoE "\bmp_[a-z_]+\b" api`.
 
-## Gates (26 fichiers dans `test/`, node pur, sans réseau ni base — `node test/<fichier>`)
+## Gates (27 fichiers dans `test/`, node pur, sans réseau ni base — `node test/<fichier>`)
 - Calculs métier (exécutent la logique pure, doctrine §3) : `echeances`, `cautions`, `avenant-date`, `rappr-lot`, `rapprochement-20-marches`,
   `releves-banque`, `piece-justif`, `pv-mainlevee`, `mainlevee-banque` (cycle DG 20/11, lettre PDF : `cd api && npm ci` d'abord), `dce-statut`, `acte-invariant-patch`, `apparier-acte`, `ocr-acte`, `ocr-mesure`.
-- Étude d'AO : `etude-sources`, `etude-ecarts`, `etude-coffre`, `etude-coffre-hors-api`, `etude-bordereau-xlsx`, `etude-pieces`, `etude-plafonds`
+- Étude d'AO : `etude-sources`, `etude-ecarts`, `etude-coffre`, `etude-coffre-hors-api`, `etude-bordereau-xlsx`, `etude-pieces`, `etude-liste` (page « Études d'AO » :
+  `GET /api/etudes` sans veilleId = une ligne par AO, dernière version, `listeEtudes` ; nav sous la veille ; e2e dans `etude-ecran.spec.js`), `etude-plafonds`
   (plafonds de coût ; un PDF numérisé s'estime PAR PAGE — `JETONS_PAGE_PDF` — jamais au poids ; une étude refusée porte `refus.cle` = mois | modèle |
   plafonds | `VERSION_ESTIMATION`, et le tick ne la relance que si la clé ou le DCE change — `motifDejaEtudie` ; constat DG 01/12/2026 : 87 versions en boucle ;
   purge DG `POST /api/etude-purger { veilleId, apply }` : versions refusées sans coût seulement, dry-run par défaut, archive Blob `mp-etudes/archives/purge-refusees/` avant suppression, audit `type_doc: purge` ; **automatique** au tick (DG 01/12) : une tranche par tick sans pré-étude lancée, `etudesAPurgerAuto` garde la

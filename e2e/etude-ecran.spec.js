@@ -53,6 +53,30 @@ async function controlerLisibilite(page) {
   });
 }
 
+test('Page Études : liste par AO, lisibilité, clic ouvre l\'étude', async ({ page }) => {
+  await monter(page);
+  await page.route((u) => /\/api\/etudes$/.test(u.pathname) && !u.search, (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ etudes: require('../public/etude-calc.js').listeEtudes(F.listeDocs()), mois: '2026-12', conso_mois_usd: 2.07 }) }));
+  // Le lien de navigation existe et ouvre la page.
+  await expect(page.locator('.ni[data-page="etudes"]')).toHaveText(/Études d'AO/);
+  await page.locator('.ni[data-page="etudes"]').click();
+  await expect(page.locator('[data-ecran="etudes"]')).toBeVisible();
+  await expect(page.locator('tr[data-etude]')).toHaveCount(3);
+  await expect(page.locator('tr[data-etude]').first()).toHaveAttribute('data-etude', 'analyse_en_cours');
+  await expect(page.locator('[data-kpi="pretes"] b')).toHaveText('1');
+  // Objet entier, lisible, rien de tronqué.
+  await expect(page.locator('tr[data-veille="veille_fixture"]')).toContainText(F.FICHE.objet);
+  const lis = await controlerLisibilite(page);
+  expect(lis.petits, 'textes sous 12 px').toEqual([]);
+  expect(lis.tronques, 'textes tronqués').toEqual([]);
+  // Le texte visible ne montre aucun identifiant technique.
+  const texte = await page.locator('#pb').innerText();
+  expect(texte).not.toMatch(/veille_fixture|etude_veille/);
+  // Ouvrir : la fiche de l'étude de cet AO s'affiche.
+  await page.locator('tr[data-veille="veille_fixture"] [data-ouvrir]').click();
+  await expect(page.locator('[data-ecran="etude"]')).toBeVisible();
+  await expect(page.locator('[data-section="avis"] .et-stamp')).toContainText('On y va');
+});
+
 test('Étude : sources, à vérifier, écart en rouge, lisibilité', async ({ page }) => {
   await monter(page);
   await page.evaluate(() => window.etudeOuvrir('veille_fixture'));

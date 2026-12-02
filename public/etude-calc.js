@@ -649,6 +649,46 @@
     sel.gardees.push({ id: derniere.id, version: derniere.version, statut: derniere.statut, motif: 'dernière version refusée gardée : elle porte la clé du refus (anti-boucle)' });
     return sel;
   }
+
+  /* ---------- Page « Études » (DG 02/12/2026) : une ligne par AO, sa dernière version en tête ---------- */
+  var ETATS_ETUDE = { prete: 'Prête', preparation: 'En cours', ocr_en_cours: 'En cours', analyse_en_cours: 'En cours', refusee: 'Non envoyée', echec: 'Échec' };
+  function libelleEtatEtude(statut) { return ETATS_ETUDE[statut] || (statut ? String(statut) : 'état inconnu'); }
+  function listeEtudes(docs) {
+    var parAo = {}, i, d, l, k;
+    for (i = 0; i < (docs || []).length; i++) {
+      d = docs[i];
+      if (!d || !d.veilleId || (d.type_doc && d.type_doc !== 'etude')) continue;
+      l = parAo[d.veilleId];
+      if (!l) l = parAo[d.veilleId] = { veilleId: d.veilleId, nb_versions: 0, cout_total_usd: 0, derniere: null };
+      l.nb_versions++;
+      l.cout_total_usd = Math.round((l.cout_total_usd + (Number(d.cout_usd) || 0)) * 10000) / 10000;
+      if (!l.derniere || (d.version || 0) > (l.derniere.version || 0)) l.derniere = d;
+    }
+    var out = [];
+    for (k in parAo) if (parAo.hasOwnProperty(k)) {
+      l = parAo[k]; d = l.derniere;
+      out.push({ veilleId: l.veilleId, aoId: d.aoId || null, ref: d.ref || 'AO sans référence', objet: d.objet || 'objet non renseigné', moa: d.moa || 'maître d\'ouvrage non renseigné',
+        version: d.version, nb_versions: l.nb_versions, type: d.type === 'pre' ? 'pre' : 'complete', statut: d.statut, etat: libelleEtatEtude(d.statut),
+        en_cours: d.statut === 'preparation' || d.statut === 'ocr_en_cours' || d.statut === 'analyse_en_cours',
+        statut_libelle: d.statut_libelle || '', date: d.terminee_le || d.maj_le || d.cree_le || null, cree_par: d.cree_par || null,
+        cout_usd: Number(d.cout_usd) || 0, cout_total_usd: l.cout_total_usd, dce_telecharge_le: d.dce_telecharge_le || (d.dce && d.dce.telecharge_le) || null });
+    }
+    out.sort(function (a, b) {
+      if (a.en_cours !== b.en_cours) return a.en_cours ? -1 : 1;
+      var da = String(a.date || ''), db = String(b.date || '');
+      return db < da ? -1 : (db > da ? 1 : 0);
+    });
+    return out;
+  }
+  function compteursEtudes(lignes) {
+    var c = { total: 0, en_cours: 0, pretes: 0, non_envoyees: 0, echecs: 0, cout_total_usd: 0 };
+    (lignes || []).forEach(function (l) {
+      c.total++;
+      if (l.en_cours) c.en_cours++; else if (l.statut === 'prete') c.pretes++; else if (l.statut === 'refusee') c.non_envoyees++; else if (l.statut === 'echec') c.echecs++;
+      c.cout_total_usd = Math.round((c.cout_total_usd + (l.cout_total_usd || 0)) * 10000) / 10000;
+    });
+    return c;
+  }
   /* Tarifs USD par million de jetons (docs.claude.com, relus le 01/11/2026) ; traitement par lot = moitié prix. */
   var TARIFS = {
     'claude-opus-5-5': { entree: 4, sortie: 20, lecture_cache: 0.2, ecriture_cache_5m: 5, ecriture_cache_1h: 8 },
@@ -689,6 +729,7 @@
     originePiece: originePiece, ligneDossier: ligneDossier, compteursDossier: compteursDossier,
     lireBordereauFeuilles: lireBordereauFeuilles, choisirFeuilles: choisirFeuilles, chercherPA: chercherPA, prixVente: prixVente, totauxBordereau: totauxBordereau,
     eligiblePreEtude: eligiblePreEtude, cleRefus: cleRefus, motifDejaEtudie: motifDejaEtudie, etudesAPurger: etudesAPurger, etudesAPurgerAuto: etudesAPurgerAuto,
+    ETATS_ETUDE: ETATS_ETUDE, libelleEtatEtude: libelleEtatEtude, listeEtudes: listeEtudes, compteursEtudes: compteursEtudes,
     coutUsd: coutUsd, estimerCout: estimerCout, controlePlafonds: controlePlafonds
   };
 }));

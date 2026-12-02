@@ -20,6 +20,14 @@
 
   var CSS = '' +
     '.et-wrap{display:flex;flex-direction:column;gap:14px;font-size:14px;color:#1d2a44}' +
+    /* Page « Études » (02/12/2026) : couleurs par jetons de la charte uniquement, rien sous 12 px, aucune troncature. */
+    '.et-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}' +
+    '.et-kpi{background:var(--charte-carte);border:1px solid var(--charte-bord);border-radius:12px;padding:12px 14px}' +
+    '.et-kpi b{display:block;font-size:22px;font-weight:600;color:var(--charte-encre)}.et-kpi span{font-size:13px;color:var(--charte-encre2)}' +
+    '.et-scroll{overflow-x:auto}' +
+    '.et-liste{width:100%;border-collapse:collapse;font-size:14px}.et-liste th,.et-liste td{padding:8px 10px;border-bottom:1px solid var(--charte-bord);vertical-align:top;text-align:left}' +
+    '.et-liste th{font-size:13px;color:var(--charte-encre2);font-weight:600;white-space:nowrap}.et-liste td.et-num{white-space:nowrap}.et-liste small{font-size:12px;color:var(--charte-encre2)}' +
+    '.et-liste tr[data-veille]{cursor:pointer}' +
     '.et-ao{background:#fff;border:1px solid #d9dde5;border-radius:12px;padding:16px 20px 0}' +
     '.et-top{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}' +
     '.et-ref{font-weight:600;color:#1d3a6e;font-size:14px}' +
@@ -381,7 +389,37 @@
       (liste ? '<div class="et-tbl"><table><thead><tr><th>AO</th><th>Étude</th><th>État</th><th>Jetons en entrée</th><th>Jetons en sortie</th><th>Coût</th><th>Durée</th></tr></thead><tbody>' + liste + '</tbody></table></div>' : '') + '</div>';
   }
 
-  return { CSS: CSS, htmlEtude: htmlEtude, htmlCoffre: htmlCoffre, htmlParams: htmlParams, lignesDossier: lignesDossier, EN_COURS: EN_COURS, dateHeure: dateHeure };
+  /* ---------- Page « Études » : toutes les études, une ligne par AO (DG 02/12/2026) ---------- */
+  function usd(n) { return (n == null || !isFinite(n) ? '0,00' : (Math.round(n * 100) / 100).toFixed(2).replace('.', ',')) + ' USD'; }
+  function htmlEtudes(lignes, opts) {
+    opts = opts || {};
+    lignes = lignes || [];
+    var c = M.compteursEtudes(lignes);
+    var kpi = '<div class="et-kpis" data-compteurs="' + c.total + '">' +
+      '<div class="et-kpi" data-kpi="en_cours"><b>' + c.en_cours + '</b><span>en cours</span></div>' +
+      '<div class="et-kpi" data-kpi="pretes"><b>' + c.pretes + '</b><span>prête' + (c.pretes > 1 ? 's' : '') + '</span></div>' +
+      '<div class="et-kpi" data-kpi="non_envoyees"><b>' + c.non_envoyees + '</b><span>non envoyée' + (c.non_envoyees > 1 ? 's' : '') + ' (plafond)</span></div>' +
+      '<div class="et-kpi" data-kpi="echecs"><b>' + c.echecs + '</b><span>en échec</span></div>' +
+      '<div class="et-kpi" data-kpi="cout"><b>' + e(usd(c.cout_total_usd)) + '</b><span>coût total des études' + (opts.conso_mois_usd != null ? ', ' + e(usd(opts.conso_mois_usd)) + ' ce mois' : '') + '</span></div></div>';
+    if (!lignes.length) {
+      return cssTag() + '<div class="et-wrap" data-ecran="etudes">' + kpi + '<div class="et-info" data-vide="1">Aucune étude pour l\'instant. Une étude se lance depuis la veille AO, bouton « Étude » d\'un AO dont le DCE est téléchargé ; la pré-étude automatique s\'occupe des AO au-dessus du seuil.</div></div>';
+    }
+    var rows = lignes.map(function (l) {
+      var tag = l.en_cours ? 'neg' : (l.statut === 'prete' ? 'ok' : 'bad');
+      return '<tr data-etude="' + e(l.statut) + '" data-veille="' + e(l.veilleId) + '">' +
+        '<td class="et-ref">' + e(l.ref) + '</td><td>' + e(l.objet) + '</td><td>' + e(l.moa) + '</td>' +
+        '<td>' + (l.type === 'pre' ? 'Pré-étude' : 'Étude complète') + (l.nb_versions > 1 ? '<br><small>version ' + e(l.version) + ' sur ' + l.nb_versions + '</small>' : '') + '</td>' +
+        '<td><span class="et-tag ' + tag + '">' + e(l.etat) + '</span>' + (l.statut !== 'prete' && l.statut_libelle ? '<br><small>' + e(l.statut_libelle) + '</small>' : '') + '</td>' +
+        '<td>' + e(dateHeure(l.date)) + '</td>' +
+        '<td class="et-num">' + e(usd(l.cout_usd)) + (l.nb_versions > 1 && l.cout_total_usd !== l.cout_usd ? '<br><small>' + e(usd(l.cout_total_usd)) + ' toutes versions</small>' : '') + '</td>' +
+        '<td><button class="et-btn sm pri" data-ouvrir="' + e(l.veilleId) + '">Ouvrir</button></td></tr>';
+    }).join('');
+    return cssTag() + '<div class="et-wrap" data-ecran="etudes">' + kpi +
+      '<section class="et-card"><h2>Études d\'AO <small>' + lignes.length + ' AO étudié' + (lignes.length > 1 ? 's' : '') + ', dernière version de chacun, les études en cours en tête</small></h2>' +
+      '<div class="et-scroll"><table class="et-liste"><thead><tr><th>Référence</th><th>Objet</th><th>Maître d\'ouvrage</th><th>Type</th><th>État</th><th>Faite le</th><th>Coût</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div></section></div>';
+  }
+
+  return { CSS: CSS, htmlEtude: htmlEtude, htmlEtudes: htmlEtudes, htmlCoffre: htmlCoffre, htmlParams: htmlParams, lignesDossier: lignesDossier, EN_COURS: EN_COURS, dateHeure: dateHeure, usd: usd };
 }));
 
 /* =========================================================================
@@ -396,6 +434,22 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
   function pb() { return document.getElementById('pb'); }
   function api(url, opts) { return window.apiFetch ? window.apiFetch(url, opts) : fetch(url, opts).then(function (r) { if (!r.ok) return r.text().then(function (t) { throw new Error('HTTP ' + r.status + ': ' + t); }); return r.json(); }); }
   function msg(t, ok) { if (window.toast) window.toast(t, ok); }
+
+  /* Page « Études » : liste de toutes les études (une ligne par AO), rafraîchie tant qu'une étude est en cours. */
+  var L = { lignes: null, erreur: null, conso: null, timer: null };
+  function chargerEtudes() {
+    return api('/api/etudes').then(function (r) { L.lignes = (r && r.etudes) || []; L.conso = r ? r.conso_mois_usd : null; L.erreur = null; if (window.S.page === 'etudes') dessinerEtudes(); })
+      .catch(function (x) { L.erreur = x.message; if (window.S.page === 'etudes') dessinerEtudes(); });
+  }
+  function dessinerEtudes() {
+    var el = pb(); if (!el || window.S.page !== 'etudes') return;
+    if (L.erreur) { el.innerHTML = '<div class="info-box info-amber">Liste des études illisible : ' + window.esc(L.erreur) + '</div>'; return; }
+    if (!L.lignes) { el.innerHTML = '<div style="padding:20px;font-size:14px">Chargement des études…</div>'; return; }
+    el.innerHTML = U.htmlEtudes(L.lignes, { conso_mois_usd: L.conso });
+    clearTimeout(L.timer);
+    if (L.lignes.some(function (l) { return l.en_cours; })) L.timer = setTimeout(function () { if (window.S.page !== 'etudes') return; api('/api/etudes-tick').catch(function () { return null; }).then(chargerEtudes); }, 20000);
+  }
+  window.etudesOuvrir = function () { L.lignes = null; L.erreur = null; window.nav('etudes'); };
 
   window.etudeOuvrir = function (veilleId, onglet) {
     E.veilleId = veilleId; E.data = null; E.onglet = onglet || 'etude'; E.sel = null; E.erreur = null;
@@ -539,8 +593,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
 
   /* ---------- Délégation des clics ---------- */
   document.addEventListener('click', function (ev) {
-    var t = ev.target && ev.target.closest ? ev.target.closest('[data-src],[data-onglet],[data-action],[data-fichier],[data-valider],[data-coffre],[data-voir-coffre],[data-deposer],[data-nouvelle-version],[data-filtre-coffre]') : null;
+    var t = ev.target && ev.target.closest ? ev.target.closest('[data-src],[data-onglet],[data-action],[data-fichier],[data-valider],[data-coffre],[data-voir-coffre],[data-deposer],[data-nouvelle-version],[data-filtre-coffre],[data-ouvrir],tr[data-veille]') : null;
     if (!t || !pb() || !pb().contains(t)) return;
+    if (t.hasAttribute('data-ouvrir')) { window.etudeOuvrir(t.getAttribute('data-ouvrir')); return; }
+    if (t.hasAttribute('data-veille')) { window.etudeOuvrir(t.getAttribute('data-veille')); return; }
     if (t.hasAttribute('data-src')) { E.sel = +t.getAttribute('data-src'); dessiner(); var a = document.querySelector('[data-panneau-source]'); if (a && a.scrollIntoView && window.innerWidth < 980) a.scrollIntoView({ behavior: 'smooth' }); return; }
     if (t.hasAttribute('data-onglet')) { E.onglet = t.getAttribute('data-onglet'); E.sel = null; dessiner(); return; }
     if (t.hasAttribute('data-fichier')) { telecharger(t.getAttribute('data-fichier')); return; }
@@ -557,10 +613,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
   });
 
   /* ---------- Pages ---------- */
-  if (typeof window.TITLES !== 'undefined') { window.TITLES.etude = 'Étude d\'AO'; window.TITLES.coffre = 'Documents de la société'; }
+  if (typeof window.TITLES !== 'undefined') { window.TITLES.etude = 'Étude d\'AO'; window.TITLES.coffre = 'Documents de la société'; window.TITLES.etudes = 'Études d\'AO'; }
   var renderAvant = window.render;
   window.render = function () {
     if (window.S.page === 'etude') { if (!E.data && !E.erreur) charger(); dessiner(); return; }
+    if (window.S.page === 'etudes') { if (!L.lignes && !L.erreur) chargerEtudes(); dessinerEtudes(); return; }
     if (window.S.page === 'coffre') { if (!K.docs) chargerCoffre(); dessinerCoffre(); return; }
     renderAvant();
     if (window.S.page === 'parametres') { var el = pb(); if (el && !document.getElementById('param-etude')) { var d = document.createElement('div'); d.id = 'param-etude'; el.appendChild(d); } chargerParams(); }
@@ -582,6 +639,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
     var apres = document.querySelector('.ni[data-page="veille"]') || ao;
     apres.parentNode.insertBefore(n, apres.nextSibling);
     n.addEventListener('click', function () { K.filtre = null; window.nav('coffre'); });
+    // « Études d'AO » juste sous la veille (avant « Documents de la société »).
+    var m = document.createElement('div'); m.className = 'ni'; m.setAttribute('data-page', 'etudes'); m.style.paddingLeft = '34px'; m.style.fontSize = '12px';
+    m.innerHTML = '<span class="ni-ic">&#x1F50D;</span>Études d\'AO';
+    apres.parentNode.insertBefore(m, apres.nextSibling);
+    m.addEventListener('click', function () { window.etudesOuvrir(); });
   }
   function init() { lienNav(); chargerCoffre(); api('/api/etudes-tick').catch(function () { return null; }); }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { setTimeout(init, 50); }); else setTimeout(init, 50);

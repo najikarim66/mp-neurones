@@ -496,7 +496,12 @@ module.exports = async function routesEtude(fn, context, req, outils) {
   try {
     if (fn === "etudes") {
       const veilleId = req.query && req.query.veilleId;
-      if (!veilleId) { json(400, { error: "veilleId manquant" }); return true; }
+      if (!veilleId) {
+        // Page « Études » (DG 02/12/2026) : toutes les études, une ligne par AO (dernière version), sans le détail des résultats.
+        const docs = (await db.container(C_ETUDES).items.query("SELECT c.id, c.veilleId, c.aoId, c.version, c.type, c.statut, c.statut_libelle, c.ref, c.objet, c.moa, c.type_ao, c.cree_le, c.cree_par, c.soumise_le, c.terminee_le, c.maj_le, c.cout_usd, c.estimation_usd, c.dce.telecharge_le AS dce_telecharge_le FROM c WHERE c.type_doc = 'etude'").fetchAll()).resources;
+        json(200, { etudes: MPEtude.listeEtudes(docs), mois: moisCourant(), conso_mois_usd: await consoMois(db, moisCourant()) });
+        return true;
+      }
       const veille = await lireVeille(db, veilleId);
       if (!veille) { json(404, { error: "AO de la veille introuvable" }); return true; }
       const etudes = await etudesDe(db, veilleId);
