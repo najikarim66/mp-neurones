@@ -52,6 +52,8 @@ jobs:
         run: node test/etude-bordereau-xlsx.test.js
       - name: Pièces générées valides
         run: node test/etude-pieces.test.js
+      - name: Charte Word des pièces (page de garde, titres, tableaux, en-tête, pied, note de relecture)
+        run: node test/etude-charte-word.test.js
       - name: Plafonds de coût bloquent l'envoi
         run: node test/etude-plafonds.test.js
       - name: Page Études (une ligne par AO, rien de tronqué, aucun identifiant visible)

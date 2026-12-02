@@ -10,7 +10,9 @@ const { zipSync, strToU8 } = require("fflate");
 const MPEtude = require("../etude-calc.js");
 
 const { Document, Packer, Paragraph, TextRun, Table, TableRow, TableCell, WidthType, AlignmentType, HeadingLevel,
-  BorderStyle, ShadingType, Footer, Header, PageNumber, LevelFormat } = docx;
+  BorderStyle, ShadingType, Footer, Header, PageNumber, LevelFormat, ImageRun, PageBreak, TableOfContents, TabStopType } = docx;
+const path = require("path");
+const fs = require("fs");
 
 const fmt = (n) => MPEtude.montantFR(n);
 const jourFR = (d) => MPEtude.dateFR((d || new Date()).toISOString().slice(0, 10));
@@ -119,24 +121,67 @@ async function bordereauXlsx(ctx) {
   return { buffer: Buffer.from(buf), lignes: { premiere, derniere, ht, tva, ttc } };
 }
 
-/* ========================= WORD ========================= */
+/* ========================= WORD =========================
+ * Charte des documents (DG 02/12/2026, alignée sur les mémoires techniques Neurones de 2026 — Kénitra, AO 13/2026) :
+ *  - A4, marges 2 cm, Calibri 11 justifié ; titres numérotés bleu foncé (18 / 14 / 12 pt) ;
+ *  - tableaux : en-tête bleu foncé sur texte blanc, lignes alternées blanc / gris très clair, bordures gris clair ;
+ *  - toute mention « [à compléter …] » ou « [à signer] » ressort sur fond jaune pâle ;
+ *  - en-tête « <Document> — Appel d'offres n° <réf> — <maître d'ouvrage> » 9 pt, pied « <Société> | Page x / y | AO <réf> » 9 pt ;
+ *  - documents techniques : page de garde (logo, maître d'ouvrage, AO, objet entier, titre, soumissionnaire, date limite),
+ *    sommaire sur le mémoire ; formulaires et courriers : papier à en-tête (logo + identité) sans page de garde ;
+ *  - les sources du dossier ne figurent plus dans le corps : « Note de relecture interne » en fin de document, à retirer avant dépôt.
+ */
 const POLICE = "Calibri";
+const C = { bleu: "1F4E78", bleu2: "2E75B6", gris: "595959", bord: "D9D9D9", fond: "F8F9FA", jauneFond: "FFF2CC", jauneTexte: "BF8F00", rouge: "B3261E", blanc: "FFFFFF", noir: "000000" };
+const LARGEUR = 9638; // 21 cm moins 2 × 2 cm, en DXA
+const MARGE = 1134;   // 2 cm
+const A_COMPLETER = /\[(à|a) (compléter|completer|signer|confirmer)|\[À COMPLÉTER|\[date\]|\[réf\]|\[société\]|\[banque\]|\[marque\]|\[référence\]|\[nom et prénom|\[qualité\]|\[capital\]|\[adresse\]|\[CNSS\]|\[ville\]|\[RC\]|\[patente\]|\[ICE\]|\[RIB\]|\[montant/;
+let LOGO = null;
+try { LOGO = fs.readFileSync(path.join(__dirname, "..", "assets", "logo-neurones.png")); } catch (e) { LOGO = null; }
+
+function run(texte, o) {
+  o = o || {};
+  return new TextRun({ text: String(texte == null ? "" : texte), bold: o.bold, italics: o.italic, size: o.size || 22, font: POLICE, color: o.color, allCaps: o.majuscules });
+}
+/* Paragraphe. o.heading : style de titre (la mise en forme vient du style). o.note : remarque interne, encadrée jaune.
+ * Une mention « [à compléter …] » ressort d'elle-même sur fond jaune (texte doré, gras italique). */
 function p(texte, o) {
   o = o || {};
-  return new Paragraph({ alignment: o.align, spacing: { after: o.after != null ? o.after : 120 }, heading: o.heading,
-    children: [new TextRun({ text: String(texte == null ? "" : texte), bold: o.bold, italics: o.italic, size: o.size || 22, font: POLICE, color: o.color })] });
+  const t = String(texte == null ? "" : texte);
+  if (o.heading) return new Paragraph({ heading: o.heading, alignment: o.align, spacing: o.after != null ? { after: o.after } : undefined, children: [new TextRun({ text: t, font: POLICE })] });
+  const encadre = o.note || (!o.brut && A_COMPLETER.test(t));
+  return new Paragraph({
+    alignment: o.align || (o.center ? AlignmentType.CENTER : AlignmentType.JUSTIFIED),
+    spacing: { before: o.before != null ? o.before : (encadre ? 80 : 0), after: o.after != null ? o.after : 120, line: 276 },
+    shading: encadre ? { type: ShadingType.CLEAR, color: "auto", fill: C.jauneFond } : undefined,
+    border: o.filet ? { bottom: { style: BorderStyle.SINGLE, size: 6, color: C.bleu, space: 4 } } : undefined,
+    keepNext: o.keepNext,
+    children: [run(t, { bold: encadre ? true : o.bold, italic: encadre ? true : o.italic, size: o.size, color: encadre ? C.jauneTexte : o.color, majuscules: o.majuscules })]
+  });
 }
 function cell(t, w, o) {
   o = o || {};
-  return new TableCell({ width: { size: w, type: WidthType.DXA }, shading: o.fill ? { type: ShadingType.CLEAR, color: "auto", fill: o.fill } : undefined,
-    margins: { top: 60, bottom: 60, left: 100, right: 100 },
-    children: String(t == null ? "" : t).split("\n").map((l) => new Paragraph({ children: [new TextRun({ text: l, bold: o.bold, size: 20, font: POLICE, color: o.color })] })) });
+  const txt = String(t == null ? "" : t);
+  const complet = !o.entete && A_COMPLETER.test(txt);
+  const bord = (couleur, sz) => ({ style: BorderStyle.SINGLE, size: sz, color: couleur });
+  const b = o.entete ? bord(C.bleu, 8) : bord(C.bord, 6);
+  return new TableCell({
+    width: { size: w, type: WidthType.DXA },
+    shading: { type: ShadingType.CLEAR, color: "auto", fill: o.entete ? C.bleu : (complet ? C.jauneFond : (o.fill || (o.alt ? C.fond : C.blanc))) },
+    borders: { top: b, bottom: b, left: b, right: b },
+    margins: { top: o.entete ? 100 : 80, bottom: o.entete ? 100 : 80, left: 120, right: 120 },
+    children: txt.split("\n").map((l) => new Paragraph({ spacing: { after: 0 }, alignment: o.align, children: [run(l, { bold: o.entete || o.bold || complet, italic: complet, size: o.entete ? 22 : 20, color: o.entete ? C.blanc : (complet ? C.jauneTexte : (o.color || C.noir)) })] }))
+  });
 }
-function tableau(entetes, lignes, largeurs) {
-  const total = largeurs.reduce((a, b) => a + b, 0);
-  return new Table({ width: { size: total, type: WidthType.DXA }, columnWidths: largeurs,
-    rows: [new TableRow({ tableHeader: true, children: entetes.map((e, i) => cell(e, largeurs[i], { bold: true, fill: "E6ECF7" })) })]
-      .concat(lignes.map((l) => new TableRow({ children: l.map((v, i) => cell(v, largeurs[i])) }))) });
+/* Tableau pleine largeur : les largeurs demandées sont ramenées à LARGEUR, en-tête répété, lignes alternées. o.cle : première colonne en gras. */
+function tableau(entetes, lignes, largeurs, o) {
+  o = o || {};
+  const somme = largeurs.reduce((a, b) => a + b, 0);
+  const L = largeurs.map((w, i) => (i === largeurs.length - 1 ? LARGEUR - largeurs.slice(0, -1).reduce((a, b) => a + Math.round(b * LARGEUR / somme), 0) : Math.round(w * LARGEUR / somme)));
+  const rows = [];
+  if (entetes && entetes.length) rows.push(new TableRow({ tableHeader: true, children: entetes.map((e, i) => cell(e, L[i], { entete: true })) }));
+  lignes.forEach((l, r) => rows.push(new TableRow({ cantSplit: true, children: l.map((v, i) => cell(v, L[i], { alt: r % 2 === 1, bold: o.cle && i === 0 })) })));
+  return new Table({ width: { size: LARGEUR, type: WidthType.DXA }, columnWidths: L, rows });
 }
 function identite(soc) {
   soc = soc || {};
@@ -150,20 +195,107 @@ function identite(soc) {
     ["RIB", v(soc.rib) + (soc.banque ? " — " + soc.banque : "")]
   ];
 }
-async function documentWord(titre, enfants, ctx) {
-  const pied = "Brouillon généré par MP Manager le " + jourFR() + " — à relire et signer avant dépôt. AO n° " + (ctx.ref || "non renseigné");
+function logoRun(largeurPx) {
+  if (!LOGO) return null;
+  const h = Math.round(largeurPx * 360 / 390);
+  return new ImageRun({ type: "png", data: LOGO, transformation: { width: largeurPx, height: h }, altText: { title: "Logo", description: "Logo de la société", name: "logo" } });
+}
+const vide = (after) => new Paragraph({ spacing: { after: after || 0 }, children: [] });
+const sautDePage = () => new Paragraph({ children: [new PageBreak()] });
+
+/* Page de garde des documents techniques. */
+function pageDeGarde(titre, sousTitre, ctx) {
+  const s = ctx.societe || {};
+  const l = logoRun(96);
+  const out = [];
+  out.push(new Paragraph({ alignment: AlignmentType.CENTER, spacing: { after: 240 }, children: l ? [l] : [run((s.raison_sociale || "NEURONES TECHNOLOGIES").toUpperCase(), { bold: true, size: 32, color: C.bleu })] }));
+  out.push(p("ROYAUME DU MAROC", { center: true, bold: true, size: 30, after: 60, brut: true }));
+  out.push(p(String(ctx.moa || "Maître d'ouvrage non renseigné").toUpperCase(), { center: true, bold: true, size: 26, after: 480, brut: true }));
+  out.push(p("APPEL D'OFFRES OUVERT", { center: true, bold: true, size: 26, after: 60, brut: true }));
+  out.push(p("N° " + (ctx.ref || "non renseigné"), { center: true, bold: true, size: 36, color: C.bleu, after: 200, brut: true }));
+  out.push(p(ctx.objet || "Objet non renseigné", { center: true, bold: true, size: 26, after: 600, brut: true }));
+  out.push(new Paragraph({ alignment: AlignmentType.CENTER, spacing: { before: 200, after: sousTitre ? 60 : 200 },
+    border: { top: { style: BorderStyle.SINGLE, size: 12, color: C.bleu, space: 10 }, bottom: sousTitre ? undefined : { style: BorderStyle.SINGLE, size: 12, color: C.bleu, space: 10 } },
+    children: [run(titre, { bold: true, size: 44, color: C.bleu, majuscules: true })] }));
+  if (sousTitre) out.push(new Paragraph({ alignment: AlignmentType.CENTER, spacing: { after: 600 }, border: { bottom: { style: BorderStyle.SINGLE, size: 12, color: C.bleu, space: 10 } }, children: [run(sousTitre, { size: 24, color: C.gris })] }));
+  out.push(p("Soumissionnaire", { center: true, size: 22, color: C.gris, after: 40, brut: true }));
+  out.push(p((s.raison_sociale || "[à compléter : raison sociale]").toUpperCase(), { center: true, bold: true, size: 32, after: 200 }));
+  out.push(tableau(null, identite(s).filter((x) => !/^(RIB)$/.test(x[0])), [3000, 6638], { cle: true }));
+  out.push(vide(300));
+  if (ctx.dateLimite) out.push(p("Date limite de remise des plis : " + ctx.dateLimite, { center: true, size: 22, after: 60, brut: true }));
+  out.push(p("Document établi le " + jourFR() + (ctx.version ? " — version " + ctx.version : ""), { center: true, size: 20, color: C.gris, after: 400, brut: true }));
+  out.push(p("Brouillon préparé par MP Manager : relire, compléter les mentions surlignées en jaune, retirer la note de relecture en fin de document et ce bandeau avant dépôt.", { note: true, size: 20 }));
+  out.push(sautDePage());
+  return out;
+}
+/* Papier à en-tête des formulaires et courriers (pas de page de garde). */
+function enTeteLettre(titre, ctx) {
+  const s = ctx.societe || {};
+  const l = logoRun(72);
+  const idLignes = [s.raison_sociale || "NEURONES TECHNOLOGIES", [s.adresse, s.cp, s.ville].filter(Boolean).join(" "), ["RC " + (s.rc || ""), "ICE " + (s.ice || ""), "IF " + (s.if || ""), "CNSS " + (s.cnss || "")].filter((x) => !/ $/.test(x)).join(" · ")].filter(Boolean);
+  const gauche = new TableCell({ width: { size: 1600, type: WidthType.DXA }, borders: sansBord(), children: [new Paragraph({ spacing: { after: 0 }, children: l ? [l] : [run(idLignes[0], { bold: true, color: C.bleu })] })] });
+  const droite = new TableCell({ width: { size: LARGEUR - 1600, type: WidthType.DXA }, borders: sansBord(), children: idLignes.map((t, i) => new Paragraph({ spacing: { after: 0 }, children: [run(t, { bold: i === 0, size: i === 0 ? 26 : 18, color: i === 0 ? C.bleu : C.gris })] })) });
+  return [
+    new Table({ width: { size: LARGEUR, type: WidthType.DXA }, columnWidths: [1600, LARGEUR - 1600], rows: [new TableRow({ children: [gauche, droite] })] }),
+    new Paragraph({ spacing: { before: 120, after: 240 }, border: { bottom: { style: BorderStyle.SINGLE, size: 8, color: C.bleu, space: 2 } }, children: [] }),
+    p(titre, { bold: true, size: 32, color: C.bleu, after: 120, brut: true, align: AlignmentType.LEFT }),
+    p("Appel d'offres n° " + (ctx.ref || "non renseigné") + " — " + (ctx.objet || ""), { size: 22, after: 40, brut: true, align: AlignmentType.LEFT }),
+    p("Maître d'ouvrage : " + (ctx.moa || "non renseigné"), { size: 22, after: 280, brut: true, align: AlignmentType.LEFT })
+  ];
+}
+function sansBord() { const n = { style: BorderStyle.NONE, size: 0, color: C.blanc }; return { top: n, bottom: n, left: n, right: n }; }
+
+/* Document complet. o.garde (défaut true) : page de garde ; o.sousTitre ; o.sommaire : table des matières ; o.annexe : paragraphes en fin. */
+async function documentWord(titre, enfants, ctx, o) {
+  o = o || {};
+  const s = ctx.societe || {};
+  const garde = o.garde !== false;
+  const ref = ctx.ref || "non renseigné";
+  const corps = [];
+  if (garde) corps.push(...pageDeGarde(titre, o.sousTitre, ctx));
+  else corps.push(...enTeteLettre(titre, ctx));
+  if (o.sommaire) {
+    corps.push(p("Sommaire", { bold: true, size: 36, color: C.bleu, brut: true, align: AlignmentType.LEFT, before: 0, after: 240 })); // hors style Titre : ne se liste pas lui-même
+    corps.push(new TableOfContents("Sommaire", { hyperlink: true, headingStyleRange: "1-2" }));
+    corps.push(sautDePage());
+  }
+  corps.push(...enfants);
+  if (o.annexe && o.annexe.length) { corps.push(sautDePage()); corps.push(...o.annexe); }
+  const pied = new Footer({ children: [new Paragraph({
+    tabStops: [{ type: TabStopType.CENTER, position: Math.round(LARGEUR / 2) }, { type: TabStopType.RIGHT, position: LARGEUR }],
+    border: { top: { style: BorderStyle.SINGLE, size: 6, color: C.bord, space: 4 } }, spacing: { before: 0, after: 0 },
+    children: [run(s.raison_sociale || "NEURONES TECHNOLOGIES", { size: 18, color: C.gris }), run("\tPage ", { size: 18, color: C.gris }),
+      new TextRun({ children: [PageNumber.CURRENT], size: 18, font: POLICE, color: C.gris }), run(" / ", { size: 18, color: C.gris }),
+      new TextRun({ children: [PageNumber.TOTAL_PAGES], size: 18, font: POLICE, color: C.gris }), run("\tAO " + ref, { size: 18, color: C.gris })] })] });
+  const tete = new Header({ children: [new Paragraph({ border: { bottom: { style: BorderStyle.SINGLE, size: 6, color: C.bleu, space: 4 } }, spacing: { after: 0 },
+    children: [run(titre + " — Appel d'offres n° " + ref + " — " + (ctx.moa || "maître d'ouvrage non renseigné"), { size: 18, color: C.gris })] })] });
   const d = new Document({
-    creator: "MP Manager", title: titre,
-    styles: { default: { document: { run: { font: POLICE, size: 22 } } } },
+    creator: "MP Manager", title: titre + " — AO " + ref, description: ctx.objet || "",
+    features: { updateFields: !!o.sommaire },
+    styles: {
+      default: { document: { run: { font: POLICE, size: 22 }, paragraph: { spacing: { after: 120, line: 276 } } },
+        heading1: { run: { font: POLICE, size: 36, bold: true, color: C.bleu }, paragraph: { spacing: { before: 480, after: 240 }, keepNext: true, outlineLevel: 0 } },
+        heading2: { run: { font: POLICE, size: 28, bold: true, color: C.bleu }, paragraph: { spacing: { before: 360, after: 180 }, keepNext: true, outlineLevel: 1 } },
+        heading3: { run: { font: POLICE, size: 24, bold: true, color: C.bleu2 }, paragraph: { spacing: { before: 240, after: 120 }, keepNext: true, outlineLevel: 2 } },
+        title: { run: { font: POLICE, size: 44, bold: true, color: C.bleu }, paragraph: { spacing: { before: 0, after: 240 }, keepNext: true, alignment: AlignmentType.CENTER } } }
+    },
     sections: [{
-      properties: { page: { size: { width: 11906, height: 16838 }, margin: { top: 1100, bottom: 1100, left: 1100, right: 1100 } } },
-      headers: { default: new Header({ children: [p((ctx.societe && ctx.societe.raison_sociale) || "NEURONES TECHNOLOGIES", { size: 18, color: "4A5672", after: 0 })] }) },
-      footers: { default: new Footer({ children: [new Paragraph({ children: [new TextRun({ text: pied + " — page ", size: 16, font: POLICE, color: "4A5672" }), new TextRun({ children: [PageNumber.CURRENT], size: 16, font: POLICE, color: "4A5672" })] })] }) },
-      children: [p(titre, { bold: true, size: 30, after: 200 }), p("Appel d'offres n° " + (ctx.ref || "non renseigné") + " — " + (ctx.objet || ""), { size: 22 }),
-        p("Maître d'ouvrage : " + (ctx.moa || "non renseigné"), { size: 22, after: 240 })].concat(enfants)
+      properties: { page: { size: { width: 11906, height: 16838 }, margin: { top: MARGE, bottom: MARGE, left: MARGE, right: MARGE, header: 567, footer: 567 } }, titlePage: garde },
+      headers: garde ? { default: tete, first: new Header({ children: [vide()] }) } : { default: tete },
+      footers: garde ? { default: pied, first: new Footer({ children: [vide()] }) } : { default: pied },
+      children: corps
     }]
   });
   return Packer.toBuffer(d);
+}
+/* Note de relecture interne : les citations du dossier qui fondent le document, à retirer avant dépôt. */
+function noteRelecture(lignes) {
+  if (!lignes.length) return [];
+  return [
+    p("Note de relecture interne — sources du dossier (à retirer avant dépôt)", { bold: true, size: 36, color: C.bleu, brut: true, align: AlignmentType.LEFT, before: 0, after: 240 }), // hors sommaire : la note se retire avant dépôt
+    p("Chaque passage ci-dessous reprend une exigence du dossier de consultation. Cette note sert à la relecture et ne fait pas partie du document remis.", { note: true, size: 20 }),
+    tableau(["Chapitre", "Passage", "Source", "Extrait du dossier"], lignes, [1600, 2800, 1800, 3438])
+  ];
 }
 /* Déclaration sur l'honneur : modèle réglementaire générique pré-rempli ; le modèle joint au DCE prime. */
 async function declarationHonneur(ctx) {
@@ -183,9 +315,9 @@ async function declarationHonneur(ctx) {
     p("7. reconnaître avoir pris connaissance des sanctions prévues par la réglementation des marchés publics, relatives à l'inexactitude de la déclaration sur l'honneur.", { after: 240 }),
     p("Fait à " + (s.ville || "[ville]") + ", le [date]", {}),
     p("Signature et cachet du concurrent : [à signer]", { bold: true, after: 300 }),
-    p("Mention de contrôle : texte générique pré-rempli par MP. Le modèle fourni par le maître d'ouvrage dans le DCE prime" + (ctx.modeleDce ? " (" + ctx.modeleDce + ")" : "") + " : le comparer ligne à ligne avant signature.", { italic: true, size: 18, color: "9A5B00" })
+    p("Mention de contrôle : texte générique pré-rempli par MP. Le modèle fourni par le maître d'ouvrage dans le DCE prime" + (ctx.modeleDce ? " (" + ctx.modeleDce + ")" : "") + " : le comparer ligne à ligne avant signature.", { note: true, size: 18 })
   ];
-  return documentWord("Déclaration sur l'honneur", lignes, ctx);
+  return documentWord("Déclaration sur l'honneur", lignes, ctx, { garde: false });
 }
 async function acteEngagement(ctx) {
   const s = ctx.societe || {}, t = ctx.totaux || {};
@@ -202,65 +334,70 @@ async function acteEngagement(ctx) {
     p("", {}),
     p("Le maître d'ouvrage se libérera des sommes dues en faisant donner crédit au compte n° " + (s.rib || "[RIB]") + " ouvert auprès de " + (s.banque || "[banque]") + ".", {}),
     p("Fait à " + (s.ville || "[ville]") + ", le [date]   —   Signature et cachet : [à signer]", { bold: true, after: 240 }),
-    p("Mention de contrôle : le modèle d'acte d'engagement du DCE prime" + (ctx.modeleDce ? " (" + ctx.modeleDce + ")" : "") + ". Montant en lettres calculé par MP à partir du bordereau chiffré, à recontrôler.", { italic: true, size: 18, color: "9A5B00" })
+    p("Mention de contrôle : le modèle d'acte d'engagement du DCE prime" + (ctx.modeleDce ? " (" + ctx.modeleDce + ")" : "") + ". Montant en lettres calculé par MP à partir du bordereau chiffré, à recontrôler.", { note: true, size: 18 })
   ];
-  if (avert) enfants.splice(5, 0, p(avert, { bold: true, color: "B3261E" }));
-  return documentWord("Acte d'engagement", enfants, ctx);
+  if (avert) enfants.splice(5, 0, p(avert, { bold: true, color: C.rouge }));
+  return documentWord("Acte d'engagement", enfants, ctx, { garde: false });
 }
 async function memoireWord(ctx) {
-  const enfants = [];
+  const enfants = [], sources = [];
   const chap = ctx.memoire || [];
-  if (!chap.length) enfants.push(p("La rédaction du mémoire n'a pas été rendue par l'analyse : relancer l'étude.", { color: "B3261E" }));
+  if (!chap.length) enfants.push(p("La rédaction du mémoire n'a pas été rendue par l'analyse : relancer l'étude.", { color: C.rouge }));
   for (const c of chap) {
-    enfants.push(p(c.num + ". " + c.titre, { bold: true, size: 26, heading: HeadingLevel.HEADING_1, after: 160 }));
+    enfants.push(p(c.num + ". " + c.titre, { heading: HeadingLevel.HEADING_1 }));
     for (const para of c.paragraphes) {
-      const src = (para.sources || [])[0];
       enfants.push(p(para.texte, {}));
-      if (src) enfants.push(p("Source : " + src.fichier.split("/").pop() + (src.page ? ", p. " + src.page : "") + " — « " + src.extrait.slice(0, 400) + " »", { size: 16, italic: true, color: "4A5672" }));
+      const src = (para.sources || [])[0];
+      if (src) sources.push([c.num + ". " + c.titre, String(para.texte).slice(0, 160), src.fichier.split("/").pop() + (src.page ? ", p. " + src.page : ""), "« " + String(src.extrait || "").slice(0, 300) + " »"]);
     }
   }
-  return documentWord("Note méthodologique — mémoire technique (" + chap.length + " chapitres)", enfants, ctx);
+  return documentWord("Mémoire technique", enfants, ctx, { sousTitre: "Note méthodologique — " + chap.length + " chapitres", sommaire: chap.length > 0, annexe: noteRelecture(sources) });
 }
 async function moyensMateriels(ctx) {
   const outils = ctx.outillage || [];
   const lignes = outils.map((o) => [o.categorie || "non renseignée", o.designation || "non renseignée", [o.marque, o.modele].filter(Boolean).join(" ") || "non renseignés", o.etat || "non renseigné"]);
-  return documentWord("Moyens matériels affectés", [
+  return documentWord("Moyens matériels", [
+    p("1. Matériel affecté au chantier", { heading: HeadingLevel.HEADING_1 }),
     p("Liste tirée de l'outillage de Neurones (ERP, lecture seule) le " + jourFR() + " : " + outils.length + " équipement(s).", {}),
-    lignes.length ? tableau(["Catégorie", "Désignation", "Marque et modèle", "État"], lignes, [2300, 3600, 2500, 1300]) : p("Aucun outillage enregistré dans l'ERP.", { color: "B3261E" }),
-    p("À compléter : appareils de test et de certification exigés par le CPS s'ils ne figurent pas dans la liste.", { italic: true, color: "9A5B00" })
-  ], ctx);
+    lignes.length ? tableau(["Catégorie", "Désignation", "Marque et modèle", "État"], lignes, [2300, 3600, 2500, 1300]) : p("Aucun outillage enregistré dans l'ERP.", { color: C.rouge }),
+    p("À compléter : appareils de test et de certification exigés par le CPS s'ils ne figurent pas dans la liste.", { note: true })
+  ], ctx, { sousTitre: "Matériel affecté au chantier" });
 }
 async function moyensHumains(ctx) {
   const choix = ctx.personnel || [];
-  return documentWord("Moyens humains affectés", [
+  return documentWord("Moyens humains", [
+    p("1. Personnel affecté au marché", { heading: HeadingLevel.HEADING_1 }),
     p(ctx.personnelValide ? "Personnel choisi et validé dans MP." : "PROPOSITION non validée : les noms se choisissent dans l'onglet Dossier (« Choisir les noms »).", { bold: !ctx.personnelValide, color: ctx.personnelValide ? undefined : "B3261E" }),
     choix.length ? tableau(["Nom", "Fonction"], choix.map((x) => [x.nom, x.poste || "non renseignée"]), [5200, 4500]) : p("Aucun nom retenu.", {})
-  ], ctx);
+  ], ctx, { sousTitre: "Encadrement et personnel affectés au marché" });
 }
 async function conformiteWord(ctx) {
   const lignes = (ctx.conformite || []).map((c) => [c.num, c.designation || "", c.exigence, "Conforme", c.fourniture === "option" ? "Option à prévoir" : "Standard", c.article || MPEtude.A_VERIFIER]);
   return documentWord("Tableau de conformité", [
+    p("1. Conformité des fournitures aux prescriptions du CPS", { heading: HeadingLevel.HEADING_1 }),
     p("Une ligne par article du bordereau des prix. Réponse « Conforme » pour chaque exigence ; la colonne Fourniture distingue ce que le produit fournit en standard de ce qui demande une option.", {}),
-    lignes.length ? tableau(["N°", "Article", "Exigence du CPS", "Réponse", "Fourniture", "Source"], lignes, [700, 2300, 3600, 1000, 1100, 1100]) : p("Tableau non rendu par l'analyse : relancer l'étude.", { color: "B3261E" })
-  ], ctx);
+    lignes.length ? tableau(["N°", "Article", "Exigence du CPS", "Réponse", "Fourniture", "Source"], lignes, [700, 2300, 3600, 1000, 1100, 1100]) : p("Tableau non rendu par l'analyse : relancer l'étude.", { color: C.rouge })
+  ], ctx, { sousTitre: "Réponse point par point aux prescriptions techniques" });
 }
 async function bordereauReferencesWord(ctx) {
   const lignes = (ctx.articles || []).map((a) => [a.num, a.designation, "[marque]", "[référence]"]);
   return documentWord("Bordereau des marques et références", [
+    p("1. Marques et références proposées", { heading: HeadingLevel.HEADING_1 }),
     p("Limité aux articles du bordereau des prix : une ligne par prix (" + lignes.length + " lignes).", {}),
     tableau(["N° prix", "Désignation", "Marque", "Référence"], lignes, [800, 5600, 1600, 1700])
-  ], ctx);
+  ], ctx, { sousTitre: "Une ligne par prix du bordereau" });
 }
 async function referencesWord(ctx) {
   const refs = ctx.references || [];
-  return documentWord("Références de travaux similaires", [
+  return documentWord("Références", [
+    p("1. Travaux similaires réalisés", { heading: HeadingLevel.HEADING_1 }),
     p(ctx.referencesValidees ? "Références choisies et validées dans MP." : "PROPOSITION non validée : les 3 marchés les plus proches de l'objet, à valider dans l'onglet Dossier.", { bold: !ctx.referencesValidees, color: ctx.referencesValidees ? undefined : "B3261E" }),
     refs.length ? tableau(["Marché", "Objet", "Maître d'ouvrage", "Montant", "Attestation"], refs.map((r) => [r.ref || "non renseignée", r.objet || "", r.maitre_ouvrage || "non renseigné", r.montant ? fmt(r.montant) + " DH" : "non renseigné", r.attestation || "absente du coffre"]), [1300, 3700, 2000, 1400, 1300]) : p("Aucun marché proche trouvé.", {})
-  ], ctx);
+  ], ctx, { sousTitre: "Marchés similaires et attestations" });
 }
 async function lettreCaution(ctx) {
   const s = ctx.societe || {};
-  return documentWord("Demande de caution provisoire", [
+  return documentWord("Demande de caution provisoire", [ /* courrier : papier à en-tête */
     p((s.ville || "[ville]") + ", le " + jourFR(), { align: AlignmentType.RIGHT }),
     p("À l'attention de : " + (ctx.banque || "[banque]") + " — service des engagements par signature", { bold: true }),
     p("Objet : demande d'émission d'une caution provisoire", { bold: true, after: 200 }),
@@ -270,8 +407,8 @@ async function lettreCaution(ctx) {
     p("Veuillez débiter notre compte n° " + (s.rib || "[RIB]") + " des frais correspondants.", {}),
     p("Nous vous prions d'agréer, Madame, Monsieur, nos salutations distinguées.", { after: 300 }),
     p("Pour " + (s.raison_sociale || "[société]") + " — signature et cachet : [à signer]", { bold: true }),
-    p("Ce courrier n'est envoyé par personne d'autre que vous : MP le prépare, la banque le reçoit de vos mains.", { italic: true, size: 18, color: "9A5B00" })
-  ], ctx);
+    p("Ce courrier n'est envoyé par personne d'autre que vous : MP le prépare, la banque le reçoit de vos mains.", { note: true, size: 18 })
+  ], ctx, { garde: false });
 }
 /* Export Word de l'étude : avis, synthèse, clauses, pièces, questions, avec leurs sources. */
 async function etudeWord(ctx) {
@@ -297,7 +434,7 @@ async function etudeWord(ctx) {
   enfants.push(tableau(["Dossier", "Pièce", "Source"], (r.pieces || []).map((x) => [MPEtude.libelleDe(MPEtude.DOSSIERS, x.dossier), x.piece + (x.precision ? " (" + x.precision + ")" : ""), srcTxt(x)]), [2100, 5400, 2200]));
   enfants.push(p("5. Questions au maître d'ouvrage", { bold: true, size: 26 }));
   (r.questions || []).forEach((q, i) => { enfants.push(p((i + 1) + ". " + q.question)); enfants.push(p("Motif : " + q.motif + " — " + srcTxt(q), { size: 18, color: "4A5672" })); });
-  return documentWord("Étude d'AO — brouillon de travail", enfants, ctx);
+  return documentWord("Étude d'AO — brouillon de travail", enfants, ctx, { garde: false });
 }
 
 /* ========================= GANTT PDF ========================= */
@@ -377,5 +514,5 @@ function zipDossier(ctx) {
   return Buffer.from(zipSync(arbre, { level: 6 }));
 }
 
-module.exports = { bordereauXlsx, declarationHonneur, acteEngagement, memoireWord, moyensMateriels, moyensHumains, conformiteWord,
+module.exports = { documentWord, noteRelecture, CHARTE: C, bordereauXlsx, declarationHonneur, acteEngagement, memoireWord, moyensMateriels, moyensHumains, conformiteWord,
   bordereauReferencesWord, referencesWord, lettreCaution, etudeWord, ganttPdf, phasesPlanning, zipDossier, identite, COL };
