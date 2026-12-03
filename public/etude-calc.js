@@ -695,6 +695,50 @@
     return lignes;
   }
 
+  /* ---------- Références : lecture d'une attestation de bonne exécution par l'IA (DG 03/12/2026, « scanner et uploader ») ----------
+   * Une ligne par donnée, analysée ici. Ce qui n'est pas lu reste null ; la fiche créée est « à confirmer » (a_confirmer) et garde la lecture. */
+  var CHAMPS_LECTURE_REF = { CLIENT: 'client', OBJET: 'objet', MARCHE_REF: 'marche_ref', DATE_DEBUT: 'date_debut', DATE_FIN: 'date_fin', ANNEE: 'annee', DATE_ATTESTATION: 'date_attestation', MONTANT: 'montant', MONTANT_NATURE: 'montant_nature', LIEU: 'lieu', DOMAINE: 'domaine', SIGNATAIRE: 'signataire', APPRECIATION: 'appreciation', CONFIANCE: 'confiance', RESUME: 'resume' };
+  function lireReponseReference(texte) {
+    var out = { client: null, objet: null, marche_ref: null, date_debut: null, date_fin: null, annee: null, date_attestation: null, montant: null, montant_nature: null, lieu: null, domaine: null, signataire: null, appreciation: null, confiance: 'basse', resume: null, lignes_ignorees: [] };
+    var lignes = String(texte || '').split(/\r?\n/);
+    for (var i = 0; i < lignes.length; i++) {
+      var l = lignes[i].replace(/^\s+|\s+$/g, ''); if (!l) continue;
+      var m = l.match(/^([A-Z_]+)\s*:\s*(.*)$/), cle = m ? CHAMPS_LECTURE_REF[m[1]] : null;
+      if (!cle) { out.lignes_ignorees.push(l); continue; }
+      var val = m[2].replace(/^\s+|\s+$/g, '');
+      if (!val || /^absent/i.test(val) || /^non precise/i.test(sansAccents(val))) { out[cle] = null; continue; }
+      if (/^date_/.test(cle)) { var d = dateISO(val); if (!d) out.lignes_ignorees.push(l); out[cle] = d; continue; }
+      if (cle === 'annee') { var a = val.match(/(19|20)\d{2}/); out.annee = a ? parseInt(a[0], 10) : null; continue; }
+      if (cle === 'montant') { out.montant = nombre(val); if (out.montant == null) out.lignes_ignorees.push(l); continue; }
+      if (cle === 'montant_nature') { var n = val.toUpperCase(); out.montant_nature = /TTC/.test(n) ? 'TTC' : (/HT/.test(n) ? 'HT' : null); continue; }
+      if (cle === 'confiance') { var c = sansAccents(val); out.confiance = /haute/.test(c) ? 'haute' : (/moyenne/.test(c) ? 'moyenne' : 'basse'); continue; }
+      out[cle] = val.slice(0, 500);
+    }
+    if (out.annee == null && (out.date_fin || out.date_debut || out.date_attestation)) out.annee = parseInt(String(out.date_fin || out.date_debut || out.date_attestation).slice(0, 4), 10);
+    /* Le client n'est jamais Neurones elle-même : si l'IA s'est trompée de partie, la donnée est écartée (à confirmer). */
+    if (out.client && /neurones/.test(sansAccents(out.client))) { out.lignes_ignorees.push('CLIENT: ' + out.client + ' (c\'est le titulaire, pas le client)'); out.client = null; }
+    return out;
+  }
+  var A_CONFIRMER_REF = 'À CONFIRMER : non lu sur l\'attestation';
+  /* Champs de la fiche à créer depuis une lecture : rien d'inventé, les obligatoires non lus portent la mention explicite. */
+  function ficheDepuisLecture(lecture, nomFichier) {
+    lecture = lecture || {};
+    var f = { client: lecture.client || A_CONFIRMER_REF, objet: lecture.objet || A_CONFIRMER_REF, marche_ref: lecture.marche_ref || null, annee: lecture.annee || null, date_debut: lecture.date_debut || null, date_fin: lecture.date_fin || null,
+      montant: lecture.montant == null ? null : lecture.montant, lieu: lecture.lieu || null, domaine: lecture.domaine || null, contact: lecture.signataire || null,
+      remarque: [lecture.appreciation ? 'Appréciation du client : ' + lecture.appreciation : null, lecture.montant_nature ? 'Montant ' + lecture.montant_nature : null, nomFichier ? 'Lu sur « ' + nomFichier + ' »' : null].filter(function (x) { return x; }).join(' · ') || null };
+    f.manquants = [];
+    if (!lecture.client) f.manquants.push('client');
+    if (!lecture.objet) f.manquants.push('objet');
+    return f;
+  }
+  function confirmerFiche(doc, par, le) {
+    if (!doc.a_confirmer) return { ok: false, erreur: 'Fiche déjà confirmée' };
+    if (/^À CONFIRMER/.test(String(doc.client || '')) || /^À CONFIRMER/.test(String(doc.objet || ''))) return { ok: false, erreur: 'Client et objet à renseigner avant de confirmer (bouton Modifier)' };
+    doc.a_confirmer = false; doc.confirmation = { le: le, par: par };
+    journal(doc, { le: le, par: par, action: 'confirmation' });
+    return { ok: true };
+  }
+
   /* ---------- Références pour un AO : toutes celles de la société, triées par proximité avec l'objet ---------- */
   function attestationDe(coffre, marcheRef, coffreId) {
     var cible = sansAccents(marcheRef || ''), i, d;
@@ -707,12 +751,13 @@
   }
   /* references : fiches du référentiel ; marches : marchés MP { id, ref, titre, objet, maitre_ouvrage, montant, statut } ; n : nombre proposé (défaut 3). */
   function proposerReferences(references, marches, objetAo, coffre, n) {
+    /* attestation : par l'identifiant du coffre quand la fiche vient d'un scan, sinon par n° de marché */
     n = n == null ? 3 : n;
     var out = [], vus = {}, i, r;
     for (i = 0; i < (references || []).length; i++) {
       r = references[i]; if (!r || r.archive) continue;
       if (r.marche_ref) vus[sansAccents(r.marche_ref)] = 1;
-      out.push({ id: r.id, source: 'referentiel', client: r.client || 'client non renseigné', objet: r.objet || 'objet non renseigné', marche_ref: r.marche_ref || null, annee: r.annee || null,
+      out.push({ id: r.id, source: 'referentiel', _coffreId: r.attestation_coffre_id || null, a_confirmer: !!r.a_confirmer, client: r.client || 'client non renseigné', objet: r.objet || 'objet non renseigné', marche_ref: r.marche_ref || null, annee: r.annee || null,
         montant: r.montant == null ? null : r.montant, domaine: r.domaine || null, lieu: r.lieu || null, score: Math.round(similarite(objetAo, [r.objet, r.domaine].join(' ')) * 100) / 100 });
     }
     for (i = 0; i < (marches || []).length; i++) {
@@ -721,7 +766,7 @@
         annee: r.date_debut || r.date_notification ? parseInt(String(r.date_debut || r.date_notification).slice(0, 4), 10) || null : null, montant: r.montant == null ? null : r.montant, domaine: null, lieu: null,
         statut: r.statut || null, score: Math.round(similarite(objetAo, r.objet || r.titre) * 100) / 100 });
     }
-    for (i = 0; i < out.length; i++) { var a = attestationDe(coffre, out[i].marche_ref, null); out[i].attestation = a.etat; out[i].attestation_coffre_id = a.coffreId; }
+    for (i = 0; i < out.length; i++) { var a = attestationDe(coffre, out[i].marche_ref, out[i]._coffreId || null); out[i].attestation = a.etat; out[i].attestation_coffre_id = a.coffreId; delete out[i]._coffreId; }
     out.sort(function (x, y) { return (y.score - x.score) || ((y.annee || 0) - (x.annee || 0)) || String(x.client).localeCompare(String(y.client)); });
     for (i = 0; i < out.length; i++) out[i].propose = i < n && out[i].score > 0;
     return out;
@@ -1135,6 +1180,7 @@
     REFERENCE_CHAMPS: REFERENCE_CHAMPS, CERTIFICATION_CHAMPS: CERTIFICATION_CHAMPS, SCHEMA_REFERENCES: SCHEMA_REFERENCES, SCHEMA_CERTIFICATIONS: SCHEMA_CERTIFICATIONS, libelleChampFiche: libelleChampFiche,
     normaliserChamp: normaliserChamp, normaliserReference: normaliserReference, normaliserCertification: normaliserCertification, creerFiche: creerFiche, modifierFiche: modifierFiche,
     annulerFiche: annulerDocCoffre, retablirFiche: retablirDocCoffre, lireTableauImport: lireTableauImport, lireCsv: lireCsv, attestationDe: attestationDe, proposerReferences: proposerReferences,
+    lireReponseReference: lireReponseReference, ficheDepuisLecture: ficheDepuisLecture, confirmerFiche: confirmerFiche, A_CONFIRMER_REF: A_CONFIRMER_REF,
     etatCertification: etatCertification, libelleCertification: libelleCertification, certificationsDe: certificationsDe, alertesCertifications: alertesCertifications, grouperCertifications: grouperCertifications, personnelActif: personnelActif, CATEGORIES_EFFECTIF: CATEGORIES_EFFECTIF, categorieEffectif: categorieEffectif, effectifParCategorie: effectifParCategorie,
     originePiece: originePiece, ligneDossier: ligneDossier, compteursDossier: compteursDossier,
     lireBordereauFeuilles: lireBordereauFeuilles, choisirFeuilles: choisirFeuilles, chercherPA: chercherPA, prixVente: prixVente, totauxBordereau: totauxBordereau,

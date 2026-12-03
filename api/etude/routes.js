@@ -10,7 +10,8 @@
  *   POST /api/coffre-modifier          { id, action: modifier | annuler | annuler_version | retablir | garder_saisie, … } (demande d'Imane 03/12/2026)
  *   POST /api/coffre-analyser          { id, v } lecture des dates par l'IA (appel séparé de l'étude, un document à la fois)
  *   GET/POST /api/references           références clients de la société (demande du DG 03/12/2026) : liste ; { action: creer | modifier | annuler | retablir |
- *                                      apercu (tableau Excel ou CSV lu, rien d'écrit) | importer (fiches de l'aperçu) }
+ *                                      apercu (tableau Excel ou CSV lu, rien d'écrit) | importer (fiches de l'aperçu) | scanner (UNE attestation PDF/JPEG/PNG :
+ *                                      déposée dans le coffre, lue par l'IA, fiche « à confirmer ») | confirmer }
  *   GET/POST /api/certifications       certifications techniques des salariés : liste + personnel RH ; mêmes actions, et un scan du certificat (fichier)
  *   GET  /api/certifications-lien?id=  lien de lecture du scan (10 min)
  *   GET  /api/moyens-techniques        note « Moyens humains et techniques » de l'entreprise (Word), pour toute offre, sans étude
@@ -25,6 +26,7 @@ const DCE = require("./dce.js");
 const CL = require("./claude.js");
 const SO = require("./sorties.js");
 const CIA = require("./coffre-ia.js");
+const RIA = require("./reference-ia.js");
 
 const C_ETUDES = "mp_etudes_ao";        // PK /veilleId
 const C_COFFRE = "mp_coffre_docs";      // PK /id
@@ -585,8 +587,51 @@ async function dossierComplet(db, etude, c) {
  * DEPS est remplaçable par la gate (etude-coffre-ia) pour exécuter ce chemin sans réseau. */
 const DEPS = {
   telecharger: (blob) => blobSvc().getContainerClient(B_COFFRE).getBlobClient(blob).downloadToBuffer(),
-  lire: (octets, mime, ctx, modele) => CIA.lire(octets, mime, ctx, modele)
+  lire: (octets, mime, ctx, modele) => CIA.lire(octets, mime, ctx, modele),
+  televerser: async (blob, octets, mime) => (await conteneurBlob(B_COFFRE)).getBlockBlobClient(blob).uploadData(octets, { blobHTTPHeaders: { blobContentType: mime } }),
+  lireReference: (octets, mime, ctx, modele) => RIA.lire(octets, mime, ctx, modele)
 };
+/* Scan d'UNE attestation de référence (DG 03/12/2026) : dépôt dans le coffre (type attestation_reference), lecture IA, fiche « à confirmer ».
+ * Sans clé ou IA coupée : le document est déposé et la fiche créée vide (à saisir), avec le motif. Plafond : celui d'une étude. */
+async function scannerAttestation(db, f, params, par) {
+  const le = maintenantISO(), ext = TYPES_FICHIER[f.mime];
+  if (!ext) throw Object.assign(new Error("Format refusé (PDF, JPEG ou PNG)"), { status: 400 });
+  const mime = MPEtude.LISIBLE_IA[ext];
+  if (!mime) throw Object.assign(new Error("L'IA ne lit que PDF, JPEG et PNG : fichier « " + (f.nom_fichier || ext) + " » à saisir à la main"), { status: 400 });
+  const oct = Buffer.from(String(f.contenu || ""), "base64");
+  if (!oct.length || oct.length > COFFRE_MAX_OCTETS) throw Object.assign(new Error("Fichier vide ou de plus de 15 Mo"), { status: 400 });
+  const modele = params.modele || CL.MODELE_DEFAUT, est = RIA.estimation(oct.length, ext, modele);
+  let lecture = null, analyse;
+  if (!CL.client()) analyse = { etat: "desactivee", le, motif: "clé de l'API non configurée : fiche à saisir à la main" };
+  else if (params.coffre_analyse_ia === false) analyse = { etat: "desactivee", le, motif: "lecture par l'IA désactivée dans Paramètres" };
+  else {
+    const ctrl = MPEtude.controlePlafonds(est, 0, { plafond_etude_usd: params.plafond_etude_usd, plafond_mois_usd: params.plafond_mois_usd });
+    if (!ctrl.ok) analyse = { etat: "refusee", le, motif: "lecture non envoyée : " + ctrl.motif, estimation_usd: est };
+    else {
+      try {
+        const r = await DEPS.lireReference(oct, mime, { nom_fichier: f.nom_fichier }, modele);
+        const cout = MPEtude.coutUsd(r.usage, r.modele || modele);
+        if (r.refus) analyse = { etat: "echec", le, motif: r.motif, cout_usd: cout, modele: r.modele || modele, estimation_usd: est };
+        else { lecture = r.lecture; analyse = Object.assign({ etat: "lue", le, modele: r.modele || modele, cout_usd: cout, estimation_usd: est, usage: r.usage, texte: r.texte }, r.lecture); }
+      } catch (e) { analyse = { etat: "echec", le, motif: "lecture impossible : " + e.message, estimation_usd: est }; }
+    }
+  }
+  const champs = MPEtude.ficheDepuisLecture(lecture, f.nom_fichier);
+  // 1) le document du coffre (attestation), 2) la fiche de référence rattachée par son identifiant et par le n° de marché.
+  const docId = "coffre_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 7), blob = docId + "/v1." + ext;
+  await DEPS.televerser(blob, oct, f.mime);
+  const doc = { id: docId, type: "attestation_reference", libelle: ("Attestation de bonne exécution — " + (lecture && lecture.client ? lecture.client : "client à confirmer") + (champs.marche_ref ? " (marché " + champs.marche_ref + ")" : "")).slice(0, 200), marche_ref: champs.marche_ref, cree_le: le, cree_par: par, origine: "scan_references",
+    versions: [{ v: 1, blob, ext, nom_fichier: String(f.nom_fichier || "").slice(0, 200), taille: oct.length, date_emission: lecture && lecture.date_attestation || null, date_validite: null, depose_le: le, depose_par: par, analyse: Object.assign({}, analyse, { type_detecte: "Attestation de bonne exécution" }) }] };
+  if (doc.versions[0].date_emission) doc.versions[0].date_emission_source = "ia";
+  await db.container(C_COFFRE).items.upsert(doc);
+  const C = await conteneurFiches(db, C_REFERENCES);
+  const r = MPEtude.creerFiche("reference", champs, "ref_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 7), par, le, "scan");
+  if (!r.ok) throw new Error("fiche impossible : " + r.erreur);
+  r.fiche.a_confirmer = true; r.fiche.attestation_coffre_id = docId; r.fiche.lecture = Object.assign({ fichier: f.nom_fichier || null, manquants: champs.manquants }, analyse);
+  r.fiche.historique.push({ le, par: par, action: "lecture_ia", etat: analyse.etat, motif: analyse.motif || null, cout_usd: analyse.cout_usd || null, confiance: lecture ? lecture.confiance : null });
+  await C.items.create(r.fiche);
+  return { fiche: rendu(r.fiche), document: rendu(doc), analyse };
+}
 async function analyserVersionCoffre(db, doc, numV, params, par) {
   const v = (doc.versions || []).find((x) => String(x.v) === String(numV));
   if (!v) throw Object.assign(new Error("Version introuvable"), { status: 404 });
@@ -791,7 +836,7 @@ module.exports = async function routesEtude(fn, context, req, outils) {
       const C = await conteneurFiches(db, nomC);
       if ((req.method || "GET").toUpperCase() === "GET") {
         const fiches = await lireFiches(db, nomC);
-        if (estRef) { json(200, { references: fiches }); return true; }
+        if (estRef) { const pr = await lireParams(db); json(200, { references: fiches, analyse_ia: pr.coffre_analyse_ia !== false && !!CL.client() }); return true; }
         let pers = []; try { pers = await personnel(db); } catch (e) { pers = []; }
         json(200, { certifications: fiches, personnel: pers, rappel_jours: (await lireParams(db)).coffre_rappel_jours });
         return true;
@@ -821,6 +866,11 @@ module.exports = async function routesEtude(fn, context, req, outils) {
         json(200, Object.assign({ fichier: b.nom_fichier || null, lignes_lues: lignes.length }, a));
         return true;
       }
+      if (b.action === "scanner") {
+        if (!estRef) { json(400, { error: "Le scan ne concerne que les attestations de référence" }); return true; }
+        try { json(200, await scannerAttestation(db, b, await lireParams(db), par)); } catch (e) { json(e.status || 500, { error: e.message }); }
+        return true;
+      }
       if (b.action === "importer") {
         const fiches = Array.isArray(b.fiches) ? b.fiches.slice(0, IMPORT_MAX_LIGNES) : [];
         if (!fiches.length) { json(400, { error: "Aucune fiche à importer" }); return true; }
@@ -846,9 +896,10 @@ module.exports = async function routesEtude(fn, context, req, outils) {
       const doc = await lire(b.id);
       if (!doc) { json(404, { error: "Fiche introuvable" }); return true; }
       let r;
-      if (b.action === "modifier") { r = MPEtude.modifierFiche(doc, b, par, le); if (r.ok && !estRef && b.fichier) { try { await poserScan(doc, b.fichier); } catch (e) { json(e.status || 500, { error: e.message }); return true; } } }
+      if (b.action === "modifier") { r = MPEtude.modifierFiche(doc, b, par, le); if (r.ok && estRef && b.confirmer === true && doc.a_confirmer) { const cf = MPEtude.confirmerFiche(doc, par, le); if (!cf.ok) r = cf; } if (r.ok && !estRef && b.fichier) { try { await poserScan(doc, b.fichier); } catch (e) { json(e.status || 500, { error: e.message }); return true; } } }
       else if (b.action === "annuler") r = MPEtude.annulerFiche(doc, b.motif, par, le);
       else if (b.action === "retablir") r = MPEtude.retablirFiche(doc, par, le);
+      else if (b.action === "confirmer") r = MPEtude.confirmerFiche(doc, par, le);
       else r = { ok: false, erreur: "Action inconnue : " + b.action };
       if (!r.ok) { json(400, { error: r.erreur }); return true; }
       await C.items.upsert(doc);
@@ -895,4 +946,4 @@ module.exports = async function routesEtude(fn, context, req, outils) {
   return false;
 };
 module.exports._interne = { preparer, soumettreAnalyse, soumettreOcr, articlesTableur, contextePieces, tick, lancer, finaliser, PIECES, semainesDe, catalogueAchats, PARAMS_DEFAUT, texteOcrEnPages, cleRefusCourante, purgerRefusees, PURGE_LOT, analyserVersionCoffre, DEPS,
-  lignesTableur, celluleTexte, referencesPour, choixReference, avecCertifications, C_REFERENCES, C_CERTIFS, IMPORT_MAX_LIGNES };
+  lignesTableur, celluleTexte, referencesPour, choixReference, avecCertifications, C_REFERENCES, C_CERTIFS, IMPORT_MAX_LIGNES, scannerAttestation };

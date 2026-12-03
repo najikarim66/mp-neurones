@@ -201,7 +201,7 @@ var chaine = Promise.all(tests).then(function () { return appeler('references', 
   check('api/index.js : routes references, certifications, certificationsLien déclarées ; function.json présents', /"references", "certifications", "certificationsLien"/.test(idx) && fs.existsSync(path.join(__dirname, '..', 'api', 'references', 'function.json')) && fs.existsSync(path.join(__dirname, '..', 'api', 'certifications', 'function.json')) && JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'api', 'certificationsLien', 'function.json'), 'utf8')).bindings[0].route === 'certifications-lien');
   var cl = fs.readFileSync(path.join(__dirname, '..', 'api', 'etude', 'claude.js'), 'utf8');
   check('les référentiels ne sont jamais envoyés à l\'API Claude (claude.js ne les connaît pas)', !/mp_references|mp_certifications|lireFiches|proposerReferences|certificationsDe/.test(cl));
-}).catch(function (e) { check('chaîne de tests sans exception', false, e && e.stack); }).then(fin);
+}).catch(function (e) { check('chaîne de tests sans exception', false, e && e.stack); }).then(function () { return Promise.all(global.__suites || []); }).then(fin);
 /* Effectif : même règle que RH (constat DG 03/12/2026 : « l'effectif n'est pas bon »). */
 (function () {
   var F = [{ id: 'a', nom: 'A', prenom: 'Ali', poste: 'Technicien' }, { id: 'b', nom: 'B', prenom: 'Sara', poste: 'Ingénieur', statut: 'actif' }, { id: 'c', nom: 'C', statut: 'parti' }, { id: 'd', nom: 'D', statut: 'suspendu' },
@@ -221,4 +221,58 @@ var chaine = Promise.all(tests).then(function () { return appeler('references', 
   check('Ingénieurs et chefs de projet = 2 ; Direction = 2 ; Administratif et logistique = 3 (RAF, chauffeur, agent de bureau)', par.ingenieurs.n === 2 && par.direction.n === 2 && par.administratif.n === 3, JSON.stringify(c.map(function (x) { return [x.cle, x.n]; })));
   check('fonctions inconnues ou vides : « Autres fonctions » en dernier, nommées (FICHE DE RECETTE, FONCTION NON RENSEIGNÉE)', c[c.length - 1].cle === 'autres' && c[c.length - 1].n === 2 && c[c.length - 1].detail.some(function (d) { return d.fonction === 'FICHE DE RECETTE'; }) && c[c.length - 1].detail.some(function (d) { return d.fonction === 'FONCTION NON RENSEIGNÉE'; }));
   check('ordre des catégories : Direction, Ingénieurs, Techniciens, Administratif, Autres', c.map(function (x) { return x.cle; }).join(',') === 'direction,ingenieurs,techniciens,administratif,autres');
+})();
+/* Scan des attestations de référence par l'IA (DG 03/12/2026) : chemin réel scannerAttestation avec transport et blob interceptés. */
+(function () {
+  var RIA = require('../api/etude/reference-ia.js');
+  console.log('\n=== Scan d\'attestations : requête, lecture, chemin réel ===');
+  var rq = RIA.requete(Buffer.from('x'), 'application/pdf', { nom_fichier: 'ONCF.pdf' }, 'claude-opus-5-5');
+  check('requête : bloc document base64 + consigne (CLIENT, OBJET, MARCHE_REF, MONTANT, CONFIANCE), effort bas, sans thinking ni outils', rq.messages[0].content[0].type === 'document' && /CLIENT:/.test(rq.messages[0].content[1].text) && /MARCHE_REF:/.test(rq.messages[0].content[1].text) && rq.output_config.effort === 'low' && !('thinking' in rq) && !('tools' in rq));
+  check('le système rappelle que le client n\'est jamais Neurones et que rien ne s\'invente', /jamais NEURONES/.test(RIA.SYSTEME) && /n'inventes/.test(RIA.SYSTEME));
+  var l = M.lireReponseReference('CLIENT: ONCF\nOBJET: Câblage de la gare\nMARCHE_REF: 12/2021\nDATE_FIN: 15/03/2022\nMONTANT: 1 250 000,00\nMONTANT_NATURE: TTC\nCONFIANCE: haute\nRESUME: ONCF atteste.');
+  check('lecture : dates normalisées, année déduite, montant en nombre, nature TTC', l.client === 'ONCF' && l.date_fin === '2022-03-15' && l.annee === 2022 && l.montant === 1250000 && l.montant_nature === 'TTC' && l.confiance === 'haute');
+  var lN = M.lireReponseReference('CLIENT: Neurones Technologies SARL\nOBJET: x');
+  check('client = Neurones (titulaire) : écarté et nommé dans les lignes ignorées', lN.client === null && lN.lignes_ignorees.length === 1);
+  var fd = M.ficheDepuisLecture(lN, 'a.pdf');
+  check('fiche depuis lecture incomplète : client « À CONFIRMER : non lu », manquants nommés, fichier en remarque', /^À CONFIRMER/.test(fd.client) && fd.objet === 'x' && fd.manquants.join() === 'client' && /a\.pdf/.test(fd.remarque));
+  var ref0 = M.creerFiche('reference', fd, 'r0', 'u', LE, 'scan').fiche; ref0.a_confirmer = true;
+  check('confirmer refusé tant que le client est à confirmer ; accepté après modification', !M.confirmerFiche(ref0, 'u', LE).ok && M.modifierFiche(ref0, { client: 'ONCF' }, 'u', LE).ok && M.confirmerFiche(ref0, 'u', LE).ok && ref0.a_confirmer === false && ref0.historique[ref0.historique.length - 1].action === 'confirmation');
+
+  var blobs = {}, appels = [];
+  R._interne.DEPS.televerser = function (blob, octets, mime) { blobs[blob] = { octets: octets.toString(), mime: mime }; return Promise.resolve(); };
+  R._interne.DEPS.lireReference = function (octets, mime, ctx, modele) { appels.push({ mime: mime, nom: ctx.nom_fichier, modele: modele }); return Promise.resolve({ texte: 'CLIENT: ONCF\nOBJET: Câblage de la gare\nMARCHE_REF: 12/2021\nDATE_FIN: 2022-03-15\nDATE_ATTESTATION: 2022-04-20\nMONTANT: 1250000\nCONFIANCE: haute\nRESUME: ONCF atteste.', lecture: M.lireReponseReference('CLIENT: ONCF\nOBJET: Câblage de la gare\nMARCHE_REF: 12/2021\nDATE_FIN: 2022-03-15\nDATE_ATTESTATION: 2022-04-20\nMONTANT: 1250000\nCONFIANCE: haute\nRESUME: ONCF atteste.'), usage: { input_tokens: 4000, output_tokens: 150 }, modele: modele }); };
+  var db = fauxDb({ mp_references: [], mp_coffre_docs: [] });
+  var PARAMS = Object.assign({}, R._interne.PARAMS_DEFAUT);
+  var CL = require('../api/etude/claude.js'); var clientAvant = CL.client; CL.client = function () { return {}; }; /* clé « configurée » pour la gate */
+  (global.__suites = global.__suites || []).push(R._interne.scannerAttestation(db, { nom_fichier: 'ONCF 12-2021.pdf', mime: 'application/pdf', contenu: Buffer.from('PDF').toString('base64') }, PARAMS, 'u').then(function (r) {
+    var docs = Object.keys(db.store.mp_coffre_docs).map(function (k) { return db.store.mp_coffre_docs[k]; }), refs = Object.keys(db.store.mp_references).map(function (k) { return db.store.mp_references[k]; });
+    check('scan : le fichier est téléversé puis lu avec son nom', Object.keys(blobs).length === 1 && blobs[Object.keys(blobs)[0]].octets === 'PDF' && appels[0].nom === 'ONCF 12-2021.pdf' && appels[0].mime === 'application/pdf');
+    check('coffre : un document attestation_reference, marché 12/2021, libellé nommant le client, version avec analyse « lue » et date d\'émission lue', docs.length === 1 && docs[0].type === 'attestation_reference' && docs[0].marche_ref === '12/2021' && /ONCF/.test(docs[0].libelle) && docs[0].versions[0].analyse.etat === 'lue' && docs[0].versions[0].date_emission === '2022-04-20' && docs[0].versions[0].date_emission_source === 'ia', JSON.stringify(docs[0]));
+    check('référence : source scan, à confirmer, rattachée au document du coffre, client / objet / montant / année lus, coût relevé', refs.length === 1 && refs[0].source === 'scan' && refs[0].a_confirmer === true && refs[0].attestation_coffre_id === docs[0].id && refs[0].client === 'ONCF' && refs[0].montant === 1250000 && refs[0].annee === 2022 && refs[0].lecture.etat === 'lue' && refs[0].lecture.cout_usd > 0 && refs[0].historique[1].action === 'lecture_ia', JSON.stringify(refs[0]));
+    check('réponse : fiche, document, analyse', r.fiche && r.document && r.analyse.etat === 'lue');
+    var prop = M.proposerReferences(refs, [], 'câblage', docs, 3);
+    check('proposition par AO : attestation rattachée par l\'identifiant du coffre, mention « à confirmer » portée', prop[0].attestation === 'dans le coffre' && prop[0].attestation_coffre_id === docs[0].id && prop[0].a_confirmer === true && /fiche à confirmer/.test(U.htmlChoixReferences(prop, [])));
+    var hR = U.htmlReferences(refs, docs, Date.now(), { analyse_ia: true });
+    check('écran : bouton « Scanner des attestations », fiche marquée à confirmer avec bouton Confirmer, bandeau de relecture', /data-ref-scanner/.test(hR) && /data-reference-a-confirmer="1"/.test(hR) && /data-ref-confirmer="r/.test(hR) && /data-nb-a-confirmer="1"/.test(hR));
+    check('écran sans IA : pas de bouton Scanner', !/data-ref-scanner/.test(U.htmlReferences(refs, docs, Date.now(), { analyse_ia: false })));
+    // Lecture en échec : document déposé, fiche vide à saisir, motif gardé.
+    R._interne.DEPS.lireReference = function () { return Promise.reject(new Error('délai dépassé')); };
+    return R._interne.scannerAttestation(db, { nom_fichier: 'flou.jpg', mime: 'image/jpeg', contenu: Buffer.from('JPG').toString('base64') }, PARAMS, 'u');
+  }).then(function (r) {
+    check('lecture en échec : attestation quand même déposée, fiche « À CONFIRMER » avec le motif, manquants client et objet', r.analyse.etat === 'echec' && /délai dépassé/.test(r.analyse.motif) && /^À CONFIRMER/.test(r.fiche.client) && r.fiche.lecture.manquants.join() === 'client,objet' && Object.keys(db.store.mp_coffre_docs).length === 2);
+    return R._interne.scannerAttestation(db, { nom_fichier: 'gros.pdf', mime: 'application/pdf', contenu: Buffer.alloc(14 * 1024 * 1024, 1).toString('base64') }, Object.assign({}, PARAMS, { plafond_etude_usd: 0.5 }), 'u');
+  }).then(function (r) {
+    check('au-dessus du plafond : « refusee » nommée, rien envoyé, fiche à saisir', r.analyse.etat === 'refusee' && /plafond/.test(r.analyse.motif) && /^À CONFIRMER/.test(r.fiche.client));
+    return R._interne.scannerAttestation(db, { nom_fichier: 'a.docx', mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', contenu: 'eA==' }, PARAMS, 'u').then(function () { check('Word : refusé avant tout dépôt', false); }, function (e) { check('Word : refusé avant tout dépôt (400, motif en clair)', e.status === 400 && /PDF, JPEG et PNG/.test(e.message)); });
+  }).then(function () {
+    return appeler('references', 'POST', { action: 'scanner', nom_fichier: 'x.pdf', mime: 'application/pdf', contenu: Buffer.from('P').toString('base64') }, db).then(function (res) { check('route POST references { action: scanner } : 200 avec fiche et document', res.status === 200 && res.body.fiche && res.body.document); });
+  }).then(function () {
+    var id = Object.keys(db.store.mp_references)[0];
+    return appeler('references', 'POST', { action: 'confirmer', id: id }, db).then(function (res) { check('route confirmer : fiche ONCF confirmée', res.status === 200 && res.body.fiche.a_confirmer === false); });
+  }).then(function () {
+    var fs = require('fs'), path = require('path');
+    var cl = fs.readFileSync(path.join(__dirname, '..', 'api', 'etude', 'claude.js'), 'utf8'), dce = fs.readFileSync(path.join(__dirname, '..', 'api', 'etude', 'dce.js'), 'utf8');
+    check('reference-ia.js n\'est jamais appelé par l\'étude du DCE (claude.js, dce.js)', !/reference-ia/.test(cl) && !/reference-ia/.test(dce));
+    CL.client = clientAvant;
+  }).catch(function (e) { check('scan : chaîne sans exception', false, e && e.stack); CL.client = clientAvant; }));
 })();
