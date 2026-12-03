@@ -202,3 +202,12 @@ var chaine = Promise.all(tests).then(function () { return appeler('references', 
   var cl = fs.readFileSync(path.join(__dirname, '..', 'api', 'etude', 'claude.js'), 'utf8');
   check('les référentiels ne sont jamais envoyés à l\'API Claude (claude.js ne les connaît pas)', !/mp_references|mp_certifications|lireFiches|proposerReferences|certificationsDe/.test(cl));
 }).catch(function (e) { check('chaîne de tests sans exception', false, e && e.stack); }).then(fin);
+/* Effectif : même règle que RH (constat DG 03/12/2026 : « l'effectif n'est pas bon »). */
+(function () {
+  var F = [{ id: 'a', nom: 'A', prenom: 'Ali', poste: 'Technicien' }, { id: 'b', nom: 'B', prenom: 'Sara', poste: 'Ingénieur', statut: 'actif' }, { id: 'c', nom: 'C', statut: 'parti' }, { id: 'd', nom: 'D', statut: 'suspendu' },
+    { id: 'e', nom: 'E', dateSortie: '2026-11-30' }, { id: 'f', nom: 'F', dateSortie: '2027-01-15', poste: 'Technicien' }, { id: 'g', nom: 'G', statut: 'conge' }];
+  var act = M.personnelActif(F, '2026-12-03');
+  console.log('\n=== Effectif : règle RH (ni suspendu, ni parti, pas de date de sortie passée) ===');
+  check('4 actifs sur 7 : sans statut, « actif », « conge », sortie future gardés ; « parti », « suspendu », sortie passée exclus', act.length === 4 && act.map(function (p) { return p.id; }).sort().join('') === 'abfg', JSON.stringify(act.map(function (p) { return p.id; })));
+  check('nom = prénom + nom, fonction par défaut nommée, tri par nom', act[0].nom === 'Ali A' && act.filter(function (p) { return p.id === 'g'; })[0].poste === 'fonction non renseignée');
+})();

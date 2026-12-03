@@ -759,6 +759,20 @@
     out.sort(function (a, b) { return a.validite < b.validite ? -1 : (a.validite > b.validite ? 1 : 0); });
     return out;
   }
+  /* Salarié en activité : MÊME règle que RH (btp-pointage, assiduite-roster / alerte-depassements, relue le 03/12/2026) : ni « suspendu »
+   * ni « parti », et pas de date de sortie passée. Le champ « statut » seul ne suffit pas (constat DG 03/12 : effectif faux avec statut = actif). */
+  function personnelActif(fiches, aujourdhui) {
+    var auj = dateISO(aujourdhui) || new Date().toISOString().slice(0, 10), out = [];
+    for (var i = 0; i < (fiches || []).length; i++) {
+      var p = fiches[i]; if (!p) continue;
+      if (p.statut === 'suspendu' || p.statut === 'parti') continue;
+      var sortie = p.dateSortie || p.date_sortie;
+      if (sortie && dateISO(sortie) && dateISO(sortie) < auj) continue;
+      out.push({ id: p.id, nom: [p.prenom, p.nom].filter(function (x) { return x; }).join(' ') || 'nom non renseigné', poste: p.poste || 'fonction non renseignée', matricule: p.matricule || null });
+    }
+    out.sort(function (a, b) { return sansAccents(a.nom) < sansAccents(b.nom) ? -1 : 1; });
+    return out;
+  }
   /* Regroupe les certifications actives par salarié (pour l'écran et la pièce Word). */
   function grouperCertifications(certs) {
     var par = {}, ordre = [], parNom = {}, i, c, k, nn, passe;
@@ -1086,7 +1100,7 @@
     REFERENCE_CHAMPS: REFERENCE_CHAMPS, CERTIFICATION_CHAMPS: CERTIFICATION_CHAMPS, SCHEMA_REFERENCES: SCHEMA_REFERENCES, SCHEMA_CERTIFICATIONS: SCHEMA_CERTIFICATIONS, libelleChampFiche: libelleChampFiche,
     normaliserChamp: normaliserChamp, normaliserReference: normaliserReference, normaliserCertification: normaliserCertification, creerFiche: creerFiche, modifierFiche: modifierFiche,
     annulerFiche: annulerDocCoffre, retablirFiche: retablirDocCoffre, lireTableauImport: lireTableauImport, lireCsv: lireCsv, attestationDe: attestationDe, proposerReferences: proposerReferences,
-    etatCertification: etatCertification, libelleCertification: libelleCertification, certificationsDe: certificationsDe, alertesCertifications: alertesCertifications, grouperCertifications: grouperCertifications,
+    etatCertification: etatCertification, libelleCertification: libelleCertification, certificationsDe: certificationsDe, alertesCertifications: alertesCertifications, grouperCertifications: grouperCertifications, personnelActif: personnelActif,
     originePiece: originePiece, ligneDossier: ligneDossier, compteursDossier: compteursDossier,
     lireBordereauFeuilles: lireBordereauFeuilles, choisirFeuilles: choisirFeuilles, chercherPA: chercherPA, prixVente: prixVente, totauxBordereau: totauxBordereau,
     eligiblePreEtude: eligiblePreEtude, cleRefus: cleRefus, motifDejaEtudie: motifDejaEtudie, etudesAPurger: etudesAPurger, etudesAPurgerAuto: etudesAPurgerAuto,

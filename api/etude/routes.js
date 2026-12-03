@@ -460,8 +460,9 @@ async function outillage(db) {
 }
 /* Personnel actif depuis RH, en LECTURE et limité au nom et à la fonction (rien d'autre n'est lu). */
 async function personnel(db) {
-  const r = await db.container("rh_personnel").items.query("SELECT c.id, c.nom, c.prenom, c.poste FROM c WHERE c.statut = 'actif'").fetchAll();
-  return r.resources.map((x) => ({ id: x.id, nom: [x.prenom, x.nom].filter(Boolean).join(" ") || "nom non renseigné", poste: x.poste || "fonction non renseignée" }));
+  // Règle RH d'un salarié en activité (ni suspendu, ni parti, pas de date de sortie passée) : MPEtude.personnelActif, constat DG 03/12/2026.
+  const r = await db.container("rh_personnel").items.query("SELECT c.id, c.nom, c.prenom, c.poste, c.matricule, c.statut, c.dateSortie FROM c").fetchAll();
+  return MPEtude.personnelActif(r.resources, new Date().toISOString().slice(0, 10));
 }
 /* Personnel RH avec ses certifications actives (référentiel mp_certifications), état à la date de dépôt. */
 function avecCertifications(personnes, certs, dateDepot, auj) {
