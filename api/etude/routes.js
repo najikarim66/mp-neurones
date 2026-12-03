@@ -500,6 +500,7 @@ async function contextePieces(db, etude) {
   const toutesRefs = await referencesPour(db, etude.objet, coffre);
   const refs = valid.references ? valid.references.choix.map((ch) => choixReference(ch, toutesRefs, coffre)) : toutesRefs.filter((p) => p.propose);
   const certs = await lireFiches(db, C_CERTIFS);
+  let effectif = []; try { effectif = await personnel(db); } catch (e) { effectif = []; }
   const modeles = ((etude.dce && etude.dce.fichiers) || []).filter((f) => f.classe === "modele").map((f) => f.fichier.split("/").pop());
   const sd = (r.sous_detail || []).map((x) => x.num);
   const lourds = arts.filter((a) => a.pa != null).sort((a, b) => b.pa * b.quantite - a.pa * a.quantite).slice(0, 10).map((a) => a.num);
@@ -508,7 +509,7 @@ async function contextePieces(db, etude) {
     articles: arts, totaux: MPEtude.totauxBordereau(arts, est), memoire: r.memoire || [], conformite: r.conformite || [],
     sousDetail: sd.length ? sd : lourds, sousDetailMotif: sd.length ? "Articles demandés par le RC." : "Le RC ne désigne pas d'articles : les 10 articles les plus lourds (PA × quantité) sont proposés.",
     modeleDce: modeles.join(", "), outillage: await outillage(db), personnel: avecCertifications(valid.moyens_humains ? valid.moyens_humains.choix : [], certs, dateDepot, auj),
-    personnelValide: !!valid.moyens_humains, references: refs, referencesToutes: toutesRefs, referencesValidees: !!valid.references,
+    personnelValide: !!valid.moyens_humains, effectif, references: refs, referencesToutes: toutesRefs, referencesValidees: !!valid.references,
     banque: (fiche && fiche.caution_prov && fiche.caution_prov.banque) || null, cautionMontant: MPEtude.nombre(faits.caution_provisoire && faits.caution_provisoire.valeur) || (fiche && fiche.caution_prov && fiche.caution_prov.montant) || null,
     dateLimite: fiche && fiche.date_limite ? MPEtude.dateFR(fiche.date_limite) + (fiche.heure_limite ? " à " + fiche.heure_limite : "") : (faits.date_limite ? faits.date_limite.valeur : null),
     delai: semainesDe(faits.delai_execution ? faits.delai_execution.valeur : ""), resultat: r, version: etude.version, type: etude.type,
@@ -528,6 +529,7 @@ const PIECES = {
   planning: { nom: "Planning d'execution.pdf", dossier: "TECHNIQUE", gen: async (c) => (await SO.ganttPdf({ ref: c.ref, articles: c.articles, semaines: c.delai.semaines, delaiTexte: c.delai.texte })).buffer },
   moyens_materiels: { nom: "Moyens materiels.docx", dossier: "TECHNIQUE", gen: (c) => SO.moyensMateriels(c) },
   moyens_humains: { nom: "Moyens humains.docx", dossier: "TECHNIQUE", gen: (c) => SO.moyensHumains(c) },
+  moyens_humains_techniques: { nom: "Moyens humains et techniques.docx", dossier: "TECHNIQUE", gen: (c) => SO.moyensHumainsTechniques(c) },
   conformite: { nom: "Tableau de conformite.docx", dossier: "TECHNIQUE", gen: (c) => SO.conformiteWord(c) },
   bordereau_references: { nom: "Bordereau des marques et references.docx", dossier: "TECHNIQUE", gen: (c) => SO.bordereauReferencesWord(c) },
   references: { nom: "References.docx", dossier: "TECHNIQUE", gen: (c) => SO.referencesWord(c) },
@@ -556,7 +558,7 @@ async function dossierComplet(db, etude, c) {
   }
   // Références choisies : leur attestation de bonne exécution (coffre) est jointe ; personnel choisi : ses certificats scannés encore valides.
   const sur = (s) => String(s || "").replace(/[\\/:*?"<>|]/g, "-");
-  const lRef = lignes.find((l) => l.type === "references"), lMh = lignes.find((l) => l.type === "moyens_humains");
+  const lRef = lignes.find((l) => l.type === "references"), lMh = lignes.find((l) => l.type === "moyens_humains" || l.type === "moyens_humains_techniques");
   let nbAtt = 0, nbCert = 0;
   if (lRef && (etude.validations || {}).references) for (const r of c.references || []) {
     const d = r.attestation_coffre_id ? c.coffre.find((x) => x.id === r.attestation_coffre_id) : null, v = d ? MPEtude.versionCourante(d) : null;

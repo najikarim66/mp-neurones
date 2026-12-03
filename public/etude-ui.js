@@ -245,7 +245,7 @@
       var st = M.ETATS_LIGNE[L.etat] || { l: L.etat, c: 'neg' };
       var act = '';
       if (L.origine === 'redige' || L.type === 'caution_provisoire') act = '<button class="et-btn sm" data-fichier="' + e(L.type) + '">' + (L.type === 'caution_provisoire' ? 'Lettre à la banque' : 'Ouvrir') + '</button>';
-      if (L.origine === 'propose') act = '<button class="et-btn sm" data-valider="' + e(L.type) + '">' + (L.type === 'references' ? 'Valider le choix' : 'Choisir les noms') + '</button>' + (L.etat === 'valide' ? ' <button class="et-btn sm" data-fichier="' + e(L.type) + '">Ouvrir</button>' : '');
+      if (L.origine === 'propose') act = '<button class="et-btn sm" data-valider="' + e(L.type) + '">' + (L.type === 'references' ? 'Valider le choix' : 'Choisir les noms') + '</button>' + (L.etat === 'valide' || L.type === 'moyens_humains_techniques' ? ' <button class="et-btn sm" data-fichier="' + e(L.type) + '">Ouvrir</button>' : '');
       if (L.origine === 'coffre') act = L.action ? '<button class="et-btn sm" data-coffre="' + e(L.type) + '">' + e(L.action) + '</button>' : (L.coffreId ? '<button class="et-btn sm" data-voir-coffre="' + e(L.coffreId) + '">Voir</button>' : '');
       rows += '<tr data-piece="' + e(L.type) + '" data-etat="' + e(L.etat) + '"><td>' + e(L.piece) + (L.precision ? '<div class="et-note">' + e(L.precision) + '</div>' : '') + '<br>' + reg.btn(L, 'Pièce exigée par le RC') + '</td><td>' + e(L.detail || '') + '</td><td><span class="et-tag ' + st.c + '">' + e(st.l) + '</span></td><td>' + act + '</td></tr>';
     }
@@ -255,7 +255,7 @@
       '<div class="et-tbl"><table><thead><tr><th>Pièce exigée</th><th>Ce que MP prépare</th><th>État</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
       (c.sans_objet ? '<p class="et-note" data-sans-objet="' + c.sans_objet + '">' + c.sans_objet + ' ligne(s) hors compteurs : cas particuliers sans objet pour Neurones (groupement, concurrent étranger…) ou pièce que le RC n\'exige pas. Elles restent affichées.</p>' : '') +
       '<p class="et-note">Trois origines : MP rédige (modèles, mémoire, planning, financier), MP joint depuis le coffre des documents de la société en vérifiant la validité à la date de dépôt, ou MP signale ce que seul quelqu\'un peut produire (qualification, signatures, banque). Rien n\'est déposé sans relecture.</p>' +
-      '<div class="et-btns" style="margin-top:10px"><button class="et-btn pri" data-fichier="dossier">Télécharger le dossier complet (zip)</button></div></section>';
+      '<div class="et-btns" style="margin-top:10px"><button class="et-btn pri" data-fichier="dossier">Télécharger le dossier complet (zip)</button><button class="et-btn" data-fichier="moyens_humains_techniques">Moyens humains et techniques (Word)</button></div></section>';
   }
   function carteQuestions(r, extras, reg) {
     var qs = r.questions || [];
@@ -661,7 +661,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
       var h = U.htmlChoixPersonnel(pers, dejaIds) + '<div class="et-note">Pour compléter les certifications : menu « Certifications des salariés ».</div>';
       window.openMod('Moyens humains : choisir les noms', h, function () {
         var ch = []; document.querySelectorAll('.et-pers-ck').forEach(function (k) { if (k.checked) { var x = pers[+k.getAttribute('data-i')]; ch.push({ id: x.id, nom: x.nom, poste: x.poste }); } });
-        envoyerValidation('moyens_humains', ch);
+        envoyerValidation('moyens_humains', ch); /* un seul choix de noms, partagé par « Moyens humains » et « Moyens humains et techniques » */
       });
     }).catch(function (x) { msg('Personnel illisible : ' + x.message); });
   }

@@ -787,6 +787,8 @@
     { re: /sous.?detail/, origine: 'redige', type: 'sous_detail' },
     { re: /bordereau.{0,12}(prix|detail)|detail estimatif|bpde|bpu|dqe/, origine: 'redige', type: 'bordereau_prix' },
     { re: /reference|bonne execution|attestations? de (realisation|reference)|similaires?/, origine: 'propose', type: 'references' },
+    /* Note sur les moyens humains ET techniques (ou matériels) : une seule pièce (DG 03/12/2026), les noms se choisissent comme pour « moyens humains ». */
+    { re: /moyens? humains?,? ?(et|&) ?(techniques?|materiels?)|moyens? (techniques?|materiels?),? ?(et|&) ?humains?|moyens? de l.?entreprise|moyens? (techniques?|materiels?) et humains?/, origine: 'propose', type: 'moyens_humains_techniques' },
     { re: /moyens? humains?|personnel|encadrement|organigramme|\bcv\b|curriculum/, origine: 'propose', type: 'moyens_humains' },
     { re: /moyens? materiels?|materiel|outillage|engins?/, origine: 'redige', type: 'moyens_materiels' },
     { re: /planning|calendrier|programme (previsionnel )?d.?execution/, origine: 'redige', type: 'planning' },
@@ -836,7 +838,7 @@
       L.etat = e.etat === 'absent' ? 'a_obtenir' : (e.rouge ? 'expiree' : 'jointe');
       if (e.rouge) L.action = e.etat === 'absent' ? 'Déposer dans le coffre' : 'Demander la nouvelle';
     } else if (o.origine === 'propose') {
-      var val = (ctx.validations || {})[o.type];
+      var val = (ctx.validations || {})[o.type] || (o.type === 'moyens_humains_techniques' ? (ctx.validations || {}).moyens_humains : null);
       L.etat = val ? 'valide' : 'a_valider';
       L.detail = o.type === 'references' ? 'Références à choisir parmi toutes celles de la société (référentiel et marchés MP, triées par proximité), attestations du coffre' : 'Personnel proposé depuis RH avec ses certifications : choisir les noms';
       if (val) L.detail = 'Choix validé par ' + (val.par || 'un utilisateur') + ' le ' + dateFR(val.le);

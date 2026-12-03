@@ -376,6 +376,60 @@ async function moyensHumains(ctx) {
     choix.length ? tableau(["Nom", "Fonction", "Certifications techniques"], choix.map((x) => [x.nom, x.poste || "non renseignée", certificationsTexte(x.certifications)]), [2800, 2400, 4438]) : p("Aucun nom retenu.", {})
   ], ctx, { sousTitre: "Encadrement et personnel affectés au marché" });
 }
+/* Note sur les moyens humains et techniques (demande du DG 03/12/2026) : UNE pièce remise dans les AO.
+ * 1. présentation du soumissionnaire (identité ERP, effectif RH) ; 2. moyens humains (effectif par fonction, personnel affecté avec ses certifications,
+ * organisation) ; 3. certifications techniques du personnel affecté ; 4. moyens matériels (outillage ERP par catégorie, appareils de mesure, logistique) ;
+ * 5. engagement. Tout ce qui n'est pas dans MP, RH ou l'ERP ressort « [à compléter] ». */
+function parCategorie(outils) {
+  const g = {}; const ordre = [];
+  for (const o of outils || []) { const k = o.categorie || "Autre matériel"; if (!g[k]) { g[k] = []; ordre.push(k); } g[k].push(o); }
+  ordre.sort((a, b) => a.localeCompare(b, "fr"));
+  return ordre.map((k) => ({ categorie: k, outils: g[k] }));
+}
+function effectifParFonction(effectif) {
+  const g = {};
+  for (const p of effectif || []) { const k = (p.poste || "fonction non renseignée").trim(); g[k] = (g[k] || 0) + 1; }
+  return Object.keys(g).sort((a, b) => g[b] - g[a] || a.localeCompare(b, "fr")).map((k) => [k, String(g[k])]);
+}
+async function moyensHumainsTechniques(ctx) {
+  const s = ctx.societe || {}, soc = s.raison_sociale || "[à compléter : raison sociale]";
+  const affectes = ctx.personnel || [], effectif = ctx.effectif || [], outils = ctx.outillage || [];
+  const certs = []; affectes.forEach((p) => (p.certifications || []).forEach((c) => certs.push([MPEtude.libelleCertification(c), c.organisme || "non renseigné", p.nom, c.numero || "non renseigné", c.etat ? c.etat.libelle : (c.date_validite ? "valide jusqu'au " + MPEtude.dateFR(c.date_validite) : "sans date de fin de validité")])));
+  const enfants = [];
+  enfants.push(p("1. Présentation du soumissionnaire", { heading: HeadingLevel.HEADING_1 }));
+  enfants.push(p(soc + (s.forme_juridique ? " (" + s.forme_juridique + ")" : "") + " est une entreprise marocaine spécialisée dans les réseaux informatiques et télécoms, le câblage structuré, la sécurité électronique et les infrastructures numériques. Elle présente ci-dessous les moyens humains et techniques qu'elle mobilise pour l'appel d'offres n° " + (ctx.ref || "[réf]") + " ayant pour objet : " + (ctx.objet || "[objet]") + ".", {}));
+  enfants.push(p("[à compléter : date de création, chiffres clés, principaux domaines d'intervention si le RC les demande]", {}));
+  enfants.push(p("1.1 Identification", { heading: HeadingLevel.HEADING_2 }));
+  enfants.push(tableau(null, identite(s), [3000, 6638], { cle: true }));
+  enfants.push(p("2. Moyens humains", { heading: HeadingLevel.HEADING_1 }));
+  enfants.push(p("2.1 Effectif global", { heading: HeadingLevel.HEADING_2 }));
+  if (effectif.length) { enfants.push(p("Effectif actif de " + soc + " à la date du " + jourFR() + " (source : RH, lecture seule) : " + effectif.length + " personne" + (effectif.length > 1 ? "s" : "") + ".", {})); enfants.push(tableau(["Fonction", "Effectif"], effectifParFonction(effectif), [7000, 2638])); }
+  else enfants.push(p("[à compléter : effectif global par fonction — le personnel RH n'a pas été lu]", {}));
+  enfants.push(p("2.2 Personnel affecté au marché", { heading: HeadingLevel.HEADING_2 }));
+  enfants.push(p(ctx.personnelValide ? "Équipe choisie et validée dans MP pour ce marché. Les certifications sont celles enregistrées dans le référentiel des certifications des salariés, avec leur état à la date de dépôt." : "PROPOSITION non validée : les noms se choisissent dans l'onglet Dossier (« Choisir les noms »).", { bold: !ctx.personnelValide, color: ctx.personnelValide ? undefined : C.rouge }));
+  enfants.push(affectes.length ? tableau(["Nom", "Fonction", "Certifications techniques"], affectes.map((x) => [x.nom, x.poste || "non renseignée", certificationsTexte(x.certifications)]), [2800, 2400, 4438]) : p("[à compléter : aucun nom retenu]", {}));
+  enfants.push(p("2.3 Organisation de l'équipe", { heading: HeadingLevel.HEADING_2 }));
+  enfants.push(p("Le chef de projet est l'interlocuteur unique du maître d'ouvrage ; il planifie, coordonne les équipes et les sous-traitants éventuels, et rend compte de l'avancement. Le chef de chantier dirige l'exécution sur site et veille au respect des règles de sécurité. Les techniciens réalisent les travaux et les essais ; le personnel de direction et le service administratif assurent le suivi contractuel et la facturation.", {}));
+  enfants.push(p("[à compléter : nom du chef de projet et du chef de chantier, taux d'affectation, CV joints en annexe si le RC les exige]", {}));
+  enfants.push(p("3. Certifications techniques du personnel affecté", { heading: HeadingLevel.HEADING_1 }));
+  if (certs.length) enfants.push(tableau(["Certification", "Organisme", "Titulaire", "Numéro", "Validité"], certs, [2600, 1700, 2100, 1600, 1638]));
+  else enfants.push(p(affectes.length ? "Aucune certification enregistrée dans MP pour le personnel affecté : les saisir dans « Certifications des salariés » (menu de gauche) pour qu'elles figurent ici et que les certificats soient joints au dossier." : "Les certifications s'affichent ici une fois les noms choisis.", { note: true }));
+  enfants.push(p("Les certificats correspondants, encore valides à la date de dépôt, sont joints au dossier de réponse.", {}));
+  enfants.push(p("4. Moyens matériels et techniques", { heading: HeadingLevel.HEADING_1 }));
+  enfants.push(p("4.1 Matériel et outillage", { heading: HeadingLevel.HEADING_2 }));
+  if (outils.length) {
+    enfants.push(p("Inventaire tiré de l'outillage de " + soc + " (ERP, lecture seule) le " + jourFR() + " : " + outils.length + " équipement" + (outils.length > 1 ? "s" : "") + ", hors matériel au rebut.", {}));
+    for (const g of parCategorie(outils)) { enfants.push(p(g.categorie + " (" + g.outils.length + ")", { heading: HeadingLevel.HEADING_3 })); enfants.push(tableau(["Désignation", "Marque et modèle", "État"], g.outils.map((o) => [o.designation || "non renseignée", [o.marque, o.modele].filter(Boolean).join(" ") || "non renseignés", o.etat || "non renseigné"]), [4600, 3200, 1838])); }
+  } else enfants.push(p("[à compléter : liste du matériel — aucun outillage lu dans l'ERP]", {}));
+  enfants.push(p("4.2 Appareils de mesure, de test et de certification", { heading: HeadingLevel.HEADING_2 }));
+  enfants.push(p("[à compléter : certificateur de câblage cuivre et fibre, réflectomètre, analyseur de spectre WiFi, testeurs électriques, avec marque, modèle et date d'étalonnage, selon ce qu'exige le CPS]", {}));
+  enfants.push(p("4.3 Moyens logistiques", { heading: HeadingLevel.HEADING_2 }));
+  enfants.push(p("[à compléter : véhicules d'intervention, locaux et stock, outillage de levage et échafaudages, équipements de protection individuelle]", {}));
+  enfants.push(p("5. Engagement", { heading: HeadingLevel.HEADING_1 }));
+  enfants.push(p(soc + " s'engage à affecter au marché le personnel et le matériel décrits ci-dessus, à les maintenir pendant toute la durée d'exécution et à remplacer sans délai toute personne ou tout équipement indisponible par un équivalent de qualification ou de performance au moins égale, après information du maître d'ouvrage.", {}));
+  enfants.push(p("Fait à " + (s.ville || "[ville]") + ", le [date]   —   Signature et cachet : [à signer]", { bold: true, after: 240 }));
+  return documentWord("Moyens humains et techniques", enfants, ctx, { sousTitre: "Note sur les moyens humains et techniques affectés au marché", sommaire: true });
+}
 async function conformiteWord(ctx) {
   const lignes = (ctx.conformite || []).map((c) => [c.num, c.designation || "", c.exigence, "Conforme", c.fourniture === "option" ? "Option à prévoir" : "Standard", c.article || MPEtude.A_VERIFIER]);
   return documentWord("Tableau de conformité", [
@@ -520,4 +574,4 @@ function zipDossier(ctx) {
 }
 
 module.exports = { documentWord, noteRelecture, CHARTE: C, bordereauXlsx, declarationHonneur, acteEngagement, memoireWord, moyensMateriels, moyensHumains, conformiteWord,
-  bordereauReferencesWord, referencesWord, lettreCaution, etudeWord, ganttPdf, phasesPlanning, zipDossier, identite, COL };
+  bordereauReferencesWord, referencesWord, lettreCaution, etudeWord, ganttPdf, phasesPlanning, zipDossier, identite, COL, moyensHumainsTechniques, parCategorie, effectifParFonction };

@@ -30,7 +30,7 @@ var totaux = M.totauxBordereau(arts, 3480000);
 var ctx = {
   ref: '00/TEST/2026', objet: 'Objet fictif', moa: 'MO fictif', estimation: 3480000, tva: 0.2, articles: arts, totaux: totaux, memoire: r.memoire, conformite: r.conformite,
   sousDetail: ['1'], societe: { raison_sociale: 'Société fictive', rc: '000', ice: '000000000000000', ville: 'Casablanca', rib: '000 000' }, modeleDce: 'MODELE AE.docx',
-  outillage: [{ categorie: 'Électroportatif', designation: 'Perforateur', marque: 'X', modele: 'Y', etat: 'bon' }], personnel: [{ nom: 'Personne fictive', poste: 'CHEF DE PROJET' }], personnelValide: true,
+  outillage: [{ categorie: 'Électroportatif', designation: 'Perforateur', marque: 'X', modele: 'Y', etat: 'bon' }], personnel: [{ nom: 'Personne fictive', poste: 'CHEF DE PROJET', certifications: [{ intitule: 'CCNA', organisme: 'Cisco', numero: 'C-1', etat: { libelle: "Valide jusqu'au 31/12/2030", rouge: false } }] }], personnelValide: true, effectif: [{ nom: 'A', poste: 'Technicien' }, { nom: 'B', poste: 'Technicien' }, { nom: 'C', poste: 'CHEF DE PROJET' }],
   references: [{ ref: '23/2021', objet: 'Précâblage fictif', maitre_ouvrage: 'MO', montant: 1000000, attestation: 'dans le coffre' }], referencesValidees: false,
   banque: 'Banque fictive', cautionMontant: 35000, dateLimite: '13/11/2026 à 10:00', delai: { semaines: 17, texte: '4 mois' }, resultat: r, version: 1, type: 'complete',
   etudeLe: '2026-11-01', dceLe: '2026-10-29', ecarts: M.ecartsFiche(r.faits, { date_limite: '2026-11-12' }), eclaircissements: M.dateEclaircissements('2026-11-12', '7 jours')
@@ -41,6 +41,7 @@ var gens = [
   ['memoireWord', /Présentation de l'entreprise/],
   ['moyensMateriels', /Perforateur/],
   ['moyensHumains', /Personne fictive/],
+  ['moyensHumainsTechniques', /Moyens matériels et techniques/],
   ['conformiteWord', /Conforme/],
   ['bordereauReferencesWord', /une ligne par prix \(3 lignes\)/],
   ['referencesWord', /PROPOSITION non validée/],
@@ -56,6 +57,7 @@ var i = 0;
     check(g[0] + ' : Word valide', !!t);
     check(g[0] + ' : contient ' + g[1], t && g[1].test(t), t && t.slice(0, 200));
     if (g[0] === 'conformiteWord') check('conformité : jamais « par équivalence »', !/quivalence/i.test(t) && (t.match(/Conforme/g) || []).length >= 2);
+    if (g[0] === 'moyensHumainsTechniques') check('moyens humains et techniques : présentation, effectif par fonction (Technicien 2), personnel affecté avec CCNA, outillage, engagement, mentions à compléter', /Présentation du soumissionnaire/.test(t) && /Technicien\s+2\s/.test(t) && /Personne fictive/.test(t) && /CCNA \(Cisco\)/.test(t) && /Perforateur/.test(t) && /Engagement/.test(t) && /\[à compléter/.test(t), t && t.slice(0, 300));
     if (g[0] === 'acteEngagement') check('acte : montant TTC en chiffres', t.indexOf(M.montantFR(totaux.ttc)) >= 0 && /article\(s\) sans PA connu/.test(t), M.montantFR(totaux.ttc));
     if (g[0] === 'conformiteWord') check('conformité : standard et option distingués', /Standard/.test(t) && /Option à prévoir/.test(t));
     suivant();
