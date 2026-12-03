@@ -476,7 +476,7 @@ async function moyensHumainsTechniques(ctx) {
   enfants.push(p(SOCIETE.chiffres.vehicules + " véhicules d'intervention, deux sites (siège à Casablanca, agence à Rabat) et " + SOCIETE.locaux_m2 + " m² de locaux (bureaux, laboratoire, stock) permettent d'intervenir sur l'ensemble du territoire.", {}));
   /* 4. Références */
   enfants.push(p("4. Principales références", { heading: HeadingLevel.HEADING_1 }));
-  enfants.push(p("Plus de trente ans d'activité auprès de l'État, des institutions, des établissements de santé et des grandes entreprises. Clients cités (" + SOCIETE.source + ") :", {}));
+  enfants.push(p("Plus de trente ans d'activité auprès de l'État, des institutions, des établissements de santé et des grandes entreprises privées. Principaux clients (" + SOCIETE.source + ", secteur privé complété par la direction le 03/12/2026) :", {}));
   enfants.push(tableau(["Secteur", "Clients"], SOCIETE.references.map((r) => [r.secteur, r.clients.join(" · ")]), [2600, 7038], { cle: true }));
   enfants.push(p("Exemple de réalisation : " + SOCIETE.etude_de_cas.titre + " — " + SOCIETE.etude_de_cas.chiffres.join(", ") + " (" + SOCIETE.etude_de_cas.domaines + ").", {}));
   if (ctx.references && ctx.references.length) enfants.push(tableau(["Client", "Objet", "Référence", "Année"], ctx.references.map((r) => [r.client || r.maitre_ouvrage || "non renseigné", r.objet || "", r.marche_ref || r.ref || "non renseignée", r.annee ? String(r.annee) : "non renseignée"]), [2400, 4400, 1400, 1438]));

@@ -65,7 +65,9 @@ module.exports = {
   references: [
     { secteur: "Ministères", clients: ["Intérieur", "Affaires Étrangères", "Économie et Finances", "Équipement et Eau", "Éducation Nationale", "Santé", "Industrie et Commerce", "Transport et Logistique"] },
     { secteur: "Offices et établissements publics", clients: ["ONEE — Électricité et Eau", "ONCF — Chemins de fer", "ONDA — Aéroports", "ANP — Ports", "OCP — Phosphates", "OFPPT — Formation professionnelle", "ADM — Autoroutes", "CDG — Caisse de Dépôt et de Gestion"] },
-    { secteur: "Santé", clients: ["CHU Ibn Sina — Rabat", "CHU Ibn Rochd — Casablanca", "CHU Hassan II — Fès", "CHU Mohammed VI — Marrakech", "hôpitaux régionaux, cliniques privées, centres de santé, instituts spécialisés"] }
+    { secteur: "Santé", clients: ["CHU Ibn Sina — Rabat", "CHU Ibn Rochd — Casablanca", "CHU Hassan II — Fès", "CHU Mohammed VI — Marrakech", "hôpitaux régionaux, cliniques privées, centres de santé, instituts spécialisés"] },
+    /* Clients privés : ajoutés par le DG le 03/12/2026 (absents du site public). */
+    { secteur: "Secteur privé", clients: ["Concentrix – Webhelp", "Groupe Label'Vie", "Crédit Agricole"], source: "direction, 03/12/2026" }
   ],
   etude_de_cas: { titre: "Refonte complète de l'infrastructure technique d'un siège ministériel (siège central et deux annexes)", chiffres: ["18 mois de chantier", "équipe dédiée de 12 personnes", "1 500 postes de travail", "200 caméras de vidéosurveillance IP"], domaines: "réseau, sécurité, courant faible et énergie" }
 };
