@@ -57,7 +57,7 @@ var i = 0;
     check(g[0] + ' : Word valide', !!t);
     check(g[0] + ' : contient ' + g[1], t && g[1].test(t), t && t.slice(0, 200));
     if (g[0] === 'conformiteWord') check('conformité : jamais « par équivalence »', !/quivalence/i.test(t) && (t.match(/Conforme/g) || []).length >= 2);
-    if (g[0] === 'moyensHumainsTechniques') check('moyens humains et techniques : présentation, effectif par fonction (Technicien 2), personnel affecté avec CCNA, outillage, engagement, mentions à compléter', /L'entreprise/.test(t) && /Premier Partner/.test(t) && /Technicien\s+2\s/.test(t) && /Personne fictive/.test(t) && /CCNA \(Cisco\)/.test(t) && /Perforateur/.test(t) && /Engagement/.test(t) && /\[à compléter/.test(t), t && t.slice(0, 300));
+    if (g[0] === 'moyensHumainsTechniques') check('moyens humains et techniques : présentation, effectif par fonction (Technicien 2), personnel affecté avec CCNA, outillage, engagement, mentions à compléter', /L'entreprise/.test(t) && /Premier Partner/.test(t) && /TECHNICIEN\s+2\s/.test(t) && /Personne fictive/.test(t) && /CCNA \(Cisco\)/.test(t) && /Perforateur/.test(t) && /Engagement/.test(t) && /\[à compléter/.test(t), t && t.slice(0, 300));
     if (g[0] === 'acteEngagement') check('acte : montant TTC en chiffres', t.indexOf(M.montantFR(totaux.ttc)) >= 0 && /article\(s\) sans PA connu/.test(t), M.montantFR(totaux.ttc));
     if (g[0] === 'conformiteWord') check('conformité : standard et option distingués', /Standard/.test(t) && /Option à prévoir/.test(t));
     suivant();

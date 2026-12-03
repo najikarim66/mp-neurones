@@ -189,7 +189,7 @@ function identite(soc) {
   const v = (x) => (x == null || x === "" ? "[à compléter]" : String(x));
   return [
     ["Raison sociale", v(soc.raison_sociale) + (soc.forme_juridique ? " (" + soc.forme_juridique + ")" : "")],
-    ["Capital social", v(soc.capital_social)],
+    ["Capital social", soc.capital_social != null && soc.capital_social !== "" && MPEtude.nombre(soc.capital_social) != null && /^[\d\s.,]+$/.test(String(soc.capital_social).trim()) ? MPEtude.montantFR(MPEtude.nombre(soc.capital_social)).replace(/,00$/, "") + " DH" : v(soc.capital_social)],
     ["Adresse", v([soc.adresse, soc.cp, soc.ville].filter(Boolean).join(" "))],
     ["Registre de commerce", v(soc.rc) + (soc.ville_rc ? " — " + soc.ville_rc : "")],
     ["ICE", v(soc.ice)], ["Identifiant fiscal", v(soc.if)], ["Patente", v(soc.patente)], ["CNSS", v(soc.cnss)],
@@ -404,8 +404,9 @@ function parCategorie(outils) {
 }
 function effectifParFonction(effectif) {
   const g = {};
-  for (const p of effectif || []) { const k = (p.poste || "fonction non renseignée").trim(); g[k] = (g[k] || 0) + 1; }
-  return Object.keys(g).sort((a, b) => g[b] - g[a] || a.localeCompare(b, "fr")).map((k) => [k, String(g[k])]);
+  // Regroupement insensible à la casse, aux accents et aux espaces (« Technicien » et « TECHNICIEN » = une ligne), libellé affiché en majuscules.
+  for (const p of effectif || []) { const brut = String(p.poste || "").replace(/\s+/g, " ").trim(); const k = brut ? MPEtude.sansAccents(brut).toUpperCase() : "fonction non renseignée"; if (!g[k]) g[k] = { label: brut ? brut.toUpperCase() : "fonction non renseignée", n: 0 }; g[k].n++; }
+  return Object.keys(g).sort((a, b) => g[b].n - g[a].n || g[a].label.localeCompare(g[b].label, "fr")).map((k) => [g[k].label, String(g[k].n)]);
 }
 /* Certifications à présenter : le référentiel MP (fiches actives, regroupées par intitulé avec le nombre de titulaires) s'il contient
  * quelque chose, sinon la liste publiée sur le site. Renvoie { lignes: [[certification, organisme, titulaires]], source }. */
@@ -429,7 +430,7 @@ async function moyensHumainsTechniques(ctx) {
   if (!G) enfants.push(p(soc + " présente ci-dessous les moyens humains et techniques qu'elle mobilise pour l'appel d'offres n° " + (ctx.ref || "[réf]") + " ayant pour objet : " + (ctx.objet || "[objet]") + ".", {}));
   enfants.push(p("« " + SOCIETE.citation + " »", { italic: true, center: true, color: C.gris }));
   enfants.push(p("1.2 Identification", { heading: HeadingLevel.HEADING_2 }));
-  enfants.push(tableau(null, identite(s), [3000, 6638], { cle: true }));
+  enfants.push(tableau(null, identite(s).filter((x) => !(G && x[0] === "RIB")), [3000, 6638], { cle: true })); // le RIB ne figure que sur les pièces d'AO
   enfants.push(p("1.3 Implantations", { heading: HeadingLevel.HEADING_2 }));
   enfants.push(tableau(["Site", "Adresse", "Téléphone"], SOCIETE.sites.map((x) => [x.nom + " — " + x.ville, x.adresse, x.tel]), [2200, 5000, 2438]));
   enfants.push(p(SOCIETE.chiffres.sites + " sites, " + SOCIETE.locaux_m2 + " m² de locaux, " + SOCIETE.chiffres.vehicules + " véhicules d'intervention. Courriel : " + SOCIETE.email + ".", {}));
