@@ -21,7 +21,9 @@
   et `/api/certifications` { action: creer | modifier | annuler | retablir | apercu | importer } tout journalisé ; import Excel/CSV en deux temps (aperçu sans écriture, lignes écartées avec motif,
   `lireTableauImport` + `lireCsv`) ; par AO, `proposerReferences` liste TOUTES les références (référentiel + marchés MP dédoublonnés) triées par proximité, attestation du coffre rattachée
   par n° de marché, 3 proposées ; « Moyens humains » porte les certifications du personnel choisi (`certificationsDe`, `etatCertification`) ; le zip joint attestations et certificats valides ;
-  menu sous « Documents de la société » ; e2e dans `etude-ecran.spec.js`), `etude-bordereau-xlsx`, `etude-pieces`, `etude-liste` (page « Études d'AO » :
+  menu sous « Documents de la société » ; e2e dans `etude-ecran.spec.js` ; effectif = règle RH `personnelActif` : ni suspendu, ni parti, pas de date de sortie passée ;
+  note « Moyens humains et techniques » `SO.moyensHumainsTechniques` pour TOUTE offre : `GET /api/moyens-techniques` (bouton page Certifications) ou pièce d'AO `moyens_humains_techniques` ;
+  présentation, domaines, partenariats, certifications publiées, références = `api/etude/societe-presentation.js` relu sur www.neurones.ma le 03/12/2026, à mettre à jour là seulement), `etude-bordereau-xlsx`, `etude-pieces`, `etude-liste` (page « Études d'AO » :
   `GET /api/etudes` sans veilleId = une ligne par AO, dernière version, `listeEtudes` ; nav sous la veille ; e2e dans `etude-ecran.spec.js`), `etude-plafonds`,
   `etude-charte-word` (DG 02/12 : pièces Word à la présentation des mémoires techniques Neurones — page de garde avec logo, titres bleu foncé numérotés,
   tableaux à en-tête bleu et lignes alternées, « [à compléter] » sur fond jaune, en-tête/pied, sources du dossier en « Note de relecture interne » finale ;
