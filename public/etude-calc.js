@@ -773,6 +773,41 @@
     out.sort(function (a, b) { return sansAccents(a.nom) < sansAccents(b.nom) ? -1 : 1; });
     return out;
   }
+  /* Effectif par grande catégorie (DG 03/12/2026 : « merger les techniciens, ouvriers, chefs de chantier dans Techniciens »). La fonction RH
+   * (texte libre) est classée par mots-clés ; une fonction non reconnue va dans « Autres fonctions » et reste NOMMÉE dans le détail (§7). */
+  var CATEGORIES_EFFECTIF = [
+    { cle: 'direction', l: 'Direction', re: /directeur|directrice|gerant|president|dg\b/ },
+    { cle: 'ingenieurs', l: 'Ingénieurs et chefs de projet', re: /ingenieur|chef de projet|chef projet|architecte|consultant/ },
+    { cle: 'techniciens', l: 'Techniciens', re: /technicien|ouvrier|chef de chantier|chef chantier|cablage|cableur|monteur|installateur|electricien|magasinier|aide|manoeuvre|sono|maintenance/ },
+    { cle: 'administratif', l: 'Personnel administratif et logistique', re: /administratif|assistant|agent de bureau|bureau|achat|personnel|commercial|comptab|financ|secretaire|rh\b|logistique|chauffeur|gardien|coursier/ }
+  ];
+  function categorieEffectif(poste) {
+    var n = sansAccents(poste || '');
+    if (!n.replace(/\s/g, '')) return 'autres';
+    for (var i = 0; i < CATEGORIES_EFFECTIF.length; i++) if (CATEGORIES_EFFECTIF[i].re.test(n)) return CATEGORIES_EFFECTIF[i].cle;
+    return 'autres';
+  }
+  /* → [{ cle, categorie, n, detail: [{ fonction, n }] }] dans l'ordre des catégories, « Autres fonctions » en dernier si besoin. */
+  function effectifParCategorie(effectif) {
+    var par = {}, i, k;
+    for (i = 0; i < (effectif || []).length; i++) {
+      var p = effectif[i] || {}, brut = String(p.poste || '').replace(/\s+/g, ' ').replace(/^\s|\s$/g, '');
+      k = categorieEffectif(brut);
+      var lib = brut ? brut.toUpperCase() : 'FONCTION NON RENSEIGNÉE', nk = sansAccents(lib);
+      if (!par[k]) par[k] = { n: 0, detail: {}, ordre: [] };
+      par[k].n++;
+      if (!par[k].detail[nk]) { par[k].detail[nk] = { fonction: lib, n: 0 }; par[k].ordre.push(nk); }
+      par[k].detail[nk].n++;
+    }
+    var out = [], cles = CATEGORIES_EFFECTIF.map(function (c) { return c.cle; }).concat(['autres']);
+    for (i = 0; i < cles.length; i++) {
+      k = cles[i]; if (!par[k]) continue;
+      var det = par[k].ordre.map(function (x) { return par[k].detail[x]; });
+      det.sort(function (a, b) { return b.n - a.n || (a.fonction < b.fonction ? -1 : 1); });
+      out.push({ cle: k, categorie: k === 'autres' ? 'Autres fonctions' : libelleDe(CATEGORIES_EFFECTIF, k), n: par[k].n, detail: det });
+    }
+    return out;
+  }
   /* Regroupe les certifications actives par salarié (pour l'écran et la pièce Word). */
   function grouperCertifications(certs) {
     var par = {}, ordre = [], parNom = {}, i, c, k, nn, passe;
@@ -1100,7 +1135,7 @@
     REFERENCE_CHAMPS: REFERENCE_CHAMPS, CERTIFICATION_CHAMPS: CERTIFICATION_CHAMPS, SCHEMA_REFERENCES: SCHEMA_REFERENCES, SCHEMA_CERTIFICATIONS: SCHEMA_CERTIFICATIONS, libelleChampFiche: libelleChampFiche,
     normaliserChamp: normaliserChamp, normaliserReference: normaliserReference, normaliserCertification: normaliserCertification, creerFiche: creerFiche, modifierFiche: modifierFiche,
     annulerFiche: annulerDocCoffre, retablirFiche: retablirDocCoffre, lireTableauImport: lireTableauImport, lireCsv: lireCsv, attestationDe: attestationDe, proposerReferences: proposerReferences,
-    etatCertification: etatCertification, libelleCertification: libelleCertification, certificationsDe: certificationsDe, alertesCertifications: alertesCertifications, grouperCertifications: grouperCertifications, personnelActif: personnelActif,
+    etatCertification: etatCertification, libelleCertification: libelleCertification, certificationsDe: certificationsDe, alertesCertifications: alertesCertifications, grouperCertifications: grouperCertifications, personnelActif: personnelActif, CATEGORIES_EFFECTIF: CATEGORIES_EFFECTIF, categorieEffectif: categorieEffectif, effectifParCategorie: effectifParCategorie,
     originePiece: originePiece, ligneDossier: ligneDossier, compteursDossier: compteursDossier,
     lireBordereauFeuilles: lireBordereauFeuilles, choisirFeuilles: choisirFeuilles, chercherPA: chercherPA, prixVente: prixVente, totauxBordereau: totauxBordereau,
     eligiblePreEtude: eligiblePreEtude, cleRefus: cleRefus, motifDejaEtudie: motifDejaEtudie, etudesAPurger: etudesAPurger, etudesAPurgerAuto: etudesAPurgerAuto,

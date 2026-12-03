@@ -443,8 +443,9 @@ async function moyensHumainsTechniques(ctx) {
   enfants.push(p("2. Moyens humains", { heading: HeadingLevel.HEADING_1 }));
   enfants.push(p("2.1 Effectif", { heading: HeadingLevel.HEADING_2 }));
   if (effectif.length) {
-    enfants.push(p("Effectif en activité au " + jourFR() + " (registre du personnel, RH) : " + effectif.length + " collaborateur" + (effectif.length > 1 ? "s" : "") + ", répartis par fonction comme suit.", {}));
-    enfants.push(tableau(["Fonction", "Effectif"], effectifParFonction(effectif), [7000, 2638]));
+    enfants.push(p("Effectif en activité au " + jourFR() + " (registre du personnel, RH) : " + effectif.length + " collaborateur" + (effectif.length > 1 ? "s" : "") + ", répartis comme suit.", {}));
+    // Catégories (DG 03/12/2026) : techniciens, ouvriers et chefs de chantier forment une seule ligne « Techniciens » ; le détail des fonctions reste lisible.
+    enfants.push(tableau(["Catégorie", "Effectif", "Détail des fonctions"], MPEtude.effectifParCategorie(effectif).map((c) => [c.categorie, String(c.n), c.detail.map((d) => d.fonction + (d.n > 1 ? " (" + d.n + ")" : "")).join(", ")]), [3200, 1200, 5238], { cle: true }));
   } else {
     enfants.push(p("Effectif publié : " + SOCIETE.chiffres.collaborateurs + " collaborateurs (" + SOCIETE.source + ").", {}));
     enfants.push(tableau(["Catégorie", "Effectif"], SOCIETE.effectif_structure.map((x) => [x.categorie, String(x.n)]), [7000, 2638]));

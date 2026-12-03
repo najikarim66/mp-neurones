@@ -211,3 +211,14 @@ var chaine = Promise.all(tests).then(function () { return appeler('references', 
   check('4 actifs sur 7 : sans statut, « actif », « conge », sortie future gardés ; « parti », « suspendu », sortie passée exclus', act.length === 4 && act.map(function (p) { return p.id; }).sort().join('') === 'abfg', JSON.stringify(act.map(function (p) { return p.id; })));
   check('nom = prénom + nom, fonction par défaut nommée, tri par nom', act[0].nom === 'Ali A' && act.filter(function (p) { return p.id === 'g'; })[0].poste === 'fonction non renseignée');
 })();
+/* Effectif par catégorie (DG 03/12/2026 : techniciens, ouvriers, chefs de chantier → « Techniciens »). */
+(function () {
+  var E = [{ poste: 'TECHNICIEN' }, { poste: 'Technicien ' }, { poste: 'TECHNICIEN CABLAGE' }, { poste: 'OUVRIER' }, { poste: 'CHEF DE CHANTIER' }, { poste: 'TECHNICIEN SONO' }, { poste: 'INGENIEUR RESEAU, TELECOM' }, { poste: 'CHEF DE PROJET' },
+    { poste: 'DIRECTEUR GENERAL' }, { poste: 'DIRECTRICE COMMERCIALE' }, { poste: 'RESPONSABLE ADMINISTRATIF ET FINANCIER' }, { poste: 'CHAUFFEUR' }, { poste: 'AGENT DE BUREAU' }, { poste: 'fiche de recette' }, { poste: '' }];
+  var c = M.effectifParCategorie(E), par = {}; c.forEach(function (x) { par[x.cle] = x; });
+  console.log('\n=== Effectif par catégorie ===');
+  check('Techniciens = 6 (techniciens toutes casses, câblage, ouvrier, chef de chantier, sono) avec le détail fusionné TECHNICIEN (2)', par.techniciens && par.techniciens.n === 6 && par.techniciens.detail[0].fonction === 'TECHNICIEN' && par.techniciens.detail[0].n === 2, JSON.stringify(par.techniciens));
+  check('Ingénieurs et chefs de projet = 2 ; Direction = 2 ; Administratif et logistique = 3 (RAF, chauffeur, agent de bureau)', par.ingenieurs.n === 2 && par.direction.n === 2 && par.administratif.n === 3, JSON.stringify(c.map(function (x) { return [x.cle, x.n]; })));
+  check('fonctions inconnues ou vides : « Autres fonctions » en dernier, nommées (FICHE DE RECETTE, FONCTION NON RENSEIGNÉE)', c[c.length - 1].cle === 'autres' && c[c.length - 1].n === 2 && c[c.length - 1].detail.some(function (d) { return d.fonction === 'FICHE DE RECETTE'; }) && c[c.length - 1].detail.some(function (d) { return d.fonction === 'FONCTION NON RENSEIGNÉE'; }));
+  check('ordre des catégories : Direction, Ingénieurs, Techniciens, Administratif, Autres', c.map(function (x) { return x.cle; }).join(',') === 'direction,ingenieurs,techniciens,administratif,autres');
+})();
