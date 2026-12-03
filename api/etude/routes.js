@@ -9,6 +9,10 @@
  *   GET  /api/coffre-lien?id=&v=       lien de lecture à durée courte (10 min)
  *   POST /api/coffre-modifier          { id, action: modifier | annuler | annuler_version | retablir | garder_saisie, … } (demande d'Imane 03/12/2026)
  *   POST /api/coffre-analyser          { id, v } lecture des dates par l'IA (appel séparé de l'étude, un document à la fois)
+ *   GET/POST /api/references           références clients de la société (demande du DG 03/12/2026) : liste ; { action: creer | modifier | annuler | retablir |
+ *                                      apercu (tableau Excel ou CSV lu, rien d'écrit) | importer (fiches de l'aperçu) }
+ *   GET/POST /api/certifications       certifications techniques des salariés : liste + personnel RH ; mêmes actions, et un scan du certificat (fichier)
+ *   GET  /api/certifications-lien?id=  lien de lecture du scan (10 min)
  *
  * Exécution asynchrone : lot Anthropic soumis, relevé au tick. Le front n'a AUCUN délai d'attente
  * plus court que le job : il relit l'état tant qu'il est « en cours » (erreur du 07/09 évitée).
@@ -27,7 +31,10 @@ const C_CONFIG = "mp_config";           // PK /id
 const B_DCE = "dce-zips";
 const B_ETUDES = "mp-etudes";
 const B_COFFRE = "mp-coffre";
+const C_REFERENCES = "mp_references";   // PK /id — références clients (demande du DG 03/12/2026)
+const C_CERTIFS = "mp_certifications";  // PK /id — certifications techniques des salariés
 const COFFRE_MAX_OCTETS = 15 * 1024 * 1024;
+const IMPORT_MAX_LIGNES = 500;
 const TYPES_FICHIER = { "application/pdf": "pdf", "image/jpeg": "jpg", "image/png": "png",
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx" };
 
@@ -78,6 +85,51 @@ async function lireCoffre(db) {
   return r.resources.map((d) => { const o = Object.assign({}, d); Object.keys(o).forEach((k) => { if (k.charAt(0) === "_") delete o[k]; }); return o; });
 }
 function rendu(doc) { const o = Object.assign({}, doc); Object.keys(o).forEach((k) => { if (k.charAt(0) === "_") delete o[k]; }); return o; }
+/* Référentiels : conteneur créé au premier usage (une fois par processus), lecture sans les champs techniques. */
+const conteneursPrets = {};
+async function conteneurFiches(db, nom) {
+  if (!conteneursPrets[nom] && db.containers && db.containers.createIfNotExists) { try { await db.containers.createIfNotExists({ id: nom, partitionKey: { paths: ["/id"] } }); } catch (e) { /* existe déjà ou droits insuffisants : on utilise tel quel */ } conteneursPrets[nom] = true; }
+  return db.container(nom);
+}
+async function lireFiches(db, nom) {
+  const C = await conteneurFiches(db, nom);
+  const r = await C.items.query("SELECT * FROM c").fetchAll();
+  return r.resources.map(rendu);
+}
+async function marchesTous(db) {
+  try { return (await db.container("mp_marches").items.query("SELECT c.id, c.ref, c.titre, c.objet, c.maitre_ouvrage, c.montant, c.statut, c.date_debut, c.date_notification FROM c").fetchAll()).resources; }
+  catch (e) { return []; }
+}
+/* Tableau importé → lignes de cellules (texte, nombre, date AAAA-MM-JJ) ; index = numéro de ligne − 1. xlsx par ExcelJS, csv par le module pur. */
+function celluleTexte(v) {
+  if (v === null || v === undefined) return "";
+  if (v instanceof Date) return isNaN(v.getTime()) ? "" : v.toISOString().slice(0, 10);
+  if (typeof v === "object") {
+    if (Array.isArray(v.richText)) return v.richText.map((x) => x.text || "").join("");
+    if (v.result !== undefined) return celluleTexte(v.result);
+    if (v.text !== undefined) return celluleTexte(v.text);
+    if (v.hyperlink) return String(v.hyperlink);
+    return "";
+  }
+  return typeof v === "number" ? v : String(v);
+}
+async function lignesTableur(ext, octets) {
+  if (ext === "csv" || ext === "txt") {
+    let t = octets.toString("utf8"); if (t.indexOf("\uFFFD") >= 0) t = octets.toString("latin1");
+    return MPEtude.lireCsv(t);
+  }
+  if (ext !== "xlsx" && ext !== "xlsm") throw Object.assign(new Error("Format ." + ext + " non lu : fournir un classeur Excel (.xlsx) ou un fichier CSV"), { status: 400 });
+  const ExcelJS = require("exceljs");
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(octets);
+  const ws = wb.worksheets.find((w) => w.rowCount > 0) || wb.worksheets[0];
+  if (!ws) return [];
+  const lignes = [];
+  ws.eachRow({ includeEmpty: false }, (row, n) => { const vals = row.values, out = []; for (let i = 1; i < vals.length; i++) out.push(celluleTexte(vals[i])); lignes[n - 1] = out; });
+  for (let i = 0; i < lignes.length; i++) if (!lignes[i]) lignes[i] = [];
+  return lignes;
+}
+const extensionDe = (nom, mime) => { const m = String(nom || "").toLowerCase().match(/\.([a-z0-9]+)$/); if (m) return m[1]; return TYPES_FICHIER[mime] || (mime === "text/csv" ? "csv" : (mime === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" ? "xlsx" : "")); };
 
 /* ---------- Préparation : DCE → fichiers classés + textes (copie privée pour l'étude) ---------- */
 async function preparer(db, etude, veille) {
@@ -410,10 +462,23 @@ async function personnel(db) {
   const r = await db.container("rh_personnel").items.query("SELECT c.id, c.nom, c.prenom, c.poste FROM c WHERE c.statut = 'actif'").fetchAll();
   return r.resources.map((x) => ({ id: x.id, nom: [x.prenom, x.nom].filter(Boolean).join(" ") || "nom non renseigné", poste: x.poste || "fonction non renseignée" }));
 }
-async function marchesProches(db, objet) {
-  const r = (await db.container("mp_marches").items.query("SELECT c.id, c.ref, c.titre, c.objet, c.maitre_ouvrage, c.montant, c.statut FROM c").fetchAll()).resources;
-  return r.map((m) => Object.assign(m, { score: Math.round(MPEtude.similarite(objet, m.objet || m.titre) * 100) / 100 }))
-    .sort((a, b) => b.score - a.score).slice(0, 3);
+/* Personnel RH avec ses certifications actives (référentiel mp_certifications), état à la date de dépôt. */
+function avecCertifications(personnes, certs, dateDepot, auj) {
+  return (personnes || []).map((p) => Object.assign({}, p, { certifications: MPEtude.certificationsDe(certs, p).map((c) => Object.assign({}, c, { etat: MPEtude.etatCertification(c, dateDepot, auj) })) }));
+}
+async function personnelAvecCertifications(db, dateDepot) {
+  return avecCertifications(await personnel(db), await lireFiches(db, C_CERTIFS), dateDepot, new Date().toISOString().slice(0, 10));
+}
+/* Toutes les références de la société (référentiel + marchés MP), triées par proximité avec l'objet ; les 3 premières sont proposées. */
+async function referencesPour(db, objet, coffre) {
+  return MPEtude.proposerReferences(await lireFiches(db, C_REFERENCES), await marchesTous(db), objet || "", coffre, 3);
+}
+/* Choix validé (ancien format { ref, objet, maitre_ouvrage, montant } ou nouveau { id, client, marche_ref… }) → ligne complète avec l'attestation vivante. */
+function choixReference(ch, toutes, coffre) {
+  const p = toutes.find((x) => (ch.id && x.id === ch.id) || ((ch.marche_ref || ch.ref) && x.marche_ref && MPEtude.sansAccents(x.marche_ref) === MPEtude.sansAccents(ch.marche_ref || ch.ref)));
+  if (p) return Object.assign({}, p);
+  const a = MPEtude.attestationDe(coffre, ch.marche_ref || ch.ref, null);
+  return { id: ch.id || null, source: ch.source || "choix", client: ch.client || ch.maitre_ouvrage || "client non renseigné", objet: ch.objet || "objet non renseigné", marche_ref: ch.marche_ref || ch.ref || null, annee: ch.annee || null, montant: ch.montant == null ? null : ch.montant, attestation: a.etat, attestation_coffre_id: a.coffreId };
 }
 function semainesDe(texte) {
   const t = MPEtude.sansAccents(texte);
@@ -431,8 +496,10 @@ async function contextePieces(db, etude) {
   const est = fiche && fiche.budget_estime != null ? fiche.budget_estime : (veille && veille.estimation_mo);
   const valid = etude.validations || {};
   const coffre = await lireCoffre(db);
-  const refs = valid.references ? valid.references.choix : (await marchesProches(db, etude.objet || ""));
-  refs.forEach((m) => { const a = coffre.find((d) => d.type === "attestation_reference" && d.marche_ref && m.ref && MPEtude.sansAccents(d.marche_ref) === MPEtude.sansAccents(m.ref)); m.attestation = a ? "dans le coffre" : "absente du coffre"; });
+  const auj = new Date().toISOString().slice(0, 10), dateDepot = fiche ? fiche.date_limite : null;
+  const toutesRefs = await referencesPour(db, etude.objet, coffre);
+  const refs = valid.references ? valid.references.choix.map((ch) => choixReference(ch, toutesRefs, coffre)) : toutesRefs.filter((p) => p.propose);
+  const certs = await lireFiches(db, C_CERTIFS);
   const modeles = ((etude.dce && etude.dce.fichiers) || []).filter((f) => f.classe === "modele").map((f) => f.fichier.split("/").pop());
   const sd = (r.sous_detail || []).map((x) => x.num);
   const lourds = arts.filter((a) => a.pa != null).sort((a, b) => b.pa * b.quantite - a.pa * a.quantite).slice(0, 10).map((a) => a.num);
@@ -440,8 +507,8 @@ async function contextePieces(db, etude) {
     ref: etude.ref, objet: etude.objet, moa: etude.moa, societe: await societe(db), estimation: MPEtude.nombre(est), tva: 0.2,
     articles: arts, totaux: MPEtude.totauxBordereau(arts, est), memoire: r.memoire || [], conformite: r.conformite || [],
     sousDetail: sd.length ? sd : lourds, sousDetailMotif: sd.length ? "Articles demandés par le RC." : "Le RC ne désigne pas d'articles : les 10 articles les plus lourds (PA × quantité) sont proposés.",
-    modeleDce: modeles.join(", "), outillage: await outillage(db), personnel: valid.moyens_humains ? valid.moyens_humains.choix : [],
-    personnelValide: !!valid.moyens_humains, references: refs, referencesValidees: !!valid.references,
+    modeleDce: modeles.join(", "), outillage: await outillage(db), personnel: avecCertifications(valid.moyens_humains ? valid.moyens_humains.choix : [], certs, dateDepot, auj),
+    personnelValide: !!valid.moyens_humains, references: refs, referencesToutes: toutesRefs, referencesValidees: !!valid.references,
     banque: (fiche && fiche.caution_prov && fiche.caution_prov.banque) || null, cautionMontant: MPEtude.nombre(faits.caution_provisoire && faits.caution_provisoire.valeur) || (fiche && fiche.caution_prov && fiche.caution_prov.montant) || null,
     dateLimite: fiche && fiche.date_limite ? MPEtude.dateFR(fiche.date_limite) + (fiche.heure_limite ? " à " + fiche.heure_limite : "") : (faits.date_limite ? faits.date_limite.valeur : null),
     delai: semainesDe(faits.delai_execution ? faits.delai_execution.valeur : ""), resultat: r, version: etude.version, type: etude.type,
@@ -487,6 +554,23 @@ async function dossierComplet(db, etude, c) {
       }
     } else if (g) l.fichier = g.nom;
   }
+  // Références choisies : leur attestation de bonne exécution (coffre) est jointe ; personnel choisi : ses certificats scannés encore valides.
+  const sur = (s) => String(s || "").replace(/[\\/:*?"<>|]/g, "-");
+  const lRef = lignes.find((l) => l.type === "references"), lMh = lignes.find((l) => l.type === "moyens_humains");
+  let nbAtt = 0, nbCert = 0;
+  if (lRef && (etude.validations || {}).references) for (const r of c.references || []) {
+    const d = r.attestation_coffre_id ? c.coffre.find((x) => x.id === r.attestation_coffre_id) : null, v = d ? MPEtude.versionCourante(d) : null;
+    if (!v || faits["coffre_" + d.id]) continue;
+    faits["coffre_" + d.id] = 1; nbAtt++;
+    pieces.push({ dossier: lRef.dossier, nom: "Attestation de bonne execution - " + sur(r.marche_ref || r.client) + "." + (v.ext || "pdf"), buffer: await cont.getBlobClient(v.blob).downloadToBuffer() });
+  }
+  if (lMh && (etude.validations || {}).moyens_humains) for (const p of c.personnel || []) for (const ct of p.certifications || []) {
+    if (!ct.scan || !ct.scan.blob || (ct.etat && ct.etat.rouge) || faits["cert_" + ct.id]) continue;
+    faits["cert_" + ct.id] = 1; nbCert++;
+    pieces.push({ dossier: lMh.dossier, nom: "Certificat - " + sur(p.nom) + " - " + sur(ct.intitule) + "." + (ct.scan.ext || "pdf"), buffer: await cont.getBlobClient(ct.scan.blob).downloadToBuffer() });
+  }
+  if (lRef && nbAtt) lRef.fichier = (lRef.fichier || "") + " + " + nbAtt + " attestation(s) de bonne exécution";
+  if (lMh && nbCert) lMh.fichier = (lMh.fichier || "") + " + " + nbCert + " certificat(s) du personnel";
   return SO.zipDossier({ ref: etude.ref, lignes, pieces });
 }
 
@@ -558,7 +642,7 @@ module.exports = async function routesEtude(fn, context, req, outils) {
       let extras = null;
       if (etudes[0] && etudes[0].statut === "prete") {
         const c = await contextePieces(db, etudes[0]);
-        extras = { totaux: c.totaux, ecarts: c.ecarts, eclaircissements: c.eclaircissements, references: c.references, delai: c.delai, sousDetail: c.sousDetail };
+        extras = { totaux: c.totaux, ecarts: c.ecarts, eclaircissements: c.eclaircissements, references: c.references, references_toutes: c.referencesToutes, delai: c.delai, sousDetail: c.sousDetail };
       }
       json(200, { veille: rendu(veille), fiche: fiche ? rendu(fiche) : null, courante: etudes[0] ? rendu(etudes[0]) : null, extras,
         versions: etudes.map((e) => ({ id: e.id, version: e.version, type: e.type, statut: e.statut, cree_le: e.cree_le, cree_par: e.cree_par, cout_usd: e.cout_usd, dce: e.dce ? e.dce.blob : null })),
@@ -597,7 +681,7 @@ module.exports = async function routesEtude(fn, context, req, outils) {
       const c = await contextePieces(db, e);
       let buf, nom;
       if (q.quoi === "dossier") { buf = await dossierComplet(db, e, c); nom = "Dossier de reponse - AO " + String(e.ref || "").replace(/[\\/:*?"<>|]/g, "-") + ".zip"; }
-      else if (q.quoi === "personnel") { json(200, { personnel: await personnel(db) }); return true; }
+      else if (q.quoi === "personnel") { json(200, { personnel: await personnelAvecCertifications(db, c.fiche ? c.fiche.date_limite : null) }); return true; }
       else if (PIECES[q.quoi]) { buf = await PIECES[q.quoi].gen(c); nom = PIECES[q.quoi].nom; }
       else { json(400, { error: "Pièce inconnue" }); return true; }
       const ext = nom.split(".").pop();
@@ -698,6 +782,87 @@ module.exports = async function routesEtude(fn, context, req, outils) {
       catch (e) { json(e.status || 500, { error: e.message }); }
       return true;
     }
+    if (fn === "references" || fn === "certifications") {
+      const estRef = fn === "references", nomC = estRef ? C_REFERENCES : C_CERTIFS, typeDoc = estRef ? "reference" : "certification";
+      const C = await conteneurFiches(db, nomC);
+      if ((req.method || "GET").toUpperCase() === "GET") {
+        const fiches = await lireFiches(db, nomC);
+        if (estRef) { json(200, { references: fiches }); return true; }
+        let pers = []; try { pers = await personnel(db); } catch (e) { pers = []; }
+        json(200, { certifications: fiches, personnel: pers, rappel_jours: (await lireParams(db)).coffre_rappel_jours });
+        return true;
+      }
+      const b = req.body || {}, le = maintenantISO();
+      const lire = async (id) => { try { return (await C.item(id, id).read()).resource || null; } catch (e) { return null; } };
+      const nouvelId = () => (estRef ? "ref_" : "cert_") + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 7);
+      // Scan du certificat (PDF, JPEG, PNG ou Word) : rangé dans le blob du coffre, l'ancien reste dans l'historique.
+      const poserScan = async (doc, f) => {
+        if (!f || !f.contenu) return null;
+        const ext = TYPES_FICHIER[f.mime]; if (!ext) throw Object.assign(new Error("Format du certificat refusé (PDF, JPEG, PNG ou Word)"), { status: 400 });
+        const oct = Buffer.from(String(f.contenu || ""), "base64"); if (!oct.length || oct.length > COFFRE_MAX_OCTETS) throw Object.assign(new Error("Fichier vide ou de plus de 15 Mo"), { status: 400 });
+        const n = (doc.scans || []).length + 1, blob = "certifications/" + doc.id + "/" + n + "." + ext;
+        await (await conteneurBlob(B_COFFRE)).getBlockBlobClient(blob).uploadData(oct, { blobHTTPHeaders: { blobContentType: f.mime } });
+        const scan = { n, blob, ext, nom_fichier: String(f.nom_fichier || "").slice(0, 200), taille: oct.length, depose_le: le, depose_par: par };
+        (doc.scans = doc.scans || []).push(scan); doc.scan = scan;
+        (doc.historique = doc.historique || []).push({ le, par, action: "scan", fichier: scan.nom_fichier, taille: scan.taille });
+        return scan;
+      };
+      if (b.action === "apercu") {
+        // Lecture seule du tableau : rien n'est écrit, l'écran montre ce qui serait importé et ce qui est écarté (avec motif).
+        const ext = extensionDe(b.nom_fichier, b.mime), oct = Buffer.from(String(b.contenu || ""), "base64");
+        if (!oct.length || oct.length > COFFRE_MAX_OCTETS) { json(400, { error: "Fichier vide ou de plus de 15 Mo" }); return true; }
+        let lignes; try { lignes = await lignesTableur(ext, oct); } catch (e) { json(e.status || 400, { error: e.message }); return true; }
+        const a = MPEtude.lireTableauImport(lignes, estRef ? MPEtude.SCHEMA_REFERENCES : MPEtude.SCHEMA_CERTIFICATIONS);
+        if (a.fiches.length > IMPORT_MAX_LIGNES) { a.ecartees = a.ecartees.concat(a.fiches.slice(IMPORT_MAX_LIGNES).map((f) => ({ ligne: f.ligne, motif: "au-delà de " + IMPORT_MAX_LIGNES + " lignes par import : importer le reste dans un second fichier" }))); a.fiches = a.fiches.slice(0, IMPORT_MAX_LIGNES); }
+        json(200, Object.assign({ fichier: b.nom_fichier || null, lignes_lues: lignes.length }, a));
+        return true;
+      }
+      if (b.action === "importer") {
+        const fiches = Array.isArray(b.fiches) ? b.fiches.slice(0, IMPORT_MAX_LIGNES) : [];
+        if (!fiches.length) { json(400, { error: "Aucune fiche à importer" }); return true; }
+        const importees = [], ecartees = [];
+        for (const f of fiches) {
+          const r = MPEtude.creerFiche(typeDoc, f, nouvelId(), par, le, "import");
+          if (!r.ok) { ecartees.push({ ligne: f.ligne || null, motif: r.erreur }); continue; }
+          r.fiche.import = { fichier: String(b.nom_fichier || "").slice(0, 200) || null, ligne: f.ligne || null, le };
+          await C.items.create(r.fiche); importees.push(rendu(r.fiche));
+        }
+        json(200, { importees, ecartees });
+        return true;
+      }
+      if (b.action === "creer" || !b.action) {
+        const r = MPEtude.creerFiche(typeDoc, b, nouvelId(), par, le, "saisie");
+        if (!r.ok) { json(400, { error: r.erreur }); return true; }
+        try { if (!estRef) await poserScan(r.fiche, b.fichier); } catch (e) { json(e.status || 500, { error: e.message }); return true; }
+        await C.items.create(r.fiche);
+        json(200, { fiche: rendu(r.fiche) });
+        return true;
+      }
+      if (!b.id) { json(400, { error: "id manquant" }); return true; }
+      const doc = await lire(b.id);
+      if (!doc) { json(404, { error: "Fiche introuvable" }); return true; }
+      let r;
+      if (b.action === "modifier") { r = MPEtude.modifierFiche(doc, b, par, le); if (r.ok && !estRef && b.fichier) { try { await poserScan(doc, b.fichier); } catch (e) { json(e.status || 500, { error: e.message }); return true; } } }
+      else if (b.action === "annuler") r = MPEtude.annulerFiche(doc, b.motif, par, le);
+      else if (b.action === "retablir") r = MPEtude.retablirFiche(doc, par, le);
+      else r = { ok: false, erreur: "Action inconnue : " + b.action };
+      if (!r.ok) { json(400, { error: r.erreur }); return true; }
+      await C.items.upsert(doc);
+      json(200, { fiche: rendu(doc), changements: r.changements || null });
+      return true;
+    }
+    if (fn === "certificationsLien") {
+      const q = req.query || {};
+      let doc = null; try { doc = (await db.container(C_CERTIFS).item(q.id, q.id).read()).resource; } catch (e) { doc = null; }
+      if (!doc || !doc.scan) { json(404, { error: "Aucun fichier joint à cette certification" }); return true; }
+      const s = (doc.scans || []).find((x) => String(x.n) === String(q.n)) || doc.scan;
+      const url = await blobSvc().getContainerClient(B_COFFRE).getBlobClient(s.blob).generateSasUrl({
+        permissions: BlobSASPermissions.parse("r"), expiresOn: new Date(Date.now() + 10 * 60000),
+        contentDisposition: "inline; filename*=UTF-8''" + encodeURIComponent((doc.personne_nom || "salarié") + " - " + (doc.intitule || "certification") + "." + s.ext)
+      });
+      json(200, { url, expire_dans_min: 10 });
+      return true;
+    }
     if (fn === "coffreLien") {
       const q = req.query || {};
       const doc = (await db.container(C_COFFRE).item(q.id, q.id).read()).resource;
@@ -717,4 +882,5 @@ module.exports = async function routesEtude(fn, context, req, outils) {
   }
   return false;
 };
-module.exports._interne = { preparer, soumettreAnalyse, soumettreOcr, articlesTableur, contextePieces, tick, lancer, finaliser, PIECES, semainesDe, catalogueAchats, PARAMS_DEFAUT, texteOcrEnPages, cleRefusCourante, purgerRefusees, PURGE_LOT, analyserVersionCoffre, DEPS };
+module.exports._interne = { preparer, soumettreAnalyse, soumettreOcr, articlesTableur, contextePieces, tick, lancer, finaliser, PIECES, semainesDe, catalogueAchats, PARAMS_DEFAUT, texteOcrEnPages, cleRefusCourante, purgerRefusees, PURGE_LOT, analyserVersionCoffre, DEPS,
+  lignesTableur, celluleTexte, referencesPour, choixReference, avecCertifications, C_REFERENCES, C_CERTIFS, IMPORT_MAX_LIGNES };

@@ -363,12 +363,17 @@ async function moyensMateriels(ctx) {
     p("À compléter : appareils de test et de certification exigés par le CPS s'ils ne figurent pas dans la liste.", { note: true })
   ], ctx, { sousTitre: "Matériel affecté au chantier" });
 }
+/* Une ligne par certification : intitulé, organisme, état à la date de dépôt (expirée = nommée, jamais tue). */
+function certificationsTexte(certs) {
+  if (!certs || !certs.length) return "aucune certification enregistrée";
+  return certs.map((c) => MPEtude.libelleCertification(c) + (c.numero ? ", n° " + c.numero : "") + " — " + (c.etat ? c.etat.libelle : (c.date_validite ? "valide jusqu'au " + MPEtude.dateFR(c.date_validite) : "sans date de fin de validité"))).join("\n");
+}
 async function moyensHumains(ctx) {
   const choix = ctx.personnel || [];
   return documentWord("Moyens humains", [
     p("1. Personnel affecté au marché", { heading: HeadingLevel.HEADING_1 }),
-    p(ctx.personnelValide ? "Personnel choisi et validé dans MP." : "PROPOSITION non validée : les noms se choisissent dans l'onglet Dossier (« Choisir les noms »).", { bold: !ctx.personnelValide, color: ctx.personnelValide ? undefined : "B3261E" }),
-    choix.length ? tableau(["Nom", "Fonction"], choix.map((x) => [x.nom, x.poste || "non renseignée"]), [5200, 4500]) : p("Aucun nom retenu.", {})
+    p(ctx.personnelValide ? "Personnel choisi et validé dans MP ; certifications tirées du référentiel des certifications des salariés à la date du document." : "PROPOSITION non validée : les noms se choisissent dans l'onglet Dossier (« Choisir les noms »).", { bold: !ctx.personnelValide, color: ctx.personnelValide ? undefined : "B3261E" }),
+    choix.length ? tableau(["Nom", "Fonction", "Certifications techniques"], choix.map((x) => [x.nom, x.poste || "non renseignée", certificationsTexte(x.certifications)]), [2800, 2400, 4438]) : p("Aucun nom retenu.", {})
   ], ctx, { sousTitre: "Encadrement et personnel affectés au marché" });
 }
 async function conformiteWord(ctx) {
@@ -391,8 +396,8 @@ async function referencesWord(ctx) {
   const refs = ctx.references || [];
   return documentWord("Références", [
     p("1. Travaux similaires réalisés", { heading: HeadingLevel.HEADING_1 }),
-    p(ctx.referencesValidees ? "Références choisies et validées dans MP." : "PROPOSITION non validée : les 3 marchés les plus proches de l'objet, à valider dans l'onglet Dossier.", { bold: !ctx.referencesValidees, color: ctx.referencesValidees ? undefined : "B3261E" }),
-    refs.length ? tableau(["Marché", "Objet", "Maître d'ouvrage", "Montant", "Attestation"], refs.map((r) => [r.ref || "non renseignée", r.objet || "", r.maitre_ouvrage || "non renseigné", r.montant ? fmt(r.montant) + " DH" : "non renseigné", r.attestation || "absente du coffre"]), [1300, 3700, 2000, 1400, 1300]) : p("Aucun marché proche trouvé.", {})
+    p(ctx.referencesValidees ? "Références choisies et validées dans MP parmi celles de la société." : "PROPOSITION non validée : les références les plus proches de l'objet (référentiel des références clients et marchés MP), à choisir dans l'onglet Dossier.", { bold: !ctx.referencesValidees, color: ctx.referencesValidees ? undefined : "B3261E" }),
+    refs.length ? tableau(["Client", "Objet", "Référence", "Année", "Montant", "Attestation"], refs.map((r) => [r.client || r.maitre_ouvrage || "non renseigné", r.objet || "", r.marche_ref || r.ref || "non renseignée", r.annee ? String(r.annee) : "non renseignée", r.montant ? fmt(r.montant) + " DH" : "non renseigné", r.attestation || "absente du coffre"]), [1900, 3100, 1300, 900, 1300, 1138]) : p("Aucune référence enregistrée : les saisir dans « Références clients ».", {})
   ], ctx, { sousTitre: "Marchés similaires et attestations" });
 }
 async function lettreCaution(ctx) {

@@ -1,0 +1,204 @@
+/* =========================================================================
+ * GATE — Référentiels de réponse (demande du DG 03/12/2026) : références clients et certifications des salariés.
+ *
+ *  - fiches : création, modification journalisée (avant / après), annulation avec motif obligatoire, rétablissement, rien d'effacé ;
+ *  - import d'un tableau : en-tête reconnu par synonymes (Excel réel lu par ExcelJS, CSV avec guillemets), chaque ligne écartée porte son motif,
+ *    aperçu sans écriture puis import des fiches retenues (source « import », fichier et ligne d'origine gardés) ;
+ *  - choix par AO : TOUTES les références (référentiel + marchés MP dédoublonnés) triées par proximité, attestation du coffre rattachée par
+ *    référence du marché, les 3 premières proposées ; l'ancien format de choix validé reste lu ;
+ *  - certifications : état à la date de dépôt (expirée nommée en rouge), rattachement au personnel RH par identifiant ou par nom, alertes ;
+ *  - pièces Word : « Moyens humains » porte les certifications, « Références » les colonnes client / année / attestation ;
+ *  - écrans rendus : boutons d'action, fiches annulées, aperçu d'import, aucun identifiant technique dans le texte (doctrine §1).
+ * Chemin réel de l'API (api/etude/routes.js) avec une base factice, aucun réseau. Nécessite cd api && npm ci. Lancer : node test/etude-referentiels.test.js
+ * ========================================================================= */
+'use strict';
+var fails = [], count = 0;
+function check(name, cond, detail) { count++; if (cond) console.log('  OK   ' + name); else { console.log('  FAIL ' + name + (detail ? '  -> ' + detail : '')); fails.push(name); } }
+function fin() { console.log('\n---------------------------------------------------------------'); if (fails.length) { console.log('ROUGE : ' + fails.length + ' / ' + count + ' echecs -> ' + fails.join(' | ')); process.exit(1); } console.log('VERT : ' + count + ' / ' + count + ' assertions OK'); process.exit(0); }
+
+var M, U, R, SO, ExcelJS, fflate;
+try { M = require('../public/etude-calc.js'); U = require('../public/etude-ui.js'); R = require('../api/etude/routes.js'); SO = require('../api/etude/sorties.js'); ExcelJS = require('../api/node_modules/exceljs'); fflate = require('../api/node_modules/fflate'); }
+catch (e) { check('modules présents (api/etude/routes.js, sorties.js, exceljs)', false, e.message); fin(); }
+
+function clone(o) { return JSON.parse(JSON.stringify(o)); }
+/* Base factice par conteneur : item.read, items.create / upsert / query, containers.createIfNotExists. */
+function fauxDb(data) {
+  var store = {};
+  Object.keys(data || {}).forEach(function (n) { store[n] = {}; data[n].forEach(function (d) { store[n][d.id] = clone(d); }); });
+  function cont(nom) {
+    store[nom] = store[nom] || {}; var s = store[nom];
+    return {
+      item: function (id) { return { read: function () { return Promise.resolve({ resource: s[id] ? clone(s[id]) : null }); } }; },
+      items: {
+        create: function (d) { s[d.id] = clone(d); return Promise.resolve({ resource: d }); },
+        upsert: function (d) { s[d.id] = clone(d); return Promise.resolve({ resource: d }); },
+        query: function () { return { fetchAll: function () { return Promise.resolve({ resources: Object.keys(s).map(function (k) { return clone(s[k]); }) }); } }; }
+      }
+    };
+  }
+  return { store: store, crees: [], containers: { createIfNotExists: function (o) { store[o.id] = store[o.id] || {}; return Promise.resolve({}); } }, container: cont };
+}
+function appeler(fn, method, body, db, query) {
+  var context = { res: null, log: { error: function () {}, info: function () {}, warn: function () {} } };
+  return R(fn, context, { method: method, body: body, query: query || {}, headers: {} }, { getDb: function () { return db; }, getAuthenticatedUser: function () { return { userDetails: 'utilisatrice@test' }; }, getRoleFromDb: function () { return Promise.resolve('user'); } })
+    .then(function () { return context.res; });
+}
+function texteDocx(buf) {
+  var z = fflate.unzipSync(new Uint8Array(buf), { filter: function (f) { return f.name === 'word/document.xml'; } });
+  var x = z['word/document.xml'];
+  return x ? Buffer.from(x).toString('utf8').replace(/<\/w:p>/g, '\n').replace(/<[^>]+>/g, '').replace(/&apos;/g, "'").replace(/&amp;/g, '&') : null;
+}
+function texteSansBalises(html) { return String(html).replace(/<[^>]+>/g, ' '); }
+var LE = '2026-12-03T10:00:00Z';
+
+console.log('\n=== Fiches : normalisation, création, modification journalisée ===');
+var nr = M.normaliserReference({ client: ' ONEE ', objet: 'Câblage', montant: '1 250 000,00', date_fin: '15/06/2022', annee: '' });
+check('référence normalisée : montant 1 250 000, fin 2022-06-15, année déduite de la fin (2022)', nr.ok && nr.fiche.montant === 1250000 && nr.fiche.date_fin === '2022-06-15' && nr.fiche.annee === 2022 && nr.fiche.client === 'ONEE', JSON.stringify(nr));
+check('client obligatoire', !M.normaliserReference({ objet: 'x' }).ok && /Client/.test(M.normaliserReference({ objet: 'x' }).erreur));
+check('date illisible refusée en nommant le champ', !M.normaliserReference({ client: 'a', objet: 'b', date_debut: 'hier' }).ok && /Début illisible/.test(M.normaliserReference({ client: 'a', objet: 'b', date_debut: 'hier' }).erreur));
+check('certification : salarié et intitulé obligatoires', !M.normaliserCertification({ personne_nom: 'Ali' }).ok && M.normaliserCertification({ personne_nom: 'Ali', intitule: 'CCNA' }).ok);
+var cr = M.creerFiche('reference', { client: 'ONEE', objet: 'Câblage réseau du siège', marche_ref: '12/2021', annee: 2021 }, 'ref_1', 'u', LE, 'saisie');
+check('fiche créée : id, type_doc, source, historique « creation »', cr.ok && cr.fiche.id === 'ref_1' && cr.fiche.type_doc === 'reference' && cr.fiche.source === 'saisie' && cr.fiche.historique[0].action === 'creation' && cr.fiche.archive === false);
+var md = M.modifierFiche(cr.fiche, { montant: '990000', client: 'ONEE', lieu: 'Rabat' }, 'u2', LE);
+check('modification : deux changements (montant, lieu), client inchangé non journalisé', md.ok && md.changements.length === 2 && md.changements.some(function (c) { return c.champ === 'montant' && c.avant === null && c.apres === 990000; }) && cr.fiche.historique.length === 2 && cr.fiche.historique[1].par === 'u2', JSON.stringify(md));
+check('modification qui viderait l\'objet : refusée', !M.modifierFiche(cr.fiche, { objet: '' }, 'u', LE).ok);
+check('annulation sans motif refusée ; avec motif : archive + journal ; rétablissement', !M.annulerFiche(cr.fiche, '', 'u', LE).ok && M.annulerFiche(cr.fiche, 'doublon', 'u', LE).ok && cr.fiche.archive === true && M.retablirFiche(cr.fiche, 'u', LE).ok && cr.fiche.archive === false && cr.fiche.historique.length === 4);
+
+console.log('\n=== Import d\'un tableau : en-tête par synonymes, lignes écartées avec motif ===');
+var T = [['Références de la société', '', ''], ['Maître d\'ouvrage', 'Désignation des travaux', 'N° du marché', 'Année', 'Montant TTC (DH)', 'Ville', 'Date de réception'],
+  ['ONEE', 'Câblage réseau du siège', '12/2021', '2021', '1 250 000,00', 'Rabat', '2021-10-05'], ['', '', '', '', '', '', ''], ['ONCF', '', '3/2020', 2020, 500000, 'Casa', ''], ['CHU Fès', 'Réseau WiFi des pavillons', '7/2022', '', 'abc', 'Fès', ''], ['Ministère', 'Vidéosurveillance', '', '', 950000, '', '2023-03-01']];
+var imp = M.lireTableauImport(T, M.SCHEMA_REFERENCES);
+check('en-tête reconnu à la ligne 2, 7 colonnes rattachées', imp.entete === 2 && Object.keys(imp.colonnes).length === 7 && imp.colonnes.client === 0 && imp.colonnes.objet === 1 && imp.colonnes.marche_ref === 2 && imp.colonnes.date_fin === 6, JSON.stringify(imp.colonnes));
+check('2 fiches importables, 1 ligne vide ignorée, 2 écartées avec motif (objet manquant ; montant illisible)', imp.fiches.length === 2 && imp.vides === 1 && imp.ecartees.length === 2 && /Objet obligatoire/.test(imp.ecartees[0].motif) && imp.ecartees[0].ligne === 5 && /Montant.*illisible/.test(imp.ecartees[1].motif) && imp.ecartees[1].ligne === 6, JSON.stringify(imp.ecartees));
+check('fiche sans année : année déduite de la date de réception (2023)', imp.fiches[1].annee === 2023 && imp.fiches[1].ligne === 7);
+check('aucun en-tête reconnu → erreur en clair, aucune fiche', /Aucune ligne d'en-tête/.test(M.lireTableauImport([['a', 'b'], ['c', 'd']], M.SCHEMA_REFERENCES).erreur));
+var csv = M.lireCsv('﻿Nom;Certification;Organisme;Fin de validité\r\n"Doe, John";CCNA;Cisco;31/12/2027\r\nAli B;"NSE ""4""";Fortinet;\r\n');
+check('CSV : BOM retiré, séparateur « ; », guillemets et guillemets doublés', csv.length === 3 && csv[1][0] === 'Doe, John' && csv[2][1] === 'NSE "4"' && csv[1][3] === '31/12/2027', JSON.stringify(csv));
+check('CSV à virgules', M.lireCsv('a,b\n1,2')[1][1] === '2');
+var impC = M.lireTableauImport(csv, M.SCHEMA_CERTIFICATIONS);
+check('certifications : 2 fiches, validité lue 2027-12-31, NSE sans validité (permanente)', impC.fiches.length === 2 && impC.fiches[0].date_validite === '2027-12-31' && impC.fiches[1].date_validite === null && impC.fiches[0].organisme === 'Cisco', JSON.stringify(impC));
+
+console.log('\n=== Références pour un AO : toutes, triées, dédoublonnées, attestation rattachée ===');
+var REFS = [{ id: 'r1', client: 'ONEE', objet: 'Câblage réseau informatique du siège', marche_ref: '12/2021', annee: 2021, montant: 1250000 },
+  { id: 'r2', client: 'CHU', objet: 'Réseau WiFi des pavillons', marche_ref: '7/2022', annee: 2022 }, { id: 'r3', client: 'X', objet: 'Peinture', archive: true }];
+var MARCHES = [{ id: 'm1', ref: '12/2021', titre: 'Câblage ONEE', maitre_ouvrage: 'ONEE' }, { id: 'm2', ref: '5/2024', objet: 'Fourniture et pose de câblage réseau informatique', maitre_ouvrage: 'ONCF', montant: 2000000, date_debut: '2024-02-01' }];
+var COFFRE = [{ id: 'c1', type: 'attestation_reference', marche_ref: '12/2021', libelle: 'Attestation ONEE', versions: [{ v: 1, ext: 'pdf', blob: 'c1/v1.pdf', date_validite: null }] }];
+var prop = M.proposerReferences(REFS, MARCHES, 'Travaux de câblage réseau informatique', COFFRE, 3);
+check('3 lignes : 2 du référentiel (l\'annulée exclue) + 1 marché MP (12/2021 dédoublonné)', prop.length === 3 && prop.filter(function (p) { return p.source === 'marche_mp'; }).length === 1 && !prop.some(function (p) { return p.id === 'r3'; }), JSON.stringify(prop.map(function (p) { return [p.id, p.score]; })));
+check('tri par proximité : ONEE et ONCF (câblage réseau informatique) avant le WiFi', prop[2].id === 'r2' && prop[0].score >= prop[1].score && prop[1].score > prop[2].score, JSON.stringify(prop.map(function (p) { return [p.id, p.score]; })));
+check('attestation du coffre rattachée par référence du marché, année du marché MP lue sur sa date de début', prop.filter(function (p) { return p.id === 'r1'; })[0].attestation === 'dans le coffre' && prop.filter(function (p) { return p.id === 'r1'; })[0].attestation_coffre_id === 'c1' && prop.filter(function (p) { return p.id === 'marche_m2'; })[0].annee === 2024);
+check('les 3 premières à score > 0 sont proposées', prop.filter(function (p) { return p.propose; }).length === 3 && M.proposerReferences(REFS, [], 'zzz', COFFRE, 3).filter(function (p) { return p.propose; }).length === 0);
+var ld = M.ligneDossier({ dossier: 'TECHNIQUE', piece: 'Liste des références similaires avec attestations de bonne exécution', sources: [] }, { coffre: COFFRE });
+check('ligne du dossier « références » : à valider, détail nomme le référentiel et les marchés MP', ld.etat === 'a_valider' && /référentiel et marchés MP/.test(ld.detail));
+
+console.log('\n=== Certifications : état, rattachement RH, alertes, regroupement ===');
+var CERTS = [{ id: 'k1', personne_id: 'p1', personne_nom: 'Ali Ben', poste: 'Technicien', intitule: 'CCNA', organisme: 'Cisco', date_validite: '2027-12-31' },
+  { id: 'k2', personne_nom: 'ali  BEN', intitule: 'NSE 4', organisme: 'Fortinet', date_validite: '2026-12-20' }, { id: 'k3', personne_nom: 'Sara Z', intitule: 'Azure Administrator', organisme: 'Microsoft' }, { id: 'k4', personne_nom: 'Sara Z', intitule: 'Vieux', archive: true }];
+check('état : valide, expire avant le dépôt (rouge), sans validité (permanente), expirée (rouge)', M.etatCertification(CERTS[0], '2027-01-05', '2026-12-03').etat === 'valide' && M.etatCertification(CERTS[0], '2028-01-05', '2026-12-03').rouge && M.etatCertification(CERTS[2], null, '2026-12-03').etat === 'sans_validite' && /Expirée le 20\/12\/2026/.test(M.etatCertification(CERTS[1], null, '2027-01-01').libelle));
+var dAli = M.certificationsDe(CERTS, { id: 'p1', nom: 'Ali Ben' });
+check('certifications d\'Ali : par identifiant (CCNA) ET par nom sans casse ni espaces (NSE 4)', dAli.length === 2 && dAli[0].intitule === 'CCNA' && dAli[1].intitule === 'NSE 4');
+check('Sara : l\'annulée n\'est pas comptée', M.certificationsDe(CERTS, { id: 'p9', nom: 'Sara Z' }).length === 1);
+var al = M.alertesCertifications(CERTS, '2026-12-03', 30);
+check('alerte : NSE 4 expire sous 30 jours, nommée avec le salarié', al.length === 1 && /ali  BEN — NSE 4 \(Fortinet\)/.test(al[0].libelle) && /Expire le 20\/12\/2026/.test(al[0].texte));
+var grp = M.grouperCertifications(CERTS);
+check('regroupement : 2 salariés (« ali  BEN » au nom seul rejoint Ali Ben de RH ; Sara), triés par nom, annulée exclue', grp.length === 2 && grp[0].nom === 'Ali Ben' && grp[0].personne_id === 'p1' && grp[0].certifications.length === 2 && grp[1].nom === 'Sara Z' && grp[1].certifications.length === 1, JSON.stringify(grp.map(function (g) { return [g.nom, g.certifications.length]; })));
+
+console.log('\n=== Pièces Word : Moyens humains avec certifications, Références en colonnes client / année ===');
+var ctxW = { ref: '00/TEST/2026', objet: 'Objet fictif', moa: 'MO fictif', societe: { raison_sociale: 'Société fictive' }, personnelValide: true,
+  personnel: [{ id: 'p1', nom: 'Ali Ben', poste: 'Technicien', certifications: [Object.assign({}, CERTS[0], { etat: M.etatCertification(CERTS[0], '2027-01-05', '2026-12-03') }), Object.assign({}, CERTS[1], { etat: M.etatCertification(CERTS[1], '2027-01-05', '2026-12-03') })] }, { id: 'p2', nom: 'Sans Certif', poste: 'Aide' }],
+  references: prop.slice(0, 2), referencesValidees: true };
+var tests = [];
+tests.push(SO.moyensHumains(ctxW).then(function (b) { var t = texteDocx(b); check('Moyens humains : certifications nommées avec leur état, « aucune certification » pour l\'autre', /CCNA \(Cisco\)[^\n]*Valide jusqu'au 31\/12\/2027/.test(t) && /NSE 4 \(Fortinet\)[^\n]*Expire le 20\/12\/2026, avant le dépôt/.test(t) && /aucune certification enregistrée/.test(t), t && t.slice(0, 400)); }));
+tests.push(SO.referencesWord(ctxW).then(function (b) { var t = texteDocx(b); check('Références : colonnes Client / Année / Attestation, ONEE 2021 « dans le coffre », choix validé', /Client/.test(t) && /Année/.test(t) && /ONEE/.test(t) && /2021/.test(t) && /dans le coffre/.test(t) && /validées dans MP/.test(t), t && t.slice(0, 400)); }));
+tests.push(SO.referencesWord({ ref: 'x', societe: {}, references: [{ ref: '23/2021', objet: 'Ancien format', maitre_ouvrage: 'MO', montant: 1000, attestation: 'absente du coffre' }], referencesValidees: false }).then(function (b) { var t = texteDocx(b); check('Références : ancien format { ref, maitre_ouvrage } toujours lu, proposition non validée nommée', /23\/2021/.test(t) && /MO/.test(t) && /PROPOSITION non validée/.test(t)); }));
+
+console.log('\n=== Écrans rendus ===');
+var hR = U.htmlReferences(REFS.concat([{ id: 'r4', client: 'Y', objet: 'Annulée', archive: true, annulation: { le: LE, par: 'u', motif: 'doublon' } }]), COFFRE, Date.now());
+check('références : boutons Ajouter / Importer / Modifier / Annuler, attestation « Dans le coffre » et « Déposer l\'attestation »', /data-ref-ajouter/.test(hR) && /data-ref-importer/.test(hR) && (hR.match(/data-ref-modifier=/g) || []).length === 2 && /Dans le coffre/.test(hR) && /data-deposer-attestation="7\/2022"/.test(hR));
+check('références : 2 fiches annulées listées avec motif et bouton Rétablir', /data-annules="2"/.test(hR) && /doublon/.test(hR) && /data-ref-retablir="r4"/.test(hR));
+check('références : aucun identifiant technique dans le texte visible', texteSansBalises(hR).indexOf('r1') < 0 && texteSansBalises(hR).indexOf('c1') < 0);
+var hC = U.htmlCertifications(CERTS.concat([{ id: 'k5', personne_id: 'p1', personne_nom: 'Ali Ben', intitule: 'Scan', scan: { nom_fichier: 'ccna.pdf', ext: 'pdf' } }]), [{ id: 'p1', nom: 'Ali Ben', poste: 'Technicien' }], '2026-12-03T10:00:00Z', { rappel_jours: 30 });
+check('certifications : alerte « à renouveler » (1), groupes par salarié, nom hors RH signalé, fichier « Voir », Aucun fichier sinon', /data-a-renouveler="1"/.test(hC) && (hC.match(/data-salarie="1"/g) || []).length === 2 && /hors de la liste RH/.test(hC) && /data-cert-voir="k5"/.test(hC) && /Aucun fichier/.test(hC));
+check('certifications : expirée ou expirant en rouge/orange nommée, annulée sous « Fiches annulées »', /data-cert-etat="valide"/.test(hC) && /data-annules="1"/.test(hC) && texteSansBalises(hC).indexOf('k1') < 0);
+var hX = U.htmlChoixReferences(prop, []);
+check('choix par AO : toutes les références, proposées cochées, proximité en %, filtre', (hX.match(/class="et-ref-ck"/g) || []).length === 3 && (hX.match(/ checked/g) || []).length === 3 && /proximité \d+ %/.test(hX) && /data-filtre-lignes/.test(hX));
+var hX2 = U.htmlChoixReferences(prop, [{ ref: '7/2022' }]);
+check('choix déjà validé (ancien format par n° de marché) : seule cette référence cochée', (hX2.match(/ checked/g) || []).length === 1 && /data-i="2" checked/.test(hX2));
+var hP = U.htmlChoixPersonnel([{ id: 'p1', nom: 'Ali Ben', poste: 'Technicien', certifications: [Object.assign({}, CERTS[1], { etat: M.etatCertification(CERTS[1], null, '2027-01-01') })] }, { id: 'p2', nom: 'B', poste: 'C', certifications: [] }], ['p2']);
+check('choix des noms : certifications sous chaque nom, expirée nommée, choix précédent coché', /NSE 4 \(Fortinet\) : Expirée le 20\/12\/2026/.test(hP) && /aucune certification enregistrée/.test(hP) && /data-i="1" checked/.test(hP));
+var hA = U.htmlApercuImport(Object.assign({ fichier: 'refs.xlsx' }, imp), M.SCHEMA_REFERENCES);
+check('aperçu d\'import : 2 lignes cochées, 2 écartées avec motif et numéro de ligne, « Rien n\'est encore enregistré »', /data-import-apercu="2"/.test(hA) && /data-import-ecartees="2"/.test(hA) && /Ligne 5 : Objet obligatoire/.test(hA) && /Rien n'est encore enregistré/.test(hA));
+check('aperçu sans en-tête : l\'erreur est affichée', /data-import-erreur/.test(U.htmlApercuImport({ erreur: 'Aucune ligne' }, M.SCHEMA_REFERENCES)));
+
+console.log('\n=== Chemin réel : routes references / certifications avec base factice ===');
+var db = fauxDb({ mp_references: [], mp_certifications: [], rh_personnel: [{ id: 'p1', nom: 'Ben', prenom: 'Ali', poste: 'Technicien', statut: 'actif' }], mp_marches: MARCHES, mp_coffre_docs: COFFRE });
+var chaine = Promise.all(tests).then(function () { return appeler('references', 'GET', null, db); }).then(function (res) {
+  check('GET references : liste vide au départ', res.status === 200 && Array.isArray(res.body.references) && res.body.references.length === 0);
+  return appeler('references', 'POST', { action: 'creer', client: 'ONEE', objet: 'Câblage réseau du siège', marche_ref: '12/2021', annee: '2021', montant: '1 250 000' }, db);
+}).then(function (res) {
+  check('POST creer : fiche rendue avec id, source saisie, montant normalisé', res.status === 200 && res.body.fiche.id && res.body.fiche.source === 'saisie' && res.body.fiche.montant === 1250000 && res.body.fiche.cree_par === 'utilisatrice@test', JSON.stringify(res.body));
+  var id = res.body.fiche.id;
+  return appeler('references', 'POST', { action: 'modifier', id: id, lieu: 'Rabat' }, db).then(function (r2) {
+    check('POST modifier : un changement journalisé, fiche réécrite', r2.status === 200 && r2.body.changements.length === 1 && db.store.mp_references[id].historique.length === 2 && db.store.mp_references[id].lieu === 'Rabat');
+    return appeler('references', 'POST', { action: 'annuler', id: id }, db);
+  }).then(function (r3) {
+    check('POST annuler sans motif : 400', r3.status === 400 && /Motif/.test(r3.body.error));
+    return appeler('references', 'POST', { action: 'annuler', id: id, motif: 'test' }, db);
+  }).then(function (r4) {
+    check('POST annuler avec motif : archive, toujours en base', r4.status === 200 && db.store.mp_references[id].archive === true && db.store.mp_references[id].annulation.motif === 'test');
+    return appeler('references', 'POST', { action: 'retablir', id: id }, db);
+  }).then(function (r5) { check('POST retablir', r5.status === 200 && db.store.mp_references[id].archive === false); });
+}).then(function () {
+  check('POST creer sans objet : 400 en clair', true);
+  return appeler('references', 'POST', { action: 'creer', client: 'X' }, db).then(function (r) { check('création invalide : 400 « Objet obligatoire »', r.status === 400 && /Objet obligatoire/.test(r.body.error)); });
+}).then(function () {
+  // Classeur Excel réel : en-tête à la ligne 3, une date Excel, une ligne écartée.
+  var wb = new ExcelJS.Workbook(), ws = wb.addWorksheet('Références');
+  ws.addRow(['Références clients NEURONES']); ws.addRow([]);
+  ws.addRow(['Client', 'Objet', 'Référence marché', 'Montant TTC', 'Date de réception', 'Domaine']);
+  ws.addRow(['ONCF', 'Fourniture et pose de câblage réseau', '5/2024', 2000000, new Date(Date.UTC(2024, 10, 20)), 'câblage']);
+  ws.addRow(['CHU Fès', 'Réseau WiFi', '7/2022', 'à confirmer', null, 'wifi']);
+  ws.addRow(['Ministère', 'Vidéosurveillance', '', 950000, null, 'sécurité']);
+  return wb.xlsx.writeBuffer().then(function (buf) {
+    return appeler('references', 'POST', { action: 'apercu', nom_fichier: 'refs.xlsx', mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', contenu: Buffer.from(buf).toString('base64') }, db);
+  });
+}).then(function (res) {
+  var a = res.body;
+  check('apercu xlsx : en-tête ligne 3, 2 fiches, 1 écartée (montant « à confirmer »), date Excel lue 2024-11-20, année déduite', res.status === 200 && a.entete === 3 && a.fiches.length === 2 && a.ecartees.length === 1 && a.ecartees[0].ligne === 5 && a.fiches[0].date_fin === '2024-11-20' && a.fiches[0].annee === 2024 && a.fiches[0].montant === 2000000, JSON.stringify(a));
+  check('apercu : rien d\'écrit en base', Object.keys(db.store.mp_references).length === 1);
+  return appeler('references', 'POST', { action: 'importer', nom_fichier: 'refs.xlsx', fiches: a.fiches.concat([{ client: 'Sans objet', ligne: 99 }]) }, db);
+}).then(function (res) {
+  check('importer : 2 fiches créées (source import, fichier et ligne d\'origine), 1 écartée avec motif', res.status === 200 && res.body.importees.length === 2 && res.body.importees[0].source === 'import' && res.body.importees[0].import.fichier === 'refs.xlsx' && res.body.importees[0].import.ligne === 4 && res.body.ecartees.length === 1 && /Objet obligatoire/.test(res.body.ecartees[0].motif) && Object.keys(db.store.mp_references).length === 3, JSON.stringify(res.body));
+  return appeler('references', 'POST', { action: 'apercu', nom_fichier: 'refs.csv', mime: 'text/csv', contenu: Buffer.from('Client;Objet\nA;B\n').toString('base64') }, db);
+}).then(function (res) {
+  check('apercu csv : lu par le module pur', res.status === 200 && res.body.fiches.length === 1 && res.body.fiches[0].client === 'A');
+  return appeler('references', 'POST', { action: 'apercu', nom_fichier: 'refs.xls', mime: 'application/vnd.ms-excel', contenu: Buffer.from('x').toString('base64') }, db);
+}).then(function (res) {
+  check('ancien format .xls : refusé en clair (400), rien d\'écrit', res.status === 400 && /\.xls non lu/.test(res.body.error));
+  return R._interne.referencesPour(db, 'câblage réseau informatique', COFFRE);
+}).then(function (toutes) {
+  check('referencesPour : référentiel (3) + marchés MP non doublonnés (12/2021 déjà dans le référentiel ; 5/2024 importé) = 3 lignes, ONEE avec attestation', toutes.length === 3 && !toutes.some(function (t) { return t.source === 'marche_mp'; }) && toutes.some(function (t) { return t.marche_ref === '12/2021' && t.attestation === 'dans le coffre'; }), JSON.stringify(toutes.map(function (t) { return [t.source, t.marche_ref]; })));
+  var ch = R._interne.choixReference({ ref: '12/2021', objet: 'ancien', maitre_ouvrage: 'ONEE', montant: 1 }, toutes, COFFRE);
+  check('choixReference : ancien format retrouvé par n° de marché, attestation vivante du coffre', ch.attestation === 'dans le coffre' && ch.attestation_coffre_id === 'c1' && ch.client === 'ONEE');
+  var inconnu = R._interne.choixReference({ ref: '99/1999', objet: 'disparu', maitre_ouvrage: 'Z' }, toutes, COFFRE);
+  check('choixReference : choix hors référentiel gardé tel quel, attestation absente', inconnu.client === 'Z' && inconnu.marche_ref === '99/1999' && inconnu.attestation === 'absente du coffre');
+  return appeler('certifications', 'POST', { action: 'creer', personne_id: 'p1', personne_nom: 'Ali Ben', poste: 'Technicien', intitule: 'CCNA', organisme: 'Cisco', date_validite: '31/12/2027' }, db);
+}).then(function (res) {
+  check('POST certifications creer : fiche avec validité normalisée, sans scan', res.status === 200 && res.body.fiche.date_validite === '2027-12-31' && !res.body.fiche.scan);
+  return appeler('certifications', 'GET', null, db);
+}).then(function (res) {
+  check('GET certifications : liste + personnel RH (nom et fonction) + rappel', res.status === 200 && res.body.certifications.length === 1 && res.body.personnel.length === 1 && res.body.personnel[0].nom === 'Ali Ben' && res.body.rappel_jours === 30, JSON.stringify(res.body.personnel));
+  return appeler('certifications', 'POST', { action: 'creer', personne_nom: 'Ali Ben', intitule: 'Refusé', fichier: { mime: 'application/zip', contenu: 'eA==', nom_fichier: 'x.zip' } }, db);
+}).then(function (res) {
+  check('scan au format refusé : 400, fiche non créée', res.status === 400 && /Format du certificat refusé/.test(res.body.error) && Object.keys(db.store.mp_certifications).length === 1);
+  var pers = R._interne.avecCertifications([{ id: 'p1', nom: 'Ali Ben', poste: 'Technicien' }], Object.keys(db.store.mp_certifications).map(function (k) { return db.store.mp_certifications[k]; }), '2028-01-05', '2026-12-03');
+  check('avecCertifications : la CCNA d\'Ali, expirée avant un dépôt en 2028 (rouge nommé)', pers[0].certifications.length === 1 && pers[0].certifications[0].etat.rouge && /avant le dépôt/.test(pers[0].certifications[0].etat.libelle));
+  return appeler('certificationsLien', 'GET', null, db, { id: Object.keys(db.store.mp_certifications)[0] });
+}).then(function (res) {
+  check('lien du scan sans fichier joint : 404 en clair', res.status === 404 && /Aucun fichier/.test(res.body.error));
+  var fs = require('fs'), path = require('path');
+  var idx = fs.readFileSync(path.join(__dirname, '..', 'api', 'index.js'), 'utf8');
+  check('api/index.js : routes references, certifications, certificationsLien déclarées ; function.json présents', /"references", "certifications", "certificationsLien"/.test(idx) && fs.existsSync(path.join(__dirname, '..', 'api', 'references', 'function.json')) && fs.existsSync(path.join(__dirname, '..', 'api', 'certifications', 'function.json')) && JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'api', 'certificationsLien', 'function.json'), 'utf8')).bindings[0].route === 'certifications-lien');
+  var cl = fs.readFileSync(path.join(__dirname, '..', 'api', 'etude', 'claude.js'), 'utf8');
+  check('les référentiels ne sont jamais envoyés à l\'API Claude (claude.js ne les connaît pas)', !/mp_references|mp_certifications|lireFiches|proposerReferences|certificationsDe/.test(cl));
+}).catch(function (e) { check('chaîne de tests sans exception', false, e && e.stack); }).then(fin);

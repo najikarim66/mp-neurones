@@ -399,6 +399,108 @@
       'Rappel de renouvellement ' + jours + ' jours avant la fin de validité, ici et sur le tableau de bord. Une pièce expirée ou qui expire avant la date de dépôt sort en rouge dans le dossier de l\'AO.</p></section>' + sa + '</div>';
   }
 
+  /* ---------- Référentiels de réponse (demande du DG 03/12/2026) : références clients, certifications des salariés ---------- */
+  function montantOuVide(n) { return n == null ? 'non renseigné' : e(M.montantFR(n)) + ' DH'; }
+  function boutonsImport(cle) {
+    return '<div class="et-btns" style="margin-bottom:10px"><button class="et-btn pri" data-' + cle + '-ajouter="1">' + (cle === 'ref' ? 'Ajouter une référence' : 'Ajouter une certification') + '</button>' +
+      '<button class="et-btn" data-' + cle + '-importer="1">Importer un tableau (Excel ou CSV)</button>' +
+      '<input class="fc" type="search" data-filtre-lignes="1" placeholder="Filtrer les lignes affichées" aria-label="Filtrer" style="max-width:320px;font-size:14px"></div>';
+  }
+  function sectionAnnulees(fiches, cle, libelleDe) {
+    var an = (fiches || []).filter(function (f) { return !!f.archive; });
+    if (!an.length) return '<p class="et-note" data-annules="0">Aucune fiche annulée.</p>';
+    return '<section class="et-card" data-annules="' + an.length + '"><h2>Fiches annulées <small>gardées pour l\'historique, jamais proposées</small></h2><div class="et-tbl"><table><thead><tr><th>Fiche</th><th>Annulée le</th><th>Par</th><th>Motif</th><th></th></tr></thead><tbody>' +
+      an.map(function (f) { var a = f.annulation || {}; return '<tr data-annule="1"><td>' + e(libelleDe(f)) + '</td><td>' + e(a.le ? M.dateFR(a.le.slice(0, 10)) : 'date non enregistrée') + '</td><td>' + e(a.par || 'non enregistré') + '</td><td>' + e(a.motif || 'motif non enregistré') + '</td><td><button class="et-btn sm" data-' + cle + '-retablir="' + e(f.id) + '">Rétablir</button></td></tr>'; }).join('') +
+      '</tbody></table></div></section>';
+  }
+  /* Références clients : toutes les fiches actives, attestation de bonne exécution cherchée dans le coffre par référence du marché. */
+  function htmlReferences(refs, coffre, maintenant) {
+    var actives = (refs || []).filter(function (r) { return !r.archive; });
+    actives.sort(function (a, b) { return ((b.annee || 0) - (a.annee || 0)) || String(a.client || '').localeCompare(String(b.client || '')); });
+    var nbAtt = 0;
+    var rows = actives.map(function (r) {
+      var a = M.attestationDe(coffre, r.marche_ref, null); if (a.coffreId) nbAtt++;
+      var att = a.coffreId ? '<span class="et-tag ' + (a.rouge ? 'bad' : 'ok') + '">' + (a.rouge ? 'Dans le coffre, expirée' : 'Dans le coffre') + '</span> <button class="et-btn sm" data-voir-coffre="' + e(a.coffreId) + '">Voir</button>'
+        : (r.marche_ref ? '<span class="et-tag neg">Absente du coffre</span> <button class="et-btn sm" data-deposer-attestation="' + e(r.marche_ref) + '" data-client="' + e(r.client) + '">Déposer l\'attestation</button>' : '<span class="et-tag neg">Absente</span><div class="et-note">Saisir la référence du marché pour la rattacher à une attestation du coffre</div>');
+      var periode = r.date_debut || r.date_fin ? '<div class="et-note">' + (r.date_debut ? 'Du ' + e(M.dateFR(r.date_debut)) : '') + (r.date_fin ? ' au ' + e(M.dateFR(r.date_fin)) : '') + '</div>' : '';
+      return '<tr data-reference="1" data-recherche="' + e(M.sansAccents([r.client, r.objet, r.marche_ref, r.annee, r.lieu, r.domaine].join(' '))) + '"><td><b>' + e(r.client) + '</b>' + (r.lieu ? '<div class="et-note">' + e(r.lieu) + '</div>' : '') + '</td>' +
+        '<td>' + e(r.objet) + (r.domaine ? '<div class="et-note">' + e(r.domaine) + '</div>' : '') + (r.remarque ? '<div class="et-note">' + e(r.remarque) + '</div>' : '') + '</td><td>' + e(r.marche_ref || 'non renseignée') + '</td>' +
+        '<td class="n">' + (r.annee ? e(r.annee) : 'non renseignée') + periode + '</td><td class="n">' + montantOuVide(r.montant) + '</td><td>' + att + '</td>' +
+        '<td style="min-width:120px"><div class="et-btns" style="flex-direction:column;align-items:stretch;white-space:nowrap"><button class="et-btn sm" data-ref-modifier="' + e(r.id) + '">Modifier</button><button class="et-btn sm" data-ref-annuler="' + e(r.id) + '">Annuler</button></div></td></tr>';
+    }).join('');
+    var corps = actives.length ? '<div class="et-tbl"><table><thead><tr><th>Client</th><th>Objet</th><th>Référence du marché</th><th>Année</th><th>Montant TTC</th><th>Attestation de bonne exécution</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>'
+      : '<div class="et-info" data-vide="1">Aucune référence enregistrée. Ajoutez-les une à une, ou importez le tableau des références de la société (Excel ou CSV : colonnes Client et Objet au moins, puis référence du marché, année, montant, lieu, domaine).</div>';
+    return cssTag() + '<div class="et-wrap" data-ecran="references"><section class="et-card"><h2>Références clients <small>' + actives.length + ' référence' + (actives.length > 1 ? 's' : '') + ', ' + nbAtt + ' avec attestation dans le coffre</small></h2>' + boutonsImport('ref') + corps +
+      '<p class="et-note">À chaque AO, l\'onglet Dossier propose toutes ces références (et les marchés suivis dans MP) triées par proximité avec l\'objet : vous cochez celles à présenter. L\'attestation de bonne exécution se dépose dans « Documents de la société » avec la référence du marché ; elle est jointe au dossier de réponse avec la pièce Références.</p></section>' +
+      sectionAnnulees(refs, 'ref', function (f) { return (f.client || 'client non renseigné') + ' — ' + (f.objet || 'objet non renseigné'); }) + '</div>';
+  }
+  /* Certifications des salariés : regroupées par personne, état à aujourd'hui, alerte de renouvellement. */
+  function htmlCertifications(certs, personnel, maintenant, opts) {
+    opts = opts || {};
+    var jours = opts.rappel_jours == null ? M.COFFRE_RAPPEL_JOURS : opts.rappel_jours;
+    var auj = new Date(maintenant || Date.now()).toISOString().slice(0, 10);
+    var al = M.alertesCertifications(certs, auj, jours);
+    var alertes = al.length ? '<div class="et-alerte" data-a-renouveler="' + al.length + '"><b>À renouveler : ' + al.length + ' certification' + (al.length > 1 ? 's' : '') + ' expirée' + (al.length > 1 ? 's' : '') + ' ou expirant sous ' + jours + ' jours.</b><ul style="margin:6px 0 0 18px;padding:0">' +
+      al.map(function (a) { return '<li>' + e(a.libelle) + ' — ' + e(a.texte) + '</li>'; }).join('') + '</ul></div>' : '<div class="et-info" data-a-renouveler="0">Aucune certification n\'expire dans les ' + jours + ' jours.</div>';
+    var groupes = M.grouperCertifications(certs), total = 0, rows = '';
+    var rh = {}; (personnel || []).forEach(function (p) { rh[p.id] = p; });
+    for (var g = 0; g < groupes.length; g++) {
+      var G = groupes[g], p = G.personne_id ? rh[G.personne_id] : null;
+      rows += '<tr class="et-gr" data-salarie="1"><td colspan="7">' + e(G.nom) + (G.poste || (p && p.poste) ? ' — ' + e(G.poste || p.poste) : '') + ' · ' + G.certifications.length + ' certification' + (G.certifications.length > 1 ? 's' : '') + (!G.personne_id ? ' <span class="et-tag neg">nom saisi hors de la liste RH</span>' : '') + '</td></tr>';
+      for (var i = 0; i < G.certifications.length; i++) {
+        var c = G.certifications[i], st = M.etatCertification(c, null, auj); total++;
+        var bientot = c.date_validite && M.ajouterJours(auj, jours) >= c.date_validite && !st.rouge;
+        var fichier = c.scan ? '<div data-scan="1">' + e(c.scan.nom_fichier || ('certificat.' + c.scan.ext)) + ' <button class="et-btn sm" data-cert-voir="' + e(c.id) + '">Voir</button></div>' : '<span class="et-tag neg">Aucun fichier</span>';
+        rows += '<tr data-certification="1" data-cert-etat="' + st.etat + '" data-recherche="' + e(M.sansAccents([G.nom, c.intitule, c.organisme, c.niveau, c.numero].join(' '))) + '"><td><b>' + e(c.intitule) + '</b>' + (c.niveau ? ' ' + e(c.niveau) : '') + (c.remarque ? '<div class="et-note">' + e(c.remarque) + '</div>' : '') + '</td><td>' + e(c.organisme || 'non renseigné') + '</td><td>' + e(c.numero || 'non renseigné') + '</td>' +
+          '<td>' + (c.date_obtention ? e(M.dateFR(c.date_obtention)) : 'non renseignée') + '</td><td><span class="et-tag ' + (st.rouge ? 'bad' : (bientot ? 'neg' : 'ok')) + '">' + e(st.libelle) + '</span></td><td>' + fichier + '</td>' +
+          '<td style="min-width:120px"><div class="et-btns" style="flex-direction:column;align-items:stretch;white-space:nowrap"><button class="et-btn sm" data-cert-modifier="' + e(c.id) + '">Modifier</button><button class="et-btn sm" data-cert-annuler="' + e(c.id) + '">Annuler</button></div></td></tr>';
+      }
+    }
+    var corps = total ? '<div class="et-tbl"><table><thead><tr><th>Certification</th><th>Organisme</th><th>Numéro</th><th>Obtenue le</th><th>Validité</th><th>Fichier</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>'
+      : '<div class="et-info" data-vide="1">Aucune certification enregistrée. Ajoutez-les une à une (salarié choisi dans la liste RH), ou importez un tableau (Excel ou CSV : colonnes Nom et Certification au moins, puis organisme, numéro, date d\'obtention, fin de validité).</div>';
+    return cssTag() + '<div class="et-wrap" data-ecran="certifications">' + alertes + '<section class="et-card"><h2>Certifications techniques des salariés <small>' + total + ' certification' + (total > 1 ? 's' : '') + ' pour ' + groupes.length + ' salarié' + (groupes.length > 1 ? 's' : '') + '</small></h2>' + boutonsImport('cert') + corps +
+      '<p class="et-note">Le personnel vient de RH (lecture seule : nom et fonction). Dans le dossier de réponse d\'un AO, « Moyens humains » liste les certifications des personnes choisies ; les certificats scannés encore valides sont joints au dossier complet. Une certification expirée reste affichée et nommée, jamais jointe.</p></section>' +
+      sectionAnnulees(certs, 'cert', function (f) { return (f.personne_nom || 'salarié non renseigné') + ' — ' + M.libelleCertification(f); }) + '</div>';
+  }
+  /* Choix des références pour un AO : toutes, triées par proximité, les proposées cochées (ou le choix déjà validé). */
+  function htmlChoixReferences(toutes, choixValide) {
+    var deja = {}; (choixValide || []).forEach(function (c) { if (c.id) deja[c.id] = 1; if (c.marche_ref || c.ref) deja['ref:' + M.sansAccents(c.marche_ref || c.ref)] = 1; });
+    var aDeja = (choixValide || []).length > 0;
+    if (!(toutes || []).length) return '<div class="et-info">Aucune référence connue : saisissez-les dans « Références clients » (menu de gauche) ou suivez des marchés dans MP.</div>';
+    return '<div style="font-size:13px;margin-bottom:8px">' + toutes.length + ' référence' + (toutes.length > 1 ? 's' : '') + ' de la société, les plus proches de l\'objet de l\'AO en tête. Cochez celles à présenter.</div>' +
+      '<input class="fc" type="search" data-filtre-lignes="1" placeholder="Filtrer (client, objet, référence, année)" style="margin-bottom:8px;font-size:14px">' +
+      '<div style="max-height:55vh;overflow:auto">' + toutes.map(function (m, i) {
+        var coche = aDeja ? !!(deja[m.id] || (m.marche_ref && deja['ref:' + M.sansAccents(m.marche_ref)])) : !!m.propose;
+        return '<label data-recherche="' + e(M.sansAccents([m.client, m.objet, m.marche_ref, m.annee].join(' '))) + '" style="display:flex;gap:8px;margin:6px 0;font-size:14px;align-items:flex-start"><input type="checkbox" class="et-ref-ck" data-i="' + i + '"' + (coche ? ' checked' : '') + '><span><b>' + e(m.client) + '</b> — ' + e(m.objet) +
+          '<div class="et-note">' + (m.marche_ref ? 'Marché ' + e(m.marche_ref) : 'sans référence de marché') + (m.annee ? ' · ' + e(m.annee) : '') + (m.montant != null ? ' · ' + e(M.montantFR(m.montant)) + ' DH' : '') + ' · ' + (m.source === 'marche_mp' ? 'marché suivi dans MP' : 'référentiel') +
+          ' · proximité ' + Math.round((m.score || 0) * 100) + ' % · attestation ' + e(m.attestation || 'absente du coffre') + (m.propose ? ' · <b>proposée</b>' : '') + '</div></span></label>';
+      }).join('') + '</div>';
+  }
+  /* Choix des noms pour « Moyens humains » : personnel RH avec ses certifications (état à la date de dépôt). */
+  function htmlChoixPersonnel(pers, dejaIds) {
+    var deja = {}; (dejaIds || []).forEach(function (x) { deja[x] = 1; });
+    if (!(pers || []).length) return '<div class="et-info">Aucun salarié actif lu dans RH.</div>';
+    return '<div style="font-size:13px;margin-bottom:8px">Personnel actif (RH, lecture seule : nom et fonction) et ses certifications techniques. Cochez l\'équipe affectée :</div>' +
+      '<input class="fc" type="search" data-filtre-lignes="1" placeholder="Filtrer (nom, fonction, certification)" style="margin-bottom:8px;font-size:14px"><div style="max-height:55vh;overflow:auto">' + pers.map(function (x, i) {
+        var certs = (x.certifications || []).map(function (c) { var st = c.etat || M.etatCertification(c, null, null); return '<span class="et-tag ' + (st.rouge ? 'bad' : 'ok') + '" style="margin:2px 4px 0 0">' + e(M.libelleCertification(c)) + (st.rouge ? ' : ' + e(st.libelle) : '') + '</span>'; }).join('');
+        return '<label data-recherche="' + e(M.sansAccents([x.nom, x.poste, (x.certifications || []).map(function (c) { return c.intitule + ' ' + (c.organisme || ''); }).join(' ')].join(' '))) + '" style="display:flex;gap:8px;margin:6px 0;font-size:14px;align-items:flex-start"><input type="checkbox" class="et-pers-ck" data-i="' + i + '"' + (deja[x.id] ? ' checked' : '') + '><span>' + e(x.nom) + ' — ' + e(x.poste) + (certs ? '<div style="margin-top:3px">' + certs + '</div>' : '<div class="et-note">aucune certification enregistrée</div>') + '</span></label>';
+      }).join('') + '</div>';
+  }
+  /* Aperçu d'un import : ce qui serait importé (cochable) et ce qui est écarté, avec son motif (doctrine §7). */
+  function htmlApercuImport(a, schema) {
+    if (!a) return '';
+    if (a.erreur) return '<div class="et-alerte" data-import-erreur="1">' + e(a.erreur) + '</div>';
+    var cols = Object.keys(a.colonnes || {}), champs = schema.colonnes.map(function (c) { return c[0]; }).filter(function (k) { return cols.indexOf(k) >= 0; });
+    var tete = champs.map(function (k) { return '<th>' + e(M.libelleChampFiche(k)) + '</th>'; }).join('');
+    var rows = (a.fiches || []).map(function (f, i) {
+      return '<tr data-import-ligne="' + f.ligne + '"><td><input type="checkbox" class="et-imp-ck" data-i="' + i + '" checked></td><td class="n">' + f.ligne + '</td>' + champs.map(function (k) { var v = f[k]; return '<td>' + (v == null ? '' : e(/^date_/.test(k) ? M.dateFR(v) : (k === 'montant' ? M.montantFR(v) : v))) + '</td>'; }).join('') + '</tr>';
+    }).join('');
+    var ec = (a.ecartees || []).length ? '<div class="et-alerte" data-import-ecartees="' + a.ecartees.length + '" style="margin-top:8px"><b>' + a.ecartees.length + ' ligne' + (a.ecartees.length > 1 ? 's' : '') + ' écartée' + (a.ecartees.length > 1 ? 's' : '') + ' (non importée' + (a.ecartees.length > 1 ? 's' : '') + ') :</b><ul style="margin:6px 0 0 18px;padding:0">' +
+      a.ecartees.map(function (x) { return '<li>Ligne ' + x.ligne + ' : ' + e(x.motif) + '</li>'; }).join('') + '</ul></div>' : '';
+    return '<div style="font-size:13px;margin-bottom:6px" data-import-apercu="' + (a.fiches || []).length + '">Fichier ' + e(a.fichier || 'sans nom') + ' : en-tête reconnu à la ligne ' + a.entete + ', ' + (a.fiches || []).length + ' fiche' + ((a.fiches || []).length > 1 ? 's' : '') + ' prête' + ((a.fiches || []).length > 1 ? 's' : '') + ' à importer' + (a.vides ? ', ' + a.vides + ' ligne' + (a.vides > 1 ? 's' : '') + ' vide' + (a.vides > 1 ? 's' : '') + ' ignorée' + (a.vides > 1 ? 's' : '') : '') + '. Rien n\'est encore enregistré.</div>' +
+      '<div class="et-tbl" style="max-height:50vh;overflow:auto"><table><thead><tr><th></th><th>Ligne</th>' + tete + '</tr></thead><tbody>' + rows + '</tbody></table></div>' + ec;
+  }
+
   /* ---------- Paramètres : étude d'AO ---------- */
   function htmlParams(p, estDg) {
     var pa = p.params || {};
@@ -452,7 +554,8 @@
       '<div class="et-scroll"><table class="et-liste"><thead><tr><th>Référence</th><th>Objet</th><th>Maître d\'ouvrage</th><th>Type</th><th>État</th><th>Faite le</th><th>Coût</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div></section></div>';
   }
 
-  return { CSS: CSS, htmlEtude: htmlEtude, htmlEtudes: htmlEtudes, htmlCoffre: htmlCoffre, htmlParams: htmlParams, lignesDossier: lignesDossier, EN_COURS: EN_COURS, dateHeure: dateHeure, usd: usd };
+  return { CSS: CSS, htmlEtude: htmlEtude, htmlEtudes: htmlEtudes, htmlCoffre: htmlCoffre, htmlParams: htmlParams, lignesDossier: lignesDossier, EN_COURS: EN_COURS, dateHeure: dateHeure, usd: usd,
+    htmlReferences: htmlReferences, htmlCertifications: htmlCertifications, htmlChoixReferences: htmlChoixReferences, htmlChoixPersonnel: htmlChoixPersonnel, htmlApercuImport: htmlApercuImport };
 }));
 
 /* =========================================================================
@@ -543,24 +646,21 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
   function valider(quoi) {
     var c = E.data && E.data.courante; if (!c) return;
     if (quoi === 'references') {
-      var refs = (E.data.extras && E.data.extras.references) || [];
-      var h = '<div style="font-size:13px;margin-bottom:8px">Marchés les plus proches de l\'objet de l\'AO (cochez ceux à présenter) :</div>' + refs.map(function (m, i) {
-        return '<label style="display:flex;gap:8px;margin:6px 0;font-size:14px"><input type="checkbox" class="et-ref-ck" data-i="' + i + '" checked><span><b>' + window.esc(m.ref || 'marché sans référence') + '</b> — ' + window.esc(m.objet || m.titre || '') + ' (' + window.esc(m.maitre_ouvrage || 'maître d\'ouvrage non renseigné') + ') · attestation ' + window.esc(m.attestation || 'absente du coffre') + '</span></label>';
-      }).join('');
-      window.openMod('Références à présenter', h, function () {
-        var ch = []; document.querySelectorAll('.et-ref-ck').forEach(function (k) { if (k.checked) { var m = refs[+k.getAttribute('data-i')]; ch.push({ ref: m.ref, objet: m.objet || m.titre, maitre_ouvrage: m.maitre_ouvrage, montant: m.montant }); } });
+      var refs = (E.data.extras && (E.data.extras.references_toutes || E.data.extras.references)) || [];
+      var dejaRef = (c.validations && c.validations.references && c.validations.references.choix) || [];
+      window.openMod('Références à présenter', U.htmlChoixReferences(refs, dejaRef) + '<div class="et-note">Pour compléter la liste : menu « Références clients ».</div>', function () {
+        var ch = []; document.querySelectorAll('.et-ref-ck').forEach(function (k) { if (k.checked) { var m = refs[+k.getAttribute('data-i')]; ch.push({ id: m.id, source: m.source, client: m.client, objet: m.objet, marche_ref: m.marche_ref, annee: m.annee, montant: m.montant }); } });
+        if (!ch.length) { msg('Cochez au moins une référence'); return; }
         envoyerValidation('references', ch);
       });
       return;
     }
     api('/api/etude-fichier?id=' + encodeURIComponent(c.id) + '&veilleId=' + encodeURIComponent(c.veilleId) + '&quoi=personnel').then(function (r) {
       var pers = (r && r.personnel) || [];
-      var deja = {}; ((c.validations && c.validations.moyens_humains && c.validations.moyens_humains.choix) || []).forEach(function (x) { deja[x.id] = 1; });
-      var h = '<div style="font-size:13px;margin-bottom:8px">Personnel actif (RH, lecture seule : nom et fonction). Cochez l\'équipe affectée :</div><div style="max-height:55vh;overflow:auto">' + pers.map(function (x, i) {
-        return '<label style="display:flex;gap:8px;margin:4px 0;font-size:14px"><input type="checkbox" class="et-pers-ck" data-i="' + i + '"' + (deja[x.id] ? ' checked' : '') + '><span>' + window.esc(x.nom) + ' — ' + window.esc(x.poste) + '</span></label>';
-      }).join('') + '</div>';
+      var dejaIds = ((c.validations && c.validations.moyens_humains && c.validations.moyens_humains.choix) || []).map(function (x) { return x.id; });
+      var h = U.htmlChoixPersonnel(pers, dejaIds) + '<div class="et-note">Pour compléter les certifications : menu « Certifications des salariés ».</div>';
       window.openMod('Moyens humains : choisir les noms', h, function () {
-        var ch = []; document.querySelectorAll('.et-pers-ck').forEach(function (k) { if (k.checked) ch.push(pers[+k.getAttribute('data-i')]); });
+        var ch = []; document.querySelectorAll('.et-pers-ck').forEach(function (k) { if (k.checked) { var x = pers[+k.getAttribute('data-i')]; ch.push({ id: x.id, nom: x.nom, poste: x.poste }); } });
         envoyerValidation('moyens_humains', ch);
       });
     }).catch(function (x) { msg('Personnel illisible : ' + x.message); });
@@ -590,11 +690,12 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
   function voirCoffre(id, v) {
     api('/api/coffre-lien?id=' + encodeURIComponent(id) + (v ? '&v=' + encodeURIComponent(v) : '')).then(function (r) { window.open(r.url, '_blank', 'noopener'); }).catch(function (x) { msg('Lien impossible : ' + x.message); });
   }
-  function formDepot(type, docId) {
+  function formDepot(type, docId, prefill) {
+    prefill = prefill || {};
     var doc = docId ? (K.docs || []).filter(function (d) { return d.id === docId; })[0] : null;
     var types = M.COFFRE_TYPES.map(function (t) { return '<option value="' + t.cle + '"' + (((doc && doc.type) || type) === t.cle ? ' selected' : '') + '>' + t.l + '</option>'; }).join('');
     var h = (doc ? '<div style="font-size:14px;margin-bottom:8px">Nouvelle version de : <b>' + window.esc(doc.libelle || M.libelleDe(M.COFFRE_TYPES, doc.type)) + '</b> (les versions précédentes restent dans l\'historique)</div>' :
-      '<div class="fg"><label>Type</label><select class="fc" id="cf-type">' + types + '</select></div><div class="fg"><label>Libellé</label><input class="fc" id="cf-lib" placeholder="ex. Attestation fiscale 2026"></div><div class="fg"><label>Marché (pour une attestation de bonne exécution)</label><input class="fc" id="cf-marche" placeholder="référence du marché"></div>') +
+      '<div class="fg"><label>Type</label><select class="fc" id="cf-type">' + types + '</select></div><div class="fg"><label>Libellé</label><input class="fc" id="cf-lib" placeholder="ex. Attestation fiscale 2026" value="' + window.esc(prefill.libelle || '') + '"></div><div class="fg"><label>Marché (pour une attestation de bonne exécution)</label><input class="fc" id="cf-marche" placeholder="référence du marché" value="' + window.esc(prefill.marche_ref || '') + '"></div>') +
       '<div class="fr2"><div class="fg"><label>Date d\'émission</label><input class="fc" id="cf-em" type="date"></div><div class="fg"><label>Date de fin de validité' + (K.ia ? ' (vide : l\'IA la relève sur le PDF ou l\'image)' : '') + '</label><input class="fc" id="cf-val" type="date"></div></div>' +
       '<div class="fg"><label>Fichier (PDF, JPEG, PNG ou Word, 15 Mo au plus)</label><input class="fc" id="cf-fic" type="file" accept=".pdf,.jpg,.jpeg,.png,.docx"></div>';
     window.openMod(doc ? 'Nouvelle version' : 'Déposer un document de la société', h, function () {
@@ -607,7 +708,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
           date_emission: document.getElementById('cf-em').value || null, date_validite: document.getElementById('cf-val').value || null, nom_fichier: f.name, mime: f.type, contenu: b64 };
         api('/api/coffre', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
           .then(function (r) {
-            window.closeMod(); chargerCoffre();
+            window.closeMod(); chargerCoffre().then(function () { if (prefill.apres) prefill.apres(); });
             var dd = r && r.document, vv = dd && M.versionCourante(dd);
             if (r && r.analyse_ia && dd && vv) { msg('Document enregistré. Lecture des dates par l\'IA en cours…', true); lireIa(dd.id, vv.v); } else msg('Document enregistré', true);
           })
@@ -659,6 +760,115 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
     });
   }
 
+  /* ---------- Référentiels : références clients, certifications des salariés (demande du DG 03/12/2026) ---------- */
+  var RF = { refs: null, erreur: null }, CT = { certs: null, personnel: null, rappel: null, erreur: null };
+  function chargerReferences() {
+    return api('/api/references').then(function (r) { RF.refs = (r && r.references) || []; RF.erreur = null; if (window.S.page === 'references') dessinerReferences(); })
+      .catch(function (x) { RF.erreur = x.message; if (window.S.page === 'references') dessinerReferences(); });
+  }
+  function dessinerReferences() {
+    var el = pb(); if (!el || window.S.page !== 'references') return;
+    if (RF.erreur) { el.innerHTML = '<div class="info-box info-amber">Références illisibles : ' + window.esc(RF.erreur) + '</div>'; return; }
+    if (!RF.refs) { el.innerHTML = '<div style="padding:20px;font-size:14px">Chargement des références…</div>'; return; }
+    try { el.innerHTML = U.htmlReferences(RF.refs, K.docs || window.S.coffreDocs || [], Date.now()); } catch (x) { el.innerHTML = '<div class="info-box info-amber">Références clients : affichage impossible (' + window.esc(x.message) + ').</div>'; }
+  }
+  function chargerCertifications() {
+    return api('/api/certifications').then(function (r) { CT.certs = (r && r.certifications) || []; CT.personnel = (r && r.personnel) || []; CT.rappel = r && r.rappel_jours != null ? r.rappel_jours : null; CT.erreur = null; if (window.S.page === 'certifications') dessinerCertifications(); })
+      .catch(function (x) { CT.erreur = x.message; if (window.S.page === 'certifications') dessinerCertifications(); });
+  }
+  function dessinerCertifications() {
+    var el = pb(); if (!el || window.S.page !== 'certifications') return;
+    if (CT.erreur) { el.innerHTML = '<div class="info-box info-amber">Certifications illisibles : ' + window.esc(CT.erreur) + '</div>'; return; }
+    if (!CT.certs) { el.innerHTML = '<div style="padding:20px;font-size:14px">Chargement des certifications…</div>'; return; }
+    try { el.innerHTML = U.htmlCertifications(CT.certs, CT.personnel, Date.now(), { rappel_jours: CT.rappel }); } catch (x) { el.innerHTML = '<div class="info-box info-amber">Certifications : affichage impossible (' + window.esc(x.message) + ').</div>'; }
+  }
+  function ficheDe(liste, id) { return (liste || []).filter(function (f) { return f.id === id; })[0] || null; }
+  function envoyerFiche(route, body, ok, apres) {
+    return api(route, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      .then(function (r) { window.closeMod(); msg(ok, true); return apres().then(function () { return r; }); })
+      .catch(function (x) { msg('Enregistrement impossible : ' + x.message); });
+  }
+  function champTexte(id, lib, val, type, aide) { return '<div class="fg"><label>' + lib + '</label><input class="fc" id="' + id + '" type="' + (type || 'text') + '" value="' + window.esc(val == null ? '' : val) + '"' + (aide ? ' placeholder="' + window.esc(aide) + '"' : '') + '></div>'; }
+  function formReference(id) {
+    var r = id ? ficheDe(RF.refs, id) : null, v = r || {};
+    var h = champTexte('rf-client', 'Client (maître d\'ouvrage)', v.client, 'text', 'ex. ONEE, CHU, société privée') + champTexte('rf-objet', 'Objet des travaux ou prestations', v.objet) +
+      '<div class="fr2">' + champTexte('rf-marche', 'Référence du marché (rattache l\'attestation du coffre)', v.marche_ref) + champTexte('rf-annee', 'Année', v.annee, 'number') + '</div>' +
+      '<div class="fr2">' + champTexte('rf-debut', 'Début', v.date_debut, 'date') + champTexte('rf-fin', 'Fin (réception)', v.date_fin, 'date') + '</div>' +
+      '<div class="fr2">' + champTexte('rf-montant', 'Montant (DH TTC)', v.montant == null ? '' : v.montant, 'text') + champTexte('rf-lieu', 'Lieu', v.lieu) + '</div>' +
+      '<div class="fr2">' + champTexte('rf-domaine', 'Domaine (mots-clés : câblage, réseau, WiFi, sécurité…)', v.domaine) + champTexte('rf-contact', 'Contact chez le client', v.contact) + '</div>' + champTexte('rf-remarque', 'Remarque', v.remarque) +
+      (r ? '<div class="et-note">Chaque modification est journalisée. Pour retirer la fiche : « Annuler ».</div>' : '');
+    window.openMod(r ? 'Modifier la référence' : 'Ajouter une référence client', h, function () {
+      var body = { action: r ? 'modifier' : 'creer', id: r ? r.id : undefined, client: g('rf-client'), objet: g('rf-objet'), marche_ref: g('rf-marche'), annee: g('rf-annee'), date_debut: g('rf-debut'), date_fin: g('rf-fin'), montant: g('rf-montant'), lieu: g('rf-lieu'), domaine: g('rf-domaine'), contact: g('rf-contact'), remarque: g('rf-remarque') };
+      envoyerFiche('/api/references', body, r ? 'Référence modifiée' : 'Référence ajoutée', chargerReferences);
+    });
+  }
+  function formCertification(id) {
+    var c = id ? ficheDe(CT.certs, id) : null, v = c || {};
+    var opts = '<option value="">— nom saisi à la main (hors liste RH) —</option>' + (CT.personnel || []).map(function (p) { return '<option value="' + window.esc(p.id) + '" data-nom="' + window.esc(p.nom) + '" data-poste="' + window.esc(p.poste) + '"' + (v.personne_id === p.id ? ' selected' : '') + '>' + window.esc(p.nom) + ' — ' + window.esc(p.poste) + '</option>'; }).join('');
+    var h = '<div class="fg"><label>Salarié (liste RH, lecture seule)</label><select class="fc" id="ct-pers">' + opts + '</select></div>' +
+      '<div class="fr2">' + champTexte('ct-nom', 'Nom affiché dans le dossier', v.personne_nom) + champTexte('ct-poste', 'Fonction', v.poste) + '</div>' +
+      '<div class="fr2">' + champTexte('ct-intitule', 'Certification (ex. CCNA, NSE 4, Azure Administrator)', v.intitule) + champTexte('ct-organisme', 'Organisme (Cisco, Fortinet, Microsoft…)', v.organisme) + '</div>' +
+      '<div class="fr2">' + champTexte('ct-niveau', 'Niveau', v.niveau) + champTexte('ct-numero', 'Numéro du certificat', v.numero) + '</div>' +
+      '<div class="fr2">' + champTexte('ct-obt', 'Obtenue le', v.date_obtention, 'date') + champTexte('ct-val', 'Fin de validité (vide : permanente)', v.date_validite, 'date') + '</div>' + champTexte('ct-remarque', 'Remarque', v.remarque) +
+      '<div class="fg"><label>' + (v.scan ? 'Remplacer le fichier du certificat (l\'ancien reste dans l\'historique)' : 'Fichier du certificat (PDF, JPEG, PNG ou Word, 15 Mo au plus)') + '</label><input class="fc" id="ct-fic" type="file" accept=".pdf,.jpg,.jpeg,.png,.docx"></div>';
+    window.openMod(c ? 'Modifier la certification' : 'Ajouter une certification', h, function () {
+      var sel = document.getElementById('ct-pers'), o = sel.options[sel.selectedIndex];
+      var body = { action: c ? 'modifier' : 'creer', id: c ? c.id : undefined, personne_id: sel.value || null, personne_nom: g('ct-nom') || (o && o.getAttribute('data-nom')) || '', poste: g('ct-poste') || (o && o.getAttribute('data-poste')) || '',
+        intitule: g('ct-intitule'), organisme: g('ct-organisme'), niveau: g('ct-niveau'), numero: g('ct-numero'), date_obtention: g('ct-obt'), date_validite: g('ct-val'), remarque: g('ct-remarque') };
+      var f = document.getElementById('ct-fic').files[0];
+      var envoyer = function () { envoyerFiche('/api/certifications', body, c ? 'Certification modifiée' : 'Certification ajoutée', chargerCertifications); };
+      if (!f) { envoyer(); return; }
+      var rd = new FileReader();
+      rd.onload = function () { body.fichier = { mime: f.type, nom_fichier: f.name, contenu: String(rd.result).split(',')[1] }; envoyer(); };
+      rd.readAsDataURL(f);
+    });
+    var sel = document.getElementById('ct-pers');
+    if (sel) sel.addEventListener('change', function () { var o = sel.options[sel.selectedIndex]; if (sel.value) { document.getElementById('ct-nom').value = o.getAttribute('data-nom') || ''; document.getElementById('ct-poste').value = o.getAttribute('data-poste') || ''; } });
+  }
+  function formAnnulerFiche(route, liste, id, libelle, apres) {
+    var f = ficheDe(liste, id); if (!f) return;
+    var h = '<div style="font-size:14px;margin-bottom:8px">Annuler <b>' + window.esc(libelle(f)) + '</b> : la fiche sort des propositions, reste listée sous « Fiches annulées » et peut être rétablie.</div><div class="fg"><label>Motif (obligatoire)</label><input class="fc" id="fa-motif" placeholder="ex. doublon, référence d\'une autre société, erreur de saisie"></div>';
+    window.openMod('Annuler la fiche', h, function () { var m = g('fa-motif'); if (!m) { msg('Le motif est obligatoire'); return; } envoyerFiche(route, { id: f.id, action: 'annuler', motif: m }, 'Fiche annulée', apres); });
+  }
+  /* Import en deux temps : aperçu (lecture seule) puis import des lignes cochées. */
+  function formImport(route, schema, apres) {
+    var h = '<div style="font-size:14px;margin-bottom:8px">Classeur Excel (.xlsx) ou fichier CSV, première feuille, avec une ligne d\'en-tête. Colonnes reconnues : ' + schema.colonnes.map(function (c) { return window.esc(M.libelleChampFiche(c[0])); }).join(', ') + ' (obligatoires : ' + schema.obligatoires.map(function (k) { return window.esc(M.libelleChampFiche(k)); }).join(' et ') + '). Un aperçu s\'affiche avant tout enregistrement.</div>' +
+      '<div class="fg"><label>Fichier</label><input class="fc" id="imp-fic" type="file" accept=".xlsx,.csv,.txt"></div>';
+    window.openMod('Importer un tableau', h, function () {
+      var f = document.getElementById('imp-fic').files[0]; if (!f) { msg('Choisir un fichier'); return; }
+      var rd = new FileReader();
+      rd.onload = function () {
+        msg('Lecture du tableau…', true);
+        api(route, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'apercu', nom_fichier: f.name, mime: f.type, contenu: String(rd.result).split(',')[1] }) })
+          .then(function (a) {
+            var fiches = (a && a.fiches) || [];
+            window.openMod('Aperçu de l\'import', U.htmlApercuImport(a, schema), fiches.length ? function () {
+              var ch = []; document.querySelectorAll('.et-imp-ck').forEach(function (k) { if (k.checked) ch.push(fiches[+k.getAttribute('data-i')]); });
+              if (!ch.length) { msg('Cochez au moins une ligne'); return; }
+              api(route, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'importer', nom_fichier: f.name, fiches: ch }) })
+                .then(function (r) { window.closeMod(); var n = (r.importees || []).length, ec = (r.ecartees || []).length; msg(n + ' fiche' + (n > 1 ? 's' : '') + ' importée' + (n > 1 ? 's' : '') + (ec ? ', ' + ec + ' écartée' + (ec > 1 ? 's' : '') : ''), true); return apres(); })
+                .catch(function (x) { msg('Import impossible : ' + x.message); });
+            } : null);
+          }).catch(function (x) { msg('Lecture impossible : ' + x.message); });
+      };
+      rd.readAsDataURL(f);
+    });
+  }
+  function voirCertificat(id) {
+    api('/api/certifications-lien?id=' + encodeURIComponent(id)).then(function (r) { window.open(r.url, '_blank', 'noopener'); }).catch(function (x) { msg('Lien impossible : ' + x.message); });
+  }
+  /* Filtre des lignes affichées (écrans et modales) : masque les lignes dont le texte de recherche ne contient pas les mots saisis. */
+  document.addEventListener('input', function (ev) {
+    var t = ev.target; if (!t || !t.hasAttribute || !t.hasAttribute('data-filtre-lignes')) return;
+    var mots = M.sansAccents(t.value).split(/\s+/).filter(function (m) { return m; });
+    var racine = t.closest('.et-wrap') || t.closest('.mb2') || document;
+    racine.querySelectorAll('[data-recherche]').forEach(function (el) {
+      var txt = el.getAttribute('data-recherche') || '', ok = true;
+      for (var i = 0; i < mots.length; i++) if (txt.indexOf(mots[i]) < 0) ok = false;
+      el.style.display = ok ? '' : 'none';
+    });
+  });
+
   /* ---------- Paramètres ---------- */
   window.etudeEnregistrerParams = function () {
     var body = { seuil_pre_etude: document.getElementById('ep-seuil').value, plafond_etude_usd: document.getElementById('ep-pe').value, plafond_mois_usd: document.getElementById('ep-pm').value, pre_etude_active: document.getElementById('ep-actif').checked,
@@ -673,7 +883,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
 
   /* ---------- Délégation des clics ---------- */
   document.addEventListener('click', function (ev) {
-    var t = ev.target && ev.target.closest ? ev.target.closest('[data-src],[data-onglet],[data-action],[data-fichier],[data-valider],[data-coffre],[data-voir-coffre],[data-deposer],[data-nouvelle-version],[data-filtre-coffre],[data-modifier-coffre],[data-annuler-coffre],[data-annuler-version],[data-retablir-coffre],[data-lire-ia],[data-appliquer-ia],[data-garder-saisie],[data-ouvrir],tr[data-veille]') : null;
+    var t = ev.target && ev.target.closest ? ev.target.closest('[data-src],[data-onglet],[data-action],[data-fichier],[data-valider],[data-coffre],[data-voir-coffre],[data-deposer],[data-nouvelle-version],[data-filtre-coffre],[data-modifier-coffre],[data-annuler-coffre],[data-annuler-version],[data-retablir-coffre],[data-lire-ia],[data-appliquer-ia],[data-garder-saisie],[data-ouvrir],[data-ref-ajouter],[data-ref-importer],[data-ref-modifier],[data-ref-annuler],[data-ref-retablir],[data-deposer-attestation],[data-cert-ajouter],[data-cert-importer],[data-cert-modifier],[data-cert-annuler],[data-cert-retablir],[data-cert-voir],tr[data-veille]') : null;
     if (!t || !pb() || !pb().contains(t)) return;
     if (t.hasAttribute('data-ouvrir')) { window.etudeOuvrir(t.getAttribute('data-ouvrir')); return; }
     if (t.hasAttribute('data-veille')) { window.etudeOuvrir(t.getAttribute('data-veille')); return; }
@@ -692,6 +902,18 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
     if (t.hasAttribute('data-retablir-coffre')) { modifierCoffre({ id: t.getAttribute('data-retablir-coffre'), action: 'retablir' }, 'Document rétabli'); return; }
     if (t.hasAttribute('data-lire-ia')) { msg('Lecture des dates par l\'IA en cours…', true); lireIa(t.getAttribute('data-lire-ia'), +t.getAttribute('data-v')); return; }
     if (t.hasAttribute('data-appliquer-ia')) { var bd = { id: t.getAttribute('data-appliquer-ia'), action: 'modifier', v: +t.getAttribute('data-v') }; bd[t.getAttribute('data-champ')] = t.getAttribute('data-val'); modifierCoffre(bd, 'Date lue par l\'IA appliquée'); return; }
+    if (t.hasAttribute('data-ref-ajouter')) { formReference(null); return; }
+    if (t.hasAttribute('data-ref-importer')) { formImport('/api/references', M.SCHEMA_REFERENCES, chargerReferences); return; }
+    if (t.hasAttribute('data-ref-modifier')) { formReference(t.getAttribute('data-ref-modifier')); return; }
+    if (t.hasAttribute('data-ref-annuler')) { formAnnulerFiche('/api/references', RF.refs, t.getAttribute('data-ref-annuler'), function (f) { return f.client + ' — ' + f.objet; }, chargerReferences); return; }
+    if (t.hasAttribute('data-ref-retablir')) { envoyerFiche('/api/references', { id: t.getAttribute('data-ref-retablir'), action: 'retablir' }, 'Référence rétablie', chargerReferences); return; }
+    if (t.hasAttribute('data-deposer-attestation')) { formDepot('attestation_reference', null, { marche_ref: t.getAttribute('data-deposer-attestation'), libelle: 'Attestation de bonne exécution — ' + (t.getAttribute('data-client') || '') + ' (marché ' + t.getAttribute('data-deposer-attestation') + ')', apres: chargerReferences }); return; }
+    if (t.hasAttribute('data-cert-ajouter')) { formCertification(null); return; }
+    if (t.hasAttribute('data-cert-importer')) { formImport('/api/certifications', M.SCHEMA_CERTIFICATIONS, chargerCertifications); return; }
+    if (t.hasAttribute('data-cert-modifier')) { formCertification(t.getAttribute('data-cert-modifier')); return; }
+    if (t.hasAttribute('data-cert-annuler')) { formAnnulerFiche('/api/certifications', CT.certs, t.getAttribute('data-cert-annuler'), function (f) { return f.personne_nom + ' — ' + M.libelleCertification(f); }, chargerCertifications); return; }
+    if (t.hasAttribute('data-cert-retablir')) { envoyerFiche('/api/certifications', { id: t.getAttribute('data-cert-retablir'), action: 'retablir' }, 'Certification rétablie', chargerCertifications); return; }
+    if (t.hasAttribute('data-cert-voir')) { voirCertificat(t.getAttribute('data-cert-voir')); return; }
     if (t.hasAttribute('data-garder-saisie')) { modifierCoffre({ id: t.getAttribute('data-garder-saisie'), action: 'garder_saisie', v: +t.getAttribute('data-v') }, 'Date saisie conservée'); return; }
     var act = t.getAttribute('data-action');
     if (act === 'lancer') lancer();
@@ -700,12 +922,14 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
   });
 
   /* ---------- Pages ---------- */
-  if (typeof window.TITLES !== 'undefined') { window.TITLES.etude = 'Étude d\'AO'; window.TITLES.coffre = 'Documents de la société'; window.TITLES.etudes = 'Études d\'AO'; }
+  if (typeof window.TITLES !== 'undefined') { window.TITLES.etude = 'Étude d\'AO'; window.TITLES.coffre = 'Documents de la société'; window.TITLES.etudes = 'Études d\'AO'; window.TITLES.references = 'Références clients'; window.TITLES.certifications = 'Certifications des salariés'; }
   var renderAvant = window.render;
   window.render = function () {
     if (window.S.page === 'etude') { if (!E.data && !E.erreur) charger(); dessiner(); return; }
     if (window.S.page === 'etudes') { if (!L.lignes && !L.erreur) chargerEtudes(); dessinerEtudes(); return; }
     if (window.S.page === 'coffre') { if (!K.docs) chargerCoffre(); dessinerCoffre(); return; }
+    if (window.S.page === 'references') { if (!RF.refs && !RF.erreur) chargerReferences(); dessinerReferences(); return; }
+    if (window.S.page === 'certifications') { if (!CT.certs && !CT.erreur) chargerCertifications(); dessinerCertifications(); return; }
     renderAvant();
     if (window.S.page === 'parametres') { var el = pb(); if (el && !document.getElementById('param-etude')) { var d = document.createElement('div'); d.id = 'param-etude'; el.appendChild(d); } chargerParams(); }
   };
@@ -727,6 +951,13 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
     var apres = document.querySelector('.ni[data-page="veille"]') || ao;
     apres.parentNode.insertBefore(n, apres.nextSibling);
     n.addEventListener('click', function () { K.filtre = null; window.nav('coffre'); });
+    // Référentiels de réponse (DG 03/12/2026), sous « Documents de la société ».
+    var liens = [['certifications', '🎓', 'Certifications des salariés', function () { CT.certs = null; CT.erreur = null; window.nav('certifications'); }], ['references', '🏢', 'Références clients', function () { RF.refs = null; RF.erreur = null; window.nav('references'); }]];
+    for (var li = 0; li < liens.length; li++) (function (L) {
+      var x = document.createElement('div'); x.className = 'ni'; x.setAttribute('data-page', L[0]); x.style.paddingLeft = '34px'; x.style.fontSize = '12px';
+      x.innerHTML = '<span class="ni-ic">' + L[1] + '</span>' + L[2];
+      n.parentNode.insertBefore(x, n.nextSibling); x.addEventListener('click', L[3]);
+    })(liens[li]);
     // « Études d'AO » juste sous la veille (avant « Documents de la société »).
     var m = document.createElement('div'); m.className = 'ni'; m.setAttribute('data-page', 'etudes'); m.style.paddingLeft = '34px'; m.style.fontSize = '12px';
     m.innerHTML = '<span class="ni-ic">&#x1F50D;</span>Études d\'AO';

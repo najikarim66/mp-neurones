@@ -147,3 +147,63 @@ test('Documents de la société : rubrique à traiter, lisibilité', async ({ pa
   expect(l.petits).toEqual([]);
   expect(l.tronques).toEqual([]);
 });
+
+test('Référentiels : références clients et certifications des salariés (DG 03/12/2026), choix par AO', async ({ page }) => {
+  await monter(page);
+  const REFS = [{ id: 'ref_a', client: 'ONEE', objet: 'Câblage réseau du siège', marche_ref: '12/2021', annee: 2021, montant: 1250000, lieu: 'Rabat' },
+    { id: 'ref_b', client: 'CHU', objet: 'Réseau WiFi des pavillons', marche_ref: '7/2022', annee: 2022 }, { id: 'ref_c', client: 'X', objet: 'Annulée', archive: true, annulation: { le: '2026-12-01T10:00:00Z', par: 'u', motif: 'doublon' } }];
+  const CERTS = [{ id: 'cert_a', personne_id: 'p1', personne_nom: 'Personne fictive', poste: 'Technicien', intitule: 'CCNA', organisme: 'Cisco', date_validite: '2030-12-31', scan: { nom_fichier: 'ccna.pdf', ext: 'pdf' } },
+    { id: 'cert_b', personne_nom: 'Autre fictive', intitule: 'NSE 4', organisme: 'Fortinet', date_validite: '2020-01-01' }];
+  await page.route('**/api/references', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ references: REFS }) }));
+  await page.route('**/api/certifications', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ certifications: CERTS, personnel: [{ id: 'p1', nom: 'Personne fictive', poste: 'Technicien' }], rappel_jours: 30 }) }));
+  // Deux entrées de menu sous « Documents de la société ».
+  await expect(page.locator('.ni[data-page="references"]')).toHaveText(/Références clients/);
+  await expect(page.locator('.ni[data-page="certifications"]')).toHaveText(/Certifications des salariés/);
+  await page.locator('.ni[data-page="references"]').click();
+  await expect(page.locator('[data-ecran="references"]')).toBeVisible();
+  await expect(page.locator('tr[data-reference]')).toHaveCount(2);
+  await expect(page.locator('button[data-ref-modifier]')).toHaveCount(2);
+  await expect(page.locator('button[data-ref-importer]')).toHaveCount(1);
+  await expect(page.locator('[data-annules="1"]')).toBeVisible();
+  // Filtre des lignes : « wifi » ne laisse que le CHU.
+  await page.fill('[data-ecran="references"] [data-filtre-lignes]', 'wifi');
+  await expect(page.locator('tr[data-reference]:visible')).toHaveCount(1);
+  await expect(page.locator('tr[data-reference]:visible')).toContainText('CHU');
+  let lis = await controlerLisibilite(page);
+  expect(lis.petits).toEqual([]); expect(lis.tronques).toEqual([]);
+  expect(await page.locator('#pb').innerText()).not.toMatch(/ref_a|ref_b|cert_a/);
+  // Ajouter : le formulaire s'ouvre avec les champs attendus.
+  await page.locator('button[data-ref-ajouter]').click();
+  await expect(page.locator('#rf-client')).toBeVisible();
+  await expect(page.locator('#rf-marche')).toBeVisible();
+  await page.evaluate(() => window.closeMod());
+  // Certifications : alerte « à renouveler », groupe par salarié, nom hors RH signalé.
+  await page.locator('.ni[data-page="certifications"]').click();
+  await expect(page.locator('[data-ecran="certifications"]')).toBeVisible();
+  await expect(page.locator('[data-a-renouveler="1"]')).toBeVisible();
+  await expect(page.locator('tr[data-salarie]')).toHaveCount(2);
+  await expect(page.locator('tr[data-cert-etat="expire"]')).toHaveCount(1);
+  await expect(page.locator('button[data-cert-voir="cert_a"]')).toHaveCount(1);
+  await expect(page.locator('[data-ecran="certifications"]')).toContainText('hors de la liste RH');
+  lis = await controlerLisibilite(page);
+  expect(lis.petits).toEqual([]); expect(lis.tronques).toEqual([]);
+  // Choix par AO : l'onglet Dossier propose toutes les références (les proposées cochées) et le personnel avec ses certifications.
+  const rep = F.reponseApi();
+  rep.courante.resultat.pieces.push({ dossier: 'TECHNIQUE', piece: "Moyens humains : CV du personnel d'encadrement", article: 'RC art. 6', precision: '', sources: [] });
+  rep.extras.references_toutes = [{ id: 'ref_a', source: 'referentiel', client: 'ONEE', objet: 'Câblage réseau du siège', marche_ref: '12/2021', annee: 2021, montant: 1250000, score: 0.5, attestation: 'dans le coffre', propose: true },
+    { id: 'marche_m2', source: 'marche_mp', client: 'ONCF', objet: 'Serveurs', marche_ref: '5/2024', score: 0, attestation: 'absente du coffre', propose: false }];
+  await page.route('**/api/etudes?**', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(rep) }));
+  await page.route('**/api/etude-fichier?**', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ personnel: [{ id: 'p1', nom: 'Personne fictive', poste: 'Technicien', certifications: [Object.assign({}, CERTS[0], { etat: { etat: 'valide', rouge: false, libelle: 'Valide jusqu\'au 31/12/2030' } })] }] }) }));
+  await page.evaluate(() => window.etudeOuvrir('veille_fixture', 'dossier'));
+  await expect(page.locator('[data-section="dossier"]')).toBeVisible();
+  await page.locator('button[data-valider="references"]').click();
+  await expect(page.locator('.et-ref-ck')).toHaveCount(2);
+  await expect(page.locator('.et-ref-ck').nth(0)).toBeChecked();
+  await expect(page.locator('.et-ref-ck').nth(1)).not.toBeChecked();
+  await expect(page.locator('#mbox')).toContainText('proximité 50 %');
+  await page.evaluate(() => window.closeMod());
+  await page.locator('button[data-valider="moyens_humains"]').click();
+  await expect(page.locator('.et-pers-ck')).toHaveCount(1);
+  await expect(page.locator('#mbox')).toContainText('CCNA (Cisco)');
+  await page.evaluate(() => window.closeMod());
+});

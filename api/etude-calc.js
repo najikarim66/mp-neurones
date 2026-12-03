@@ -558,6 +558,224 @@
   }
   function libelleChampCoffre(k) { return k === 'date_validite' ? 'date de fin de validité' : (k === 'date_emission' ? 'date d\'émission' : k); }
 
+  /* ---------- Référentiels de réponse (demande du DG, 03/12/2026) : références clients et certifications des salariés ----------
+   * Deux fiches saisies une à une ou importées d'un tableau (Excel, CSV). Tout changement est journalisé (historique), rien n'est effacé :
+   * une fiche s'annule avec un motif et se rétablit. Elles alimentent le dossier de réponse de chaque AO : les références s'y choisissent
+   * parmi TOUTES celles de la société (triées par proximité avec l'objet de l'AO, marchés MP compris), les certifications suivent le
+   * personnel choisi dans « Moyens humains ». Aucun identifiant technique n'est montré (doctrine §1). */
+  var REFERENCE_CHAMPS = ['client', 'objet', 'marche_ref', 'annee', 'date_debut', 'date_fin', 'montant', 'lieu', 'domaine', 'contact', 'remarque'];
+  var CERTIFICATION_CHAMPS = ['personne_id', 'personne_nom', 'poste', 'organisme', 'intitule', 'niveau', 'numero', 'date_obtention', 'date_validite', 'remarque'];
+  var TYPES_CHAMP = { date_debut: 'date', date_fin: 'date', date_obtention: 'date', date_validite: 'date', montant: 'nombre', annee: 'annee' };
+  var LIBELLES_CHAMPS = { client: 'Client (maître d\'ouvrage)', objet: 'Objet', marche_ref: 'Référence du marché', annee: 'Année', date_debut: 'Début', date_fin: 'Fin (réception)',
+    montant: 'Montant (DH TTC)', lieu: 'Lieu', domaine: 'Domaine', contact: 'Contact', remarque: 'Remarque', personne_id: 'Salarié', personne_nom: 'Salarié', poste: 'Fonction',
+    organisme: 'Organisme', intitule: 'Certification', niveau: 'Niveau', numero: 'Numéro du certificat', date_obtention: 'Obtenue le', date_validite: 'Fin de validité' };
+  function libelleChampFiche(k) { return LIBELLES_CHAMPS[k] || k; }
+  /* Normalise une valeur selon le type du champ. Renvoie { ok, valeur } ou { ok: false, erreur }. Vide → null. */
+  function normaliserChamp(k, v) {
+    if (v === undefined || v === null) return { ok: true, valeur: null };
+    var s = String(v).replace(/^\s+|\s+$/g, '');
+    if (!s) return { ok: true, valeur: null };
+    var t = TYPES_CHAMP[k];
+    if (t === 'date') { var d = dateISO(s); return d ? { ok: true, valeur: d } : { ok: false, erreur: libelleChampFiche(k) + ' illisible : « ' + s + ' »' }; }
+    if (t === 'nombre') { var n = nombre(s); return n != null ? { ok: true, valeur: n } : { ok: false, erreur: libelleChampFiche(k) + ' illisible : « ' + s + ' »' }; }
+    if (t === 'annee') {
+      var m = s.match(/(19|20)\d{2}/); if (!m) return { ok: false, erreur: 'Année illisible : « ' + s + ' »' };
+      return { ok: true, valeur: parseInt(m[0], 10) };
+    }
+    return { ok: true, valeur: s.slice(0, 500) };
+  }
+  /* Vérifie et normalise une fiche. obligatoires : champs qui ne peuvent pas être vides. Renvoie { ok, fiche } ou { ok: false, erreur }. */
+  function normaliserFiche(champs, liste, obligatoires) {
+    var fiche = {}, i, k;
+    for (i = 0; i < liste.length; i++) {
+      k = liste[i];
+      var r = normaliserChamp(k, champs ? champs[k] : null);
+      if (!r.ok) return { ok: false, erreur: r.erreur };
+      fiche[k] = r.valeur;
+    }
+    if (liste === REFERENCE_CHAMPS && fiche.annee == null) { var fin = fiche.date_fin || fiche.date_debut; if (fin) fiche.annee = parseInt(fin.slice(0, 4), 10); }
+    for (i = 0; i < obligatoires.length; i++) { k = obligatoires[i]; if (fiche[k] == null || fiche[k] === '') return { ok: false, erreur: libelleChampFiche(k) + ' obligatoire' }; }
+    return { ok: true, fiche: fiche };
+  }
+  var REFERENCE_OBLIGATOIRES = ['client', 'objet'], CERTIFICATION_OBLIGATOIRES = ['personne_nom', 'intitule'];
+  function normaliserReference(champs) { return normaliserFiche(champs, REFERENCE_CHAMPS, REFERENCE_OBLIGATOIRES); }
+  function normaliserCertification(champs) { return normaliserFiche(champs, CERTIFICATION_CHAMPS, CERTIFICATION_OBLIGATOIRES); }
+  /* Crée la fiche complète (id fourni par l'appelant). source : saisie | import. */
+  function creerFiche(typeDoc, champs, id, par, le, source) {
+    var n = typeDoc === 'reference' ? normaliserReference(champs) : normaliserCertification(champs);
+    if (!n.ok) return n;
+    var f = n.fiche; f.id = id; f.type_doc = typeDoc; f.source = source || 'saisie'; f.cree_le = le; f.cree_par = par; f.archive = false; f.historique = [{ le: le, par: par, action: 'creation', source: f.source }];
+    return { ok: true, fiche: f };
+  }
+  /* Modifie une fiche existante : chaque champ changé est journalisé (avant / après). */
+  function modifierFiche(doc, champs, par, le) {
+    var liste = doc.type_doc === 'reference' ? REFERENCE_CHAMPS : CERTIFICATION_CHAMPS, changements = [], i, k;
+    var fusion = {}; for (i = 0; i < liste.length; i++) { k = liste[i]; fusion[k] = champs && champs[k] !== undefined ? champs[k] : doc[k]; }
+    var n = normaliserFiche(fusion, liste, doc.type_doc === 'reference' ? REFERENCE_OBLIGATOIRES : CERTIFICATION_OBLIGATOIRES);
+    if (!n.ok) return n;
+    for (i = 0; i < liste.length; i++) {
+      k = liste[i];
+      var avant = doc[k] == null ? null : doc[k], apres = n.fiche[k] == null ? null : n.fiche[k];
+      if (avant !== apres) { changements.push({ champ: k, avant: avant, apres: apres }); doc[k] = apres; }
+    }
+    if (changements.length) journal(doc, { le: le, par: par, action: 'modification', changements: changements });
+    return { ok: true, changements: changements };
+  }
+
+  /* ---------- Import d'un tableau (Excel ou CSV) : en-tête reconnu par synonymes, chaque ligne écartée porte son motif (§7) ---------- */
+  var SCHEMA_REFERENCES = { type_doc: 'reference', obligatoires: REFERENCE_OBLIGATOIRES, colonnes: [
+    ['client', /client|maitre d.?ouvrage|donneur d.?ordre|organisme|administration|beneficiaire/],
+    ['objet', /objet|designation|intitule|prestation|travaux|projet|description/],
+    ['montant', /montant|prix|valeur|cout/],
+    ['annee', /annee|exercice/],
+    ['date_debut', /debut|commencement|ordre de service|demarrage/],
+    ['date_fin', /fin|achevement|reception|livraison/],
+    ['marche_ref', /marche|reference|ref\b|^n[°o]?\b|numero|contrat|commande/],
+    ['lieu', /lieu|ville|site|localisation/],
+    ['domaine', /domaine|secteur|nature|type|famille/],
+    ['contact', /contact|telephone|interlocuteur|mail/],
+    ['remarque', /remarque|observation|commentaire|note/]
+  ] };
+  var SCHEMA_CERTIFICATIONS = { type_doc: 'certification', obligatoires: CERTIFICATION_OBLIGATOIRES, colonnes: [
+    ['personne_nom', /nom|salarie|personne|employe|collaborateur|titulaire|technicien|ingenieur/],
+    ['poste', /poste|fonction|emploi/],
+    ['organisme', /organisme|editeur|constructeur|delivre|autorite|fournisseur|marque/],
+    ['intitule', /certification|certificat|intitule|titre|diplome|habilitation|libelle/],
+    ['niveau', /niveau|grade|level/],
+    ['numero', /numero|^n[°o]?\b|identifiant|id\b|reference/],
+    ['date_obtention', /obten|delivr|date d.?emission|passe|debut/],
+    ['date_validite', /validite|expir|fin|echeance|renouvel/],
+    ['remarque', /remarque|observation|commentaire|note/]
+  ] };
+  function reconnaitreEntete(cellules, schema) {
+    var map = {}, pris = {}, n = 0;
+    for (var c = 0; c < (cellules || []).length; c++) {
+      var t = sansAccents(cellules[c]).replace(/^\s+|\s+$/g, ''); if (!t) continue;
+      for (var k = 0; k < schema.colonnes.length; k++) {
+        var champ = schema.colonnes[k][0];
+        if (pris[champ] || !schema.colonnes[k][1].test(t)) continue;
+        map[champ] = c; pris[champ] = 1; n++; break;
+      }
+    }
+    for (var o = 0; o < schema.obligatoires.length; o++) if (map[schema.obligatoires[o]] == null) return null;
+    return n >= 2 ? map : null;
+  }
+  /* lignes : tableaux de cellules (texte, nombre ou date AAAA-MM-JJ), index = numéro de ligne − 1. */
+  function lireTableauImport(lignes, schema) {
+    var out = { entete: null, colonnes: null, fiches: [], ecartees: [], vides: 0 }, i;
+    lignes = lignes || [];
+    for (i = 0; i < Math.min(lignes.length, 15) && !out.colonnes; i++) { var m = reconnaitreEntete(lignes[i], schema); if (m) { out.entete = i + 1; out.colonnes = m; } }
+    if (!out.colonnes) { out.erreur = 'Aucune ligne d\'en-tête reconnue : il faut au moins les colonnes ' + schema.obligatoires.map(libelleChampFiche).join(' et ') + ' (dans les 15 premières lignes).'; return out; }
+    for (i = out.entete; i < lignes.length; i++) {
+      var row = lignes[i] || [], champs = {}, plein = false, k;
+      for (k in out.colonnes) if (out.colonnes.hasOwnProperty(k)) { var v = row[out.colonnes[k]]; if (v !== undefined && v !== null && String(v).replace(/\s/g, '')) plein = true; champs[k] = v; }
+      if (!plein) { out.vides++; continue; }
+      var n = normaliserFiche(champs, schema.type_doc === 'reference' ? REFERENCE_CHAMPS : CERTIFICATION_CHAMPS, schema.obligatoires);
+      if (!n.ok) { out.ecartees.push({ ligne: i + 1, motif: n.erreur, cellules: row.map(function (x) { return x == null ? '' : String(x); }) }); continue; }
+      n.fiche.ligne = i + 1; out.fiches.push(n.fiche);
+    }
+    return out;
+  }
+  /* CSV : séparateur deviné sur la première ligne (; , ou tabulation), guillemets doublés gérés. */
+  function lireCsv(texte) {
+    texte = String(texte || '').replace(/^\uFEFF/, '');
+    var premiere = texte.split(/\r?\n/)[0] || '', sep = ';';
+    var cmp = { ';': (premiere.match(/;/g) || []).length, ',': (premiere.match(/,/g) || []).length, '\t': (premiere.match(/\t/g) || []).length };
+    if (cmp['\t'] > cmp[';'] && cmp['\t'] >= cmp[',']) sep = '\t'; else if (cmp[','] > cmp[';']) sep = ',';
+    var lignes = [], row = [], cell = '', q = false, i, ch;
+    for (i = 0; i < texte.length; i++) {
+      ch = texte.charAt(i);
+      if (q) { if (ch === '"') { if (texte.charAt(i + 1) === '"') { cell += '"'; i++; } else q = false; } else cell += ch; continue; }
+      if (ch === '"') { q = true; continue; }
+      if (ch === sep) { row.push(cell); cell = ''; continue; }
+      if (ch === '\n' || ch === '\r') { if (ch === '\r' && texte.charAt(i + 1) === '\n') i++; row.push(cell); lignes.push(row); row = []; cell = ''; continue; }
+      cell += ch;
+    }
+    if (cell !== '' || row.length) { row.push(cell); lignes.push(row); }
+    return lignes;
+  }
+
+  /* ---------- Références pour un AO : toutes celles de la société, triées par proximité avec l'objet ---------- */
+  function attestationDe(coffre, marcheRef, coffreId) {
+    var cible = sansAccents(marcheRef || ''), i, d;
+    for (i = 0; i < (coffre || []).length; i++) {
+      d = coffre[i];
+      if (!d || d.archive || d.type !== 'attestation_reference' || !versionCourante(d)) continue;
+      if ((coffreId && d.id === coffreId) || (cible && d.marche_ref && sansAccents(d.marche_ref) === cible)) return { etat: 'dans le coffre', coffreId: d.id, rouge: etatPieceCoffre(d, null, null).rouge };
+    }
+    return { etat: 'absente du coffre', coffreId: null };
+  }
+  /* references : fiches du référentiel ; marches : marchés MP { id, ref, titre, objet, maitre_ouvrage, montant, statut } ; n : nombre proposé (défaut 3). */
+  function proposerReferences(references, marches, objetAo, coffre, n) {
+    n = n == null ? 3 : n;
+    var out = [], vus = {}, i, r;
+    for (i = 0; i < (references || []).length; i++) {
+      r = references[i]; if (!r || r.archive) continue;
+      if (r.marche_ref) vus[sansAccents(r.marche_ref)] = 1;
+      out.push({ id: r.id, source: 'referentiel', client: r.client || 'client non renseigné', objet: r.objet || 'objet non renseigné', marche_ref: r.marche_ref || null, annee: r.annee || null,
+        montant: r.montant == null ? null : r.montant, domaine: r.domaine || null, lieu: r.lieu || null, score: Math.round(similarite(objetAo, [r.objet, r.domaine].join(' ')) * 100) / 100 });
+    }
+    for (i = 0; i < (marches || []).length; i++) {
+      r = marches[i]; if (!r || (r.ref && vus[sansAccents(r.ref)])) continue;
+      out.push({ id: 'marche_' + r.id, source: 'marche_mp', client: r.maitre_ouvrage || 'maître d\'ouvrage non renseigné', objet: r.objet || r.titre || 'objet non renseigné', marche_ref: r.ref || null,
+        annee: r.date_debut || r.date_notification ? parseInt(String(r.date_debut || r.date_notification).slice(0, 4), 10) || null : null, montant: r.montant == null ? null : r.montant, domaine: null, lieu: null,
+        statut: r.statut || null, score: Math.round(similarite(objetAo, r.objet || r.titre) * 100) / 100 });
+    }
+    for (i = 0; i < out.length; i++) { var a = attestationDe(coffre, out[i].marche_ref, null); out[i].attestation = a.etat; out[i].attestation_coffre_id = a.coffreId; }
+    out.sort(function (x, y) { return (y.score - x.score) || ((y.annee || 0) - (x.annee || 0)) || String(x.client).localeCompare(String(y.client)); });
+    for (i = 0; i < out.length; i++) out[i].propose = i < n && out[i].score > 0;
+    return out;
+  }
+
+  /* ---------- Certifications des salariés : état, rattachement au personnel, alertes ---------- */
+  function etatCertification(c, dateDepot, aujourdhui) {
+    if (!c || c.archive) return { etat: 'absente', rouge: true, libelle: 'Certification annulée' };
+    var val = dateISO(c.date_validite), dep = dateISO(dateDepot), auj = dateISO(aujourdhui);
+    if (!val) return { etat: 'sans_validite', rouge: false, libelle: 'Sans date de fin de validité (permanente ou non renseignée)' };
+    if (auj && val < auj) return { etat: 'expire', rouge: true, libelle: 'Expirée le ' + dateFR(val) };
+    if (dep && val < dep) return { etat: 'expire_avant_depot', rouge: true, libelle: 'Expire le ' + dateFR(val) + ', avant le dépôt du ' + dateFR(dep) };
+    return { etat: 'valide', rouge: false, libelle: 'Valide jusqu\'au ' + dateFR(val) };
+  }
+  function libelleCertification(c) { return (c.intitule || 'certification non renseignée') + (c.niveau ? ' ' + c.niveau : '') + (c.organisme ? ' (' + c.organisme + ')' : ''); }
+  /* Certifications actives d'une personne du RH : par identifiant, sinon par nom (sans accents ni casse). */
+  function certificationsDe(certs, personne) {
+    var out = [], nom = sansAccents(personne && personne.nom || '').replace(/\s+/g, ' ');
+    for (var i = 0; i < (certs || []).length; i++) {
+      var c = certs[i]; if (!c || c.archive) continue;
+      var meme = (personne && personne.id && c.personne_id === personne.id) || (nom && sansAccents(c.personne_nom || '').replace(/\s+/g, ' ') === nom);
+      if (meme) out.push(c);
+    }
+    out.sort(function (a, b) { return String(a.intitule || '').localeCompare(String(b.intitule || '')); });
+    return out;
+  }
+  function alertesCertifications(certs, aujourdhui, jours) {
+    jours = jours == null ? COFFRE_RAPPEL_JOURS : jours;
+    var auj = dateISO(aujourdhui), lim = ajouterJours(auj, jours), out = [];
+    for (var i = 0; i < (certs || []).length; i++) {
+      var c = certs[i]; if (!c || c.archive) continue;
+      var val = dateISO(c.date_validite); if (!val || val > lim) continue;
+      out.push({ id: c.id, personne_nom: c.personne_nom, libelle: (c.personne_nom || 'salarié non renseigné') + ' — ' + libelleCertification(c), validite: val, expire: val < auj, texte: (val < auj ? 'Expirée le ' : 'Expire le ') + dateFR(val) });
+    }
+    out.sort(function (a, b) { return a.validite < b.validite ? -1 : (a.validite > b.validite ? 1 : 0); });
+    return out;
+  }
+  /* Regroupe les certifications actives par salarié (pour l'écran et la pièce Word). */
+  function grouperCertifications(certs) {
+    var par = {}, ordre = [], parNom = {}, i, c, k, nn, passe;
+    var nomN = function (x) { return sansAccents(x.personne_nom || '').replace(/\s+/g, ' ').replace(/^\s|\s$/g, ''); };
+    /* Deux passes : d'abord les fiches rattachées à une personne RH (le nom normalisé mène à ce groupe), puis les fiches au nom seul. */
+    for (passe = 0; passe < 2; passe++) for (i = 0; i < (certs || []).length; i++) {
+      c = certs[i]; if (!c || c.archive || (passe === 0 ? !c.personne_id : !!c.personne_id)) continue;
+      nn = nomN(c); k = c.personne_id || parNom[nn] || ('nom:' + nn);
+      if (!par[k]) { par[k] = { cle: k, personne_id: c.personne_id || null, nom: c.personne_nom || 'salarié non renseigné', poste: c.poste || null, certifications: [] }; ordre.push(k); }
+      if (nn && !parNom[nn]) parNom[nn] = k;
+      par[k].certifications.push(c); if (!par[k].poste && c.poste) par[k].poste = c.poste;
+    }
+    var out = []; for (i = 0; i < ordre.length; i++) out.push(par[ordre[i]]);
+    out.sort(function (a, b) { var x = sansAccents(a.nom).replace(/\s+/g, ' '), y = sansAccents(b.nom).replace(/\s+/g, ' '); return x < y ? -1 : (x > y ? 1 : 0); });
+    return out;
+  }
+
   /* ---------- Dossier de réponse : origine de chaque pièce du RC ---------- */
   /* origine : redige (MP rédige un brouillon) | coffre (MP joint) | propose (un humain valide) | signale (MP ne peut pas). */
   var REGLES_PIECES = [
@@ -620,7 +838,7 @@
     } else if (o.origine === 'propose') {
       var val = (ctx.validations || {})[o.type];
       L.etat = val ? 'valide' : 'a_valider';
-      L.detail = o.type === 'references' ? 'Marchés les plus proches proposés depuis MP, attestations du coffre' : 'Personnel proposé depuis RH : choisir les noms';
+      L.detail = o.type === 'references' ? 'Références à choisir parmi toutes celles de la société (référentiel et marchés MP, triées par proximité), attestations du coffre' : 'Personnel proposé depuis RH avec ses certifications : choisir les noms';
       if (val) L.detail = 'Choix validé par ' + (val.par || 'un utilisateur') + ' le ' + dateFR(val.le);
     } else if (o.origine === 'redige') {
       L.etat = (o.type === 'conformite') ? 'a_completer' : 'redige';
@@ -863,6 +1081,10 @@
     COFFRE_RAPPEL_JOURS: COFFRE_RAPPEL_JOURS, LISIBLE_IA: LISIBLE_IA, nomFichierVersion: nomFichierVersion, typesCoffreCompatibles: typesCoffreCompatibles, chercherDocCoffre: chercherDocCoffre,
     modifierDocCoffre: modifierDocCoffre, annulerDocCoffre: annulerDocCoffre, retablirDocCoffre: retablirDocCoffre, annulerVersionCoffre: annulerVersionCoffre, garderSaisieCoffre: garderSaisieCoffre,
     lireReponseCoffre: lireReponseCoffre, appliquerLectureCoffre: appliquerLectureCoffre, ecartsLectureCoffre: ecartsLectureCoffre, libelleChampCoffre: libelleChampCoffre,
+    REFERENCE_CHAMPS: REFERENCE_CHAMPS, CERTIFICATION_CHAMPS: CERTIFICATION_CHAMPS, SCHEMA_REFERENCES: SCHEMA_REFERENCES, SCHEMA_CERTIFICATIONS: SCHEMA_CERTIFICATIONS, libelleChampFiche: libelleChampFiche,
+    normaliserChamp: normaliserChamp, normaliserReference: normaliserReference, normaliserCertification: normaliserCertification, creerFiche: creerFiche, modifierFiche: modifierFiche,
+    annulerFiche: annulerDocCoffre, retablirFiche: retablirDocCoffre, lireTableauImport: lireTableauImport, lireCsv: lireCsv, attestationDe: attestationDe, proposerReferences: proposerReferences,
+    etatCertification: etatCertification, libelleCertification: libelleCertification, certificationsDe: certificationsDe, alertesCertifications: alertesCertifications, grouperCertifications: grouperCertifications,
     originePiece: originePiece, ligneDossier: ligneDossier, compteursDossier: compteursDossier,
     lireBordereauFeuilles: lireBordereauFeuilles, choisirFeuilles: choisirFeuilles, chercherPA: chercherPA, prixVente: prixVente, totauxBordereau: totauxBordereau,
     eligiblePreEtude: eligiblePreEtude, cleRefus: cleRefus, motifDejaEtudie: motifDejaEtudie, etudesAPurger: etudesAPurger, etudesAPurgerAuto: etudesAPurgerAuto,
