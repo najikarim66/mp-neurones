@@ -370,7 +370,7 @@ async function memoireWord(ctx) {
 }
 async function moyensMateriels(ctx) {
   const outils = ctx.outillage || [];
-  const lignes = outils.map((o) => [o.categorie || "non renseignée", o.designation || "non renseignée", [o.marque, o.modele].filter(Boolean).join(" ") || "non renseignés", o.etat || "non renseigné"]);
+  const lignes = outils.map((o) => [o.categorie || "non renseignée", o.designation || "non renseignée", [o.marque, o.modele].filter(Boolean).join(" ") || "non renseignés", etatOutil(o.etat)]);
   return documentWord("Moyens matériels", [
     p("1. Matériel affecté au chantier", { heading: HeadingLevel.HEADING_1 }),
     p("Liste tirée de l'outillage de Neurones (ERP, lecture seule) le " + jourFR() + " : " + outils.length + " équipement(s).", {}),
@@ -396,6 +396,8 @@ async function moyensHumains(ctx) {
  * présentation, domaines, partenariats, laboratoire, références = site public (api/etude/societe-presentation.js, daté) ; certifications =
  * référentiel MP s'il est renseigné, sinon celles publiées. Mode AO (ctx.ref) : page de garde d'AO, personnel affecté, engagement signé.
  * Mode générique (ctx.generique) : page de garde d'entreprise, effectif complet, pas de bandeau brouillon. */
+/* État de l'outillage tel que saisi dans l'ERP (code) → libellé lisible : a_reparer → « à réparer », hors_service → « hors service ». */
+function etatOutil(e) { if (e == null || e === "") return "non renseigné"; return String(e).replace(/_/g, " ").replace(/^a /, "à "); }
 function parCategorie(outils) {
   const g = {}; const ordre = [];
   for (const o of outils || []) { const k = o.categorie || "Autre matériel"; if (!g[k]) { g[k] = []; ordre.push(k); } g[k].push(o); }
@@ -466,7 +468,7 @@ async function moyensHumainsTechniques(ctx) {
   enfants.push(p("3.1 Matériel et outillage", { heading: HeadingLevel.HEADING_2 }));
   if (outils.length) {
     enfants.push(p("Inventaire de l'outillage en service au " + jourFR() + " (gestion du matériel, ERP) : " + outils.length + " équipement" + (outils.length > 1 ? "s" : "") + ", hors matériel réformé.", {}));
-    for (const g of parCategorie(outils)) { enfants.push(p(g.categorie + " (" + g.outils.length + ")", { heading: HeadingLevel.HEADING_3 })); enfants.push(tableau(["Désignation", "Marque et modèle", "État"], g.outils.map((o) => [o.designation || "non renseignée", [o.marque, o.modele].filter(Boolean).join(" ") || "non renseignés", o.etat || "non renseigné"]), [4600, 3200, 1838])); }
+    for (const g of parCategorie(outils)) { enfants.push(p(g.categorie + " (" + g.outils.length + ")", { heading: HeadingLevel.HEADING_3 })); enfants.push(tableau(["Désignation", "Marque et modèle", "État"], g.outils.map((o) => [o.designation || "non renseignée", [o.marque, o.modele].filter(Boolean).join(" ") || "non renseignés", etatOutil(o.etat)]), [4600, 3200, 1838])); }
   } else enfants.push(p("Inventaire de l'outillage : aucun équipement lu dans l'ERP à la date du " + jourFR() + ".", { color: C.rouge }));
   enfants.push(p("3.2 Laboratoire et moyens de test", { heading: HeadingLevel.HEADING_2 }));
   enfants.push(p("L'entreprise dispose d'un laboratoire de préparation et de maquettage : " + SOCIETE.laboratoire.join(", ") + ". Les installations de câblage sont certifiées à la livraison (cuivre et fibre), avec remise des rapports de mesure.", {}));
