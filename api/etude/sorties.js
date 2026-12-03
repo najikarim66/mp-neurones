@@ -480,7 +480,7 @@ async function moyensHumainsTechniques(ctx) {
   enfants.push(p("Plus de trente ans d'activité auprès de l'État, des institutions, des établissements de santé et des grandes entreprises privées. Principaux clients (" + SOCIETE.source + ", secteur privé complété par la direction le 03/12/2026) :", {}));
   enfants.push(tableau(["Secteur", "Clients"], SOCIETE.references.map((r) => [r.secteur, r.clients.join(" · ")]), [2600, 7038], { cle: true }));
   enfants.push(p("Exemple de réalisation : " + SOCIETE.etude_de_cas.titre + " — " + SOCIETE.etude_de_cas.chiffres.join(", ") + " (" + SOCIETE.etude_de_cas.domaines + ").", {}));
-  if (ctx.references && ctx.references.length) enfants.push(tableau(["Client", "Objet", "Référence", "Année"], ctx.references.map((r) => [r.client || r.maitre_ouvrage || "non renseigné", r.objet || "", r.marche_ref || r.ref || "non renseignée", r.annee ? String(r.annee) : "non renseignée"]), [2400, 4400, 1400, 1438]));
+  if (ctx.references && ctx.references.length) { enfants.push(p("Références enregistrées dans MP, de la plus récente à la plus ancienne :", {})); enfants.push(tableau(["Réception", "Client", "Objet", "Marché n°", "Montant TTC", "Attestation"], MPEtude.trierReferencesRecentes(ctx.references).map((r) => ligneReference(r, ctx.coffre)), [1200, 1900, 3200, 1200, 1300, 838])); }
   /* 5. Engagement / contact */
   if (!G) {
     enfants.push(p("5. Engagement", { heading: HeadingLevel.HEADING_1 }));
@@ -507,6 +507,26 @@ async function bordereauReferencesWord(ctx) {
     p("Limité aux articles du bordereau des prix : une ligne par prix (" + lignes.length + " lignes).", {}),
     tableau(["N° prix", "Désignation", "Marque", "Référence"], lignes, [800, 5600, 1600, 1700])
   ], ctx, { sousTitre: "Une ligne par prix du bordereau" });
+}
+/* Ligne du tableau des références : année, client, objet, marché, montant, attestation ; une fiche à confirmer est nommée telle quelle. */
+function ligneReference(r, coffre) {
+  const a = MPEtude.attestationDe(coffre || [], r.marche_ref, r.attestation_coffre_id || null);
+  const periode = r.date_fin ? MPEtude.dateFR(r.date_fin) : (r.date_debut ? "début " + MPEtude.dateFR(r.date_debut) : (r.annee ? String(r.annee) : "date non renseignée"));
+  return [periode, (r.client || "non renseigné") + (r.a_confirmer ? " (à confirmer)" : ""), (r.objet || "") + (r.lieu ? " — " + r.lieu : ""), r.marche_ref || "non renseignée", r.montant != null ? fmt(r.montant) + " DH" : "non renseigné", a.coffreId ? (a.rouge ? "dans le coffre, expirée" : "dans le coffre") : "à joindre"];
+}
+/* Tableau des références de la société (DG 03/12/2026) : TOUTES les fiches actives, de la plus récente à la plus ancienne, pour toute offre. */
+async function tableauReferencesWord(ctx) {
+  const refs = MPEtude.trierReferencesRecentes(ctx.references || []), coffre = ctx.coffre || [];
+  const annees = refs.map((r) => r.annee).filter((a) => a);
+  const nbConf = refs.filter((r) => r.a_confirmer).length, nbAtt = refs.filter((r) => MPEtude.attestationDe(coffre, r.marche_ref, r.attestation_coffre_id || null).coffreId).length;
+  const enfants = [];
+  enfants.push(p("1. Références de la société", { heading: HeadingLevel.HEADING_1 }));
+  enfants.push(p(refs.length ? refs.length + " référence" + (refs.length > 1 ? "s" : "") + (annees.length ? ", de " + Math.max.apply(null, annees) + " à " + Math.min.apply(null, annees) : "") + ", présentées de la plus récente à la plus ancienne ; " + nbAtt + " avec attestation de bonne exécution dans le coffre des documents (jointes sur demande)." + (nbConf ? " " + nbConf + " fiche" + (nbConf > 1 ? "s" : "") + " lue" + (nbConf > 1 ? "s" : "") + " par l'IA reste" + (nbConf > 1 ? "nt" : "") + " à confirmer : nommée" + (nbConf > 1 ? "s" : "") + " dans le tableau." : "") : "Aucune référence enregistrée dans MP : les saisir, les importer ou scanner les attestations dans « Références clients ».", {}));
+  if (refs.length) enfants.push(tableau(["Réception", "Client", "Objet", "Marché n°", "Montant TTC", "Attestation"], refs.map((r) => ligneReference(r, coffre)), [1200, 1900, 3200, 1200, 1300, 838]));
+  const dom = {}; refs.forEach((r) => { if (r.domaine) dom[r.domaine] = (dom[r.domaine] || 0) + 1; });
+  const doms = Object.keys(dom).sort((a, b) => dom[b] - dom[a]);
+  if (doms.length) { enfants.push(p("2. Répartition par domaine", { heading: HeadingLevel.HEADING_1 })); enfants.push(tableau(["Domaine", "Références"], doms.map((d) => [d, String(dom[d])]), [7000, 2638])); }
+  return documentWord("Références clients", enfants, Object.assign({ generique: !ctx.ref }, ctx), { sousTitre: ctx.ref ? "Références présentées pour l'appel d'offres" : "Marchés et prestations réalisés, du plus récent au plus ancien", sommaire: false });
 }
 async function referencesWord(ctx) {
   const refs = ctx.references || [];
@@ -636,4 +656,4 @@ function zipDossier(ctx) {
 }
 
 module.exports = { documentWord, noteRelecture, CHARTE: C, bordereauXlsx, declarationHonneur, acteEngagement, memoireWord, moyensMateriels, moyensHumains, conformiteWord,
-  bordereauReferencesWord, referencesWord, lettreCaution, etudeWord, ganttPdf, phasesPlanning, zipDossier, identite, COL, moyensHumainsTechniques, parCategorie, effectifParFonction, certificationsPresentees, SOCIETE };
+  bordereauReferencesWord, referencesWord, tableauReferencesWord, ligneReference, lettreCaution, etudeWord, ganttPdf, phasesPlanning, zipDossier, identite, COL, moyensHumainsTechniques, parCategorie, effectifParFonction, certificationsPresentees, SOCIETE };

@@ -15,6 +15,7 @@
  *   GET/POST /api/certifications       certifications techniques des salariés : liste + personnel RH ; mêmes actions, et un scan du certificat (fichier)
  *   GET  /api/certifications-lien?id=  lien de lecture du scan (10 min)
  *   GET  /api/moyens-techniques        note « Moyens humains et techniques » de l'entreprise (Word), pour toute offre, sans étude
+ *   GET  /api/references-tableau       tableau des références clients (Word), de la plus récente à la plus ancienne, pour toute offre
  *
  * Exécution asynchrone : lot Anthropic soumis, relevé au tick. Le front n'a AUCUN délai d'attente
  * plus court que le job : il relit l'état tant qu'il est « en cours » (erreur du 07/09 évitée).
@@ -909,8 +910,14 @@ module.exports = async function routesEtude(fn, context, req, outils) {
     if (fn === "moyensTechniques") {
       // Toute offre, AO ou non : identité et outillage (ERP), effectif (RH), certifications (référentiel), présentation (site public, daté).
       let effectif = []; try { effectif = await personnel(db); } catch (e) { effectif = []; }
-      const c = { generique: true, societe: await societe(db), effectif, outillage: await outillage(db), certifications: await lireFiches(db, C_CERTIFS), destinataire: (req.query || {}).destinataire ? String(req.query.destinataire).slice(0, 200) : null };
+      const c = { generique: true, societe: await societe(db), effectif, outillage: await outillage(db), certifications: await lireFiches(db, C_CERTIFS), references: await lireFiches(db, C_REFERENCES), coffre: await lireCoffre(db), destinataire: (req.query || {}).destinataire ? String(req.query.destinataire).slice(0, 200) : null };
       const buf = await SO.moyensHumainsTechniques(c), nom = "Moyens humains et techniques - " + ((c.societe || {}).raison_sociale || "societe").replace(/[\\/:*?"<>|]/g, "-") + ".docx";
+      context.res = { status: 200, isRaw: true, body: buf, headers: { "Content-Type": MIME.docx, "Content-Disposition": "attachment; filename*=UTF-8''" + encodeURIComponent(nom), "Cache-Control": "no-store" } };
+      return true;
+    }
+    if (fn === "referencesTableau") {
+      const c = { generique: true, societe: await societe(db), references: await lireFiches(db, C_REFERENCES), coffre: await lireCoffre(db) };
+      const buf = await SO.tableauReferencesWord(c), nom = "References clients - " + ((c.societe || {}).raison_sociale || "societe").replace(/[\\/:*?"<>|]/g, "-") + ".docx";
       context.res = { status: 200, isRaw: true, body: buf, headers: { "Content-Type": MIME.docx, "Content-Disposition": "attachment; filename*=UTF-8''" + encodeURIComponent(nom), "Cache-Control": "no-store" } };
       return true;
     }

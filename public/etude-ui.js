@@ -405,6 +405,7 @@
     opts = opts || {};
     return '<div class="et-btns" style="margin-bottom:10px"><button class="et-btn pri" data-' + cle + '-ajouter="1">' + (cle === 'ref' ? 'Ajouter une référence' : 'Ajouter une certification') + '</button>' +
       (cle === 'ref' && opts.analyse_ia ? '<button class="et-btn pri" data-ref-scanner="1">Scanner des attestations (lecture par l\'IA)</button>' : '') +
+      (cle === 'ref' ? '<button class="et-btn" data-telecharger-url="/api/references-tableau">Tableau des références (Word)</button>' : '') +
       '<button class="et-btn" data-' + cle + '-importer="1">Importer un tableau (Excel ou CSV)</button>' + (cle === 'cert' ? '<button class="et-btn" data-telecharger-url="/api/moyens-techniques">Moyens humains et techniques (Word)</button>' : '') +
       '<input class="fc" type="search" data-filtre-lignes="1" placeholder="Filtrer les lignes affichées" aria-label="Filtrer" style="max-width:320px;font-size:14px"></div>';
   }
@@ -419,7 +420,7 @@
   function htmlReferences(refs, coffre, maintenant, opts) {
     opts = opts || {};
     var actives = (refs || []).filter(function (r) { return !r.archive; });
-    actives.sort(function (a, b) { return ((b.annee || 0) - (a.annee || 0)) || String(a.client || '').localeCompare(String(b.client || '')); });
+    actives = M.trierReferencesRecentes(actives); /* de la plus récente à la plus ancienne (DG 03/12/2026) */
     var nbAtt = 0, aConfirmer = actives.filter(function (r) { return r.a_confirmer; }).length;
     var rows = actives.map(function (r) {
       var a = M.attestationDe(coffre, r.marche_ref, r.attestation_coffre_id || null); if (a.coffreId) nbAtt++;

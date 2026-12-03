@@ -25,7 +25,8 @@
   note « Moyens humains et techniques » `SO.moyensHumainsTechniques` pour TOUTE offre : `GET /api/moyens-techniques` (bouton page Certifications) ou pièce d'AO `moyens_humains_techniques` ;
   présentation, domaines, partenariats, certifications publiées, références = `api/etude/societe-presentation.js` relu sur www.neurones.ma le 03/12/2026, à mettre à jour là seulement ;
   scan des attestations : `POST /api/references { action: scanner }` UN fichier PDF/JPEG/PNG → `scannerAttestation` : dépôt dans le coffre (attestation_reference) + lecture par `api/etude/reference-ia.js`
-  (appel séparé, jamais avec l'étude) + fiche source « scan » `a_confirmer` rattachée par `attestation_coffre_id` ; rien d'inventé (« À CONFIRMER : non lu ») ; `action: confirmer`), `etude-bordereau-xlsx`, `etude-pieces`, `etude-liste` (page « Études d'AO » :
+  (appel séparé, jamais avec l'étude) + fiche source « scan » `a_confirmer` rattachée par `attestation_coffre_id` ; rien d'inventé (« À CONFIRMER : non lu ») ; `action: confirmer` ;
+  tableau des références `GET /api/references-tableau` (Word, `trierReferencesRecentes` : fin > début > année, du plus récent au plus ancien, même ordre à l'écran et dans la note)), `etude-bordereau-xlsx`, `etude-pieces`, `etude-liste` (page « Études d'AO » :
   `GET /api/etudes` sans veilleId = une ligne par AO, dernière version, `listeEtudes` ; nav sous la veille ; e2e dans `etude-ecran.spec.js`), `etude-plafonds`,
   `etude-charte-word` (DG 02/12 : pièces Word à la présentation des mémoires techniques Neurones — page de garde avec logo, titres bleu foncé numérotés,
   tableaux à en-tête bleu et lignes alternées, « [à compléter] » sur fond jaune, en-tête/pied, sources du dossier en « Note de relecture interne » finale ;

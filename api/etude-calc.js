@@ -739,6 +739,26 @@
     return { ok: true };
   }
 
+  /* ---------- Tableau des références, de la plus récente à la plus ancienne (DG 03/12/2026) ----------
+   * Date de référence d'une fiche : fin (réception) > début > année seule. Sans aucune date : en fin de tableau, nommée « date non renseignée ». */
+  function dateReference(r) {
+    if (!r) return null;
+    if (r.date_fin) return r.date_fin;
+    if (r.date_debut) return r.date_debut;
+    if (r.annee) return String(r.annee) + '-00-00';
+    return null;
+  }
+  function trierReferencesRecentes(refs) {
+    var out = (refs || []).filter(function (r) { return r && !r.archive; });
+    out.sort(function (a, b) {
+      var da = dateReference(a), db = dateReference(b);
+      if (da && db && da !== db) return da < db ? 1 : -1;
+      if (!!da !== !!db) return da ? -1 : 1;
+      return String(a.client || '').localeCompare(String(b.client || ''));
+    });
+    return out;
+  }
+
   /* ---------- Références pour un AO : toutes celles de la société, triées par proximité avec l'objet ---------- */
   function attestationDe(coffre, marcheRef, coffreId) {
     var cible = sansAccents(marcheRef || ''), i, d;
@@ -1180,7 +1200,7 @@
     REFERENCE_CHAMPS: REFERENCE_CHAMPS, CERTIFICATION_CHAMPS: CERTIFICATION_CHAMPS, SCHEMA_REFERENCES: SCHEMA_REFERENCES, SCHEMA_CERTIFICATIONS: SCHEMA_CERTIFICATIONS, libelleChampFiche: libelleChampFiche,
     normaliserChamp: normaliserChamp, normaliserReference: normaliserReference, normaliserCertification: normaliserCertification, creerFiche: creerFiche, modifierFiche: modifierFiche,
     annulerFiche: annulerDocCoffre, retablirFiche: retablirDocCoffre, lireTableauImport: lireTableauImport, lireCsv: lireCsv, attestationDe: attestationDe, proposerReferences: proposerReferences,
-    lireReponseReference: lireReponseReference, ficheDepuisLecture: ficheDepuisLecture, confirmerFiche: confirmerFiche, A_CONFIRMER_REF: A_CONFIRMER_REF,
+    lireReponseReference: lireReponseReference, ficheDepuisLecture: ficheDepuisLecture, confirmerFiche: confirmerFiche, A_CONFIRMER_REF: A_CONFIRMER_REF, dateReference: dateReference, trierReferencesRecentes: trierReferencesRecentes,
     etatCertification: etatCertification, libelleCertification: libelleCertification, certificationsDe: certificationsDe, alertesCertifications: alertesCertifications, grouperCertifications: grouperCertifications, personnelActif: personnelActif, CATEGORIES_EFFECTIF: CATEGORIES_EFFECTIF, categorieEffectif: categorieEffectif, effectifParCategorie: effectifParCategorie,
     originePiece: originePiece, ligneDossier: ligneDossier, compteursDossier: compteursDossier,
     lireBordereauFeuilles: lireBordereauFeuilles, choisirFeuilles: choisirFeuilles, chercherPA: chercherPA, prixVente: prixVente, totauxBordereau: totauxBordereau,

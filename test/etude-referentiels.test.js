@@ -276,3 +276,25 @@ var chaine = Promise.all(tests).then(function () { return appeler('references', 
     CL.client = clientAvant;
   }).catch(function (e) { check('scan : chaîne sans exception', false, e && e.stack); CL.client = clientAvant; }));
 })();
+/* Tableau des références, de la plus récente à la plus ancienne (DG 03/12/2026). */
+(function () {
+  console.log('\n=== Tableau des références : ordre et pièce Word ===');
+  var refs = [{ id: 'a', client: 'A', objet: 'o', annee: 2020 }, { id: 'b', client: 'B', objet: 'o', date_fin: '2024-03-01' }, { id: 'c', client: 'C', objet: 'o', date_debut: '2024-06-01' }, { id: 'd', client: 'D', objet: 'o' }, { id: 'e', client: 'E', objet: 'o', annee: 2024, archive: true }, { id: 'f', client: 'F', objet: 'o', annee: 2024 }];
+  var t = M.trierReferencesRecentes(refs).map(function (r) { return r.id; }).join('');
+  check('ordre : début 2024-06 (C), fin 2024-03 (B), année 2024 seule (F) après les dates de 2024, 2020 (A), sans date (D) en dernier, annulée exclue', t === 'cbfad', t);
+  var SOp = require('../api/etude/sorties.js');
+  (global.__suites = global.__suites || []).push(SOp.tableauReferencesWord({ societe: { raison_sociale: 'Société fictive', ville: 'Casablanca' }, references: refs.concat([{ id: 'g', client: 'G', objet: 'scan', annee: 2025, a_confirmer: true, marche_ref: '9/2025', attestation_coffre_id: 'cx', montant: 500000, domaine: 'réseau' }]), coffre: [{ id: 'cx', type: 'attestation_reference', marche_ref: '9/2025', versions: [{ v: 1, date_validite: null }] }] }).then(function (buf) {
+    var fflate = require('../api/node_modules/fflate');
+    var z = fflate.unzipSync(new Uint8Array(buf), { filter: function (f) { return f.name === 'word/document.xml'; } });
+    var txt = Buffer.from(z['word/document.xml']).toString('utf8').replace(/<\/w:p>/g, '\n').replace(/<[^>]+>/g, '').replace(/&apos;/g, "'");
+    check('Word : 6 références, de 2025 à 2020, la fiche à confirmer nommée, attestation « dans le coffre », montant formaté, G avant C avant B', /6 références, de 2025 à 2020/.test(txt) && /G \(à confirmer\)/.test(txt) && /dans le coffre/.test(txt) && /500.000,00 DH/.test(txt) && txt.indexOf('G (à confirmer)') < txt.indexOf('\nC\n') && txt.indexOf('\nC\n') < txt.indexOf('\nB\n'), txt.slice(txt.indexOf('1. Références'), txt.indexOf('1. Références') + 300));
+    check('Word générique : pas d\'AO sur la page de garde, répartition par domaine', !/APPEL D'OFFRES/.test(txt) && /Répartition par domaine/.test(txt) && /réseau\s+1/.test(txt.replace(/\n+/g, ' ')));
+    return SOp.tableauReferencesWord({ societe: {}, references: [] });
+  }).then(function (buf) {
+    var fflate = require('../api/node_modules/fflate');
+    var z = fflate.unzipSync(new Uint8Array(buf), { filter: function (f) { return f.name === 'word/document.xml'; } });
+    check('Word sans référence : phrase explicite, aucun tableau vide', /Aucune référence enregistrée/.test(Buffer.from(z['word/document.xml']).toString('utf8')));
+    var fs = require('fs'), path = require('path');
+    check('route references-tableau déclarée', /"referencesTableau"/.test(fs.readFileSync(path.join(__dirname, '..', 'api', 'index.js'), 'utf8')) && JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'api', 'referencesTableau', 'function.json'), 'utf8')).bindings[0].route === 'references-tableau');
+  }).catch(function (e) { check('tableau des références : sans exception', false, e && e.stack); }));
+})();
