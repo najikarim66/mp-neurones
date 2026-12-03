@@ -476,11 +476,19 @@ async function moyensHumainsTechniques(ctx) {
   enfants.push(p("3.3 Moyens logistiques", { heading: HeadingLevel.HEADING_2 }));
   enfants.push(p(SOCIETE.chiffres.vehicules + " véhicules d'intervention, deux sites (siège à Casablanca, agence à Rabat) et " + SOCIETE.locaux_m2 + " m² de locaux (bureaux, laboratoire, stock) permettent d'intervenir sur l'ensemble du territoire.", {}));
   /* 4. Références */
-  enfants.push(p("4. Principales références", { heading: HeadingLevel.HEADING_1 }));
+  enfants.push(p("4. Références", { heading: HeadingLevel.HEADING_1 }));
+  // Le tableau des références (référentiel MP, de la plus récente à la plus ancienne) d'abord, puis les clients cités sur le site (DG 03/12/2026).
+  const refsTri = MPEtude.trierReferencesRecentes(ctx.references || []);
+  if (refsTri.length) {
+    const nbC = refsTri.filter((r) => r.a_confirmer).length;
+    enfants.push(p("4.1 Marchés et prestations réalisés", { heading: HeadingLevel.HEADING_2 }));
+    enfants.push(p(refsTri.length + " référence" + (refsTri.length > 1 ? "s" : "") + (G ? " enregistrée" + (refsTri.length > 1 ? "s" : "") + " dans MP" : " présentée" + (refsTri.length > 1 ? "s" : "") + " pour ce marché") + ", de la plus récente à la plus ancienne ; les attestations de bonne exécution du coffre sont jointes sur demande." + (nbC ? " " + nbC + " fiche" + (nbC > 1 ? "s" : "") + " lue" + (nbC > 1 ? "s" : "") + " par l'IA reste" + (nbC > 1 ? "nt" : "") + " à confirmer (nommée" + (nbC > 1 ? "s" : "") + ")." : ""), {}));
+    enfants.push(tableau(["Réception", "Client", "Objet", "Marché n°", "Montant TTC", "Attestation"], refsTri.map((r) => ligneReference(r, ctx.coffre)), [1200, 1900, 3200, 1200, 1300, 838]));
+  }
+  enfants.push(p((refsTri.length ? "4.2 " : "") + "Principaux clients", { heading: refsTri.length ? HeadingLevel.HEADING_2 : HeadingLevel.HEADING_2 }));
   enfants.push(p("Plus de trente ans d'activité auprès de l'État, des institutions, des établissements de santé et des grandes entreprises privées. Principaux clients (" + SOCIETE.source + ", secteur privé complété par la direction le 03/12/2026) :", {}));
   enfants.push(tableau(["Secteur", "Clients"], SOCIETE.references.map((r) => [r.secteur, r.clients.join(" · ")]), [2600, 7038], { cle: true }));
   enfants.push(p("Exemple de réalisation : " + SOCIETE.etude_de_cas.titre + " — " + SOCIETE.etude_de_cas.chiffres.join(", ") + " (" + SOCIETE.etude_de_cas.domaines + ").", {}));
-  if (ctx.references && ctx.references.length) { enfants.push(p("Références enregistrées dans MP, de la plus récente à la plus ancienne :", {})); enfants.push(tableau(["Réception", "Client", "Objet", "Marché n°", "Montant TTC", "Attestation"], MPEtude.trierReferencesRecentes(ctx.references).map((r) => ligneReference(r, ctx.coffre)), [1200, 1900, 3200, 1200, 1300, 838])); }
   /* 5. Engagement / contact */
   if (!G) {
     enfants.push(p("5. Engagement", { heading: HeadingLevel.HEADING_1 }));
