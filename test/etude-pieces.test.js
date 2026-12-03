@@ -41,7 +41,7 @@ var gens = [
   ['memoireWord', /Présentation de l'entreprise/],
   ['moyensMateriels', /Perforateur/],
   ['moyensHumains', /Personne fictive/],
-  ['moyensHumainsTechniques', /Moyens matériels et techniques/],
+  ['moyensHumainsTechniques', /Moyens techniques/],
   ['conformiteWord', /Conforme/],
   ['bordereauReferencesWord', /une ligne par prix \(3 lignes\)/],
   ['referencesWord', /PROPOSITION non validée/],
@@ -57,7 +57,7 @@ var i = 0;
     check(g[0] + ' : Word valide', !!t);
     check(g[0] + ' : contient ' + g[1], t && g[1].test(t), t && t.slice(0, 200));
     if (g[0] === 'conformiteWord') check('conformité : jamais « par équivalence »', !/quivalence/i.test(t) && (t.match(/Conforme/g) || []).length >= 2);
-    if (g[0] === 'moyensHumainsTechniques') check('moyens humains et techniques : présentation, effectif par fonction (Technicien 2), personnel affecté avec CCNA, outillage, engagement, mentions à compléter', /Présentation du soumissionnaire/.test(t) && /Technicien\s+2\s/.test(t) && /Personne fictive/.test(t) && /CCNA \(Cisco\)/.test(t) && /Perforateur/.test(t) && /Engagement/.test(t) && /\[à compléter/.test(t), t && t.slice(0, 300));
+    if (g[0] === 'moyensHumainsTechniques') check('moyens humains et techniques : présentation, effectif par fonction (Technicien 2), personnel affecté avec CCNA, outillage, engagement, mentions à compléter', /L'entreprise/.test(t) && /Premier Partner/.test(t) && /Technicien\s+2\s/.test(t) && /Personne fictive/.test(t) && /CCNA \(Cisco\)/.test(t) && /Perforateur/.test(t) && /Engagement/.test(t) && /\[à compléter/.test(t), t && t.slice(0, 300));
     if (g[0] === 'acteEngagement') check('acte : montant TTC en chiffres', t.indexOf(M.montantFR(totaux.ttc)) >= 0 && /article\(s\) sans PA connu/.test(t), M.montantFR(totaux.ttc));
     if (g[0] === 'conformiteWord') check('conformité : standard et option distingués', /Standard/.test(t) && /Option à prévoir/.test(t));
     suivant();
@@ -80,3 +80,15 @@ function fin2() {
     fin();
   }).catch(function (e) { check('Gantt et zip générés', false, e.stack); fin(); });
 }
+/* Version générique (toute offre, sans AO) : page de garde d'entreprise, effectif publié à défaut de RH, certifications publiées à défaut du référentiel, rien à compléter. */
+var socComplete = { raison_sociale: 'Société fictive', forme_juridique: 'SARL', capital_social: '5 000 000 DH', adresse: '1 rue fictive', ville: 'Casablanca', rc: '000', ville_rc: 'Casablanca', ice: '000000000000000', if: '0', patente: '0', cnss: '0', rib: '000', banque: 'Banque' };
+SO.moyensHumainsTechniques({ generique: true, societe: socComplete, effectif: [], outillage: ctx.outillage, certifications: [] }).then(function (buf) {
+  var t = texteDocx(buf);
+  check('générique : ni « ROYAUME DU MAROC » ni maître d\'ouvrage ni engagement signé, section Contact', !/ROYAUME|APPEL D'OFFRES|Soumissionnaire|\[à signer\]/.test(t) && /5\. Contact/.test(t));
+  check('générique : présentation du site (1992), domaines, partenariats, certifications publiées, références, laboratoire', /1992/.test(t) && /Bâtiment intelligent/.test(t) && /Premier Partner/.test(t) && /certifications publiées/.test(t) && /CCNP Enterprise/.test(t) && /ONCF/.test(t) && /OTDR/.test(t));
+  check('générique : effectif publié (81) quand RH n\'est pas lu ; aucune mention « à compléter »', /81 collaborateurs/.test(t) && !/\[à compléter/.test(t));
+  return SO.moyensHumainsTechniques({ generique: true, societe: ctx.societe, effectif: [{ poste: 'X' }], outillage: [], certifications: [{ personne_nom: 'A', intitule: 'CCNA', organisme: 'Cisco' }, { personne_nom: 'B', intitule: 'CCNA', organisme: 'Cisco' }, { personne_nom: 'C', intitule: 'Vieux', archive: true }] });
+}).then(function (buf) {
+  var t = texteDocx(buf);
+  check('générique : le référentiel rempli remplace la liste publiée (CCNA : 2 collaborateurs, annulée exclue), outillage vide nommé', /référentiel des certifications/.test(t) && /CCNA \(Cisco\)\s*Cisco\s*2 collaborateurs/.test(t.replace(/\n/g, ' ')) && !/Vieux/.test(t) && /aucun équipement lu/.test(t));
+}).catch(function (e) { check('générique : génération sans exception', false, e.message); });

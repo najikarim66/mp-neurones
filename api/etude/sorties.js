@@ -8,6 +8,7 @@ const docx = require("docx");
 const { PDFDocument, StandardFonts, rgb } = require("pdf-lib");
 const { zipSync, strToU8 } = require("fflate");
 const MPEtude = require("../etude-calc.js");
+const SOCIETE = require("./societe-presentation.js");
 
 const { Document, Packer, Paragraph, TextRun, Table, TableRow, TableCell, WidthType, AlignmentType, HeadingLevel,
   BorderStyle, ShadingType, Footer, Header, PageNumber, LevelFormat, ImageRun, PageBreak, TableOfContents, TabStopType } = docx;
@@ -208,6 +209,20 @@ function pageDeGarde(titre, sousTitre, ctx) {
   const s = ctx.societe || {};
   const l = logoRun(96);
   const out = [];
+  if (ctx.generique) {
+    /* Document d'entreprise (toute offre, AO ou non) : pas de maître d'ouvrage ni de numéro d'AO, pas de bandeau brouillon. */
+    out.push(new Paragraph({ alignment: AlignmentType.CENTER, spacing: { before: 1200, after: 240 }, children: l ? [logoRun(140)] : [run((s.raison_sociale || SOCIETE.nom).toUpperCase(), { bold: true, size: 36, color: C.bleu })] }));
+    out.push(p((s.raison_sociale || SOCIETE.nom).toUpperCase(), { center: true, bold: true, size: 30, color: C.bleu, after: 60, brut: true }));
+    out.push(p(SOCIETE.accroche, { center: true, italic: true, size: 22, color: C.gris, after: 900, brut: true }));
+    out.push(new Paragraph({ alignment: AlignmentType.CENTER, spacing: { before: 200, after: 60 }, border: { top: { style: BorderStyle.SINGLE, size: 12, color: C.bleu, space: 10 } }, children: [run(titre, { bold: true, size: 44, color: C.bleu, majuscules: true })] }));
+    out.push(new Paragraph({ alignment: AlignmentType.CENTER, spacing: { after: 900 }, border: { bottom: { style: BorderStyle.SINGLE, size: 12, color: C.bleu, space: 10 } }, children: [run(sousTitre || "", { size: 24, color: C.gris })] }));
+    out.push(tableau(null, identite(s).filter((x) => !/^(RIB)$/.test(x[0])), [3000, 6638], { cle: true }));
+    out.push(vide(300));
+    if (ctx.destinataire) out.push(p("Document établi à l'attention de : " + ctx.destinataire, { center: true, size: 22, after: 60, brut: true }));
+    out.push(p("Édition du " + jourFR(), { center: true, size: 20, color: C.gris, after: 0, brut: true }));
+    out.push(sautDePage());
+    return out;
+  }
   out.push(new Paragraph({ alignment: AlignmentType.CENTER, spacing: { after: 240 }, children: l ? [l] : [run((s.raison_sociale || "NEURONES TECHNOLOGIES").toUpperCase(), { bold: true, size: 32, color: C.bleu })] }));
   out.push(p("ROYAUME DU MAROC", { center: true, bold: true, size: 30, after: 60, brut: true }));
   out.push(p(String(ctx.moa || "Maître d'ouvrage non renseigné").toUpperCase(), { center: true, bold: true, size: 26, after: 480, brut: true }));
@@ -266,11 +281,11 @@ async function documentWord(titre, enfants, ctx, o) {
     border: { top: { style: BorderStyle.SINGLE, size: 6, color: C.bord, space: 4 } }, spacing: { before: 0, after: 0 },
     children: [run(s.raison_sociale || "NEURONES TECHNOLOGIES", { size: 18, color: C.gris }), run("\tPage ", { size: 18, color: C.gris }),
       new TextRun({ children: [PageNumber.CURRENT], size: 18, font: POLICE, color: C.gris }), run(" / ", { size: 18, color: C.gris }),
-      new TextRun({ children: [PageNumber.TOTAL_PAGES], size: 18, font: POLICE, color: C.gris }), run("\tAO " + ref, { size: 18, color: C.gris })] })] });
+      new TextRun({ children: [PageNumber.TOTAL_PAGES], size: 18, font: POLICE, color: C.gris }), run(ctx.generique ? "\tÉdition du " + jourFR() : "\tAO " + ref, { size: 18, color: C.gris })] })] });
   const tete = new Header({ children: [new Paragraph({ border: { bottom: { style: BorderStyle.SINGLE, size: 6, color: C.bleu, space: 4 } }, spacing: { after: 0 },
-    children: [run(titre + " — Appel d'offres n° " + ref + " — " + (ctx.moa || "maître d'ouvrage non renseigné"), { size: 18, color: C.gris })] })] });
+    children: [run(ctx.generique ? (s.raison_sociale || SOCIETE.nom) + " — " + titre : titre + " — Appel d'offres n° " + ref + " — " + (ctx.moa || "maître d'ouvrage non renseigné"), { size: 18, color: C.gris })] })] });
   const d = new Document({
-    creator: "MP Manager", title: titre + " — AO " + ref, description: ctx.objet || "",
+    creator: "MP Manager", title: ctx.generique ? titre + " — " + (s.raison_sociale || SOCIETE.nom) : titre + " — AO " + ref, description: ctx.objet || "",
     features: { updateFields: !!o.sommaire },
     styles: {
       default: { document: { run: { font: POLICE, size: 22 }, paragraph: { spacing: { after: 120, line: 276 } } },
@@ -376,10 +391,11 @@ async function moyensHumains(ctx) {
     choix.length ? tableau(["Nom", "Fonction", "Certifications techniques"], choix.map((x) => [x.nom, x.poste || "non renseignée", certificationsTexte(x.certifications)]), [2800, 2400, 4438]) : p("Aucun nom retenu.", {})
   ], ctx, { sousTitre: "Encadrement et personnel affectés au marché" });
 }
-/* Note sur les moyens humains et techniques (demande du DG 03/12/2026) : UNE pièce remise dans les AO.
- * 1. présentation du soumissionnaire (identité ERP, effectif RH) ; 2. moyens humains (effectif par fonction, personnel affecté avec ses certifications,
- * organisation) ; 3. certifications techniques du personnel affecté ; 4. moyens matériels (outillage ERP par catégorie, appareils de mesure, logistique) ;
- * 5. engagement. Tout ce qui n'est pas dans MP, RH ou l'ERP ressort « [à compléter] ». */
+/* Note « Moyens humains et techniques » (demande du DG 03/12/2026) : UNE pièce, utilisable pour TOUTE offre (AO public, consultation
+ * privée, dossier de présentation). Sources, toutes nommées : identité et outillage = ERP ; effectif = RH (lecture seule, nom et fonction) ;
+ * présentation, domaines, partenariats, laboratoire, références = site public (api/etude/societe-presentation.js, daté) ; certifications =
+ * référentiel MP s'il est renseigné, sinon celles publiées. Mode AO (ctx.ref) : page de garde d'AO, personnel affecté, engagement signé.
+ * Mode générique (ctx.generique) : page de garde d'entreprise, effectif complet, pas de bandeau brouillon. */
 function parCategorie(outils) {
   const g = {}; const ordre = [];
   for (const o of outils || []) { const k = o.categorie || "Autre matériel"; if (!g[k]) { g[k] = []; ordre.push(k); } g[k].push(o); }
@@ -391,44 +407,86 @@ function effectifParFonction(effectif) {
   for (const p of effectif || []) { const k = (p.poste || "fonction non renseignée").trim(); g[k] = (g[k] || 0) + 1; }
   return Object.keys(g).sort((a, b) => g[b] - g[a] || a.localeCompare(b, "fr")).map((k) => [k, String(g[k])]);
 }
+/* Certifications à présenter : le référentiel MP (fiches actives, regroupées par intitulé avec le nombre de titulaires) s'il contient
+ * quelque chose, sinon la liste publiée sur le site. Renvoie { lignes: [[certification, organisme, titulaires]], source }. */
+function certificationsPresentees(certs) {
+  const actives = (certs || []).filter((c) => c && !c.archive);
+  if (actives.length) {
+    const g = {};
+    for (const c of actives) { const k = MPEtude.libelleCertification(c); if (!g[k]) g[k] = { organisme: c.organisme || "—", noms: [] }; if (c.personne_nom && g[k].noms.indexOf(c.personne_nom) < 0) g[k].noms.push(c.personne_nom); }
+    return { source: "référentiel des certifications des salariés (MP)", lignes: Object.keys(g).sort((a, b) => a.localeCompare(b, "fr")).map((k) => [k, g[k].organisme, g[k].noms.length + " collaborateur" + (g[k].noms.length > 1 ? "s" : "")]) };
+  }
+  return { source: "certifications publiées (" + SOCIETE.source + ")", lignes: SOCIETE.certifications.map((c) => [c.intitule + " — " + c.domaine, c.organisme, c.n + " collaborateur" + (c.n > 1 ? "s" : "")]) };
+}
 async function moyensHumainsTechniques(ctx) {
-  const s = ctx.societe || {}, soc = s.raison_sociale || "[à compléter : raison sociale]";
+  const s = ctx.societe || {}, soc = s.raison_sociale || SOCIETE.nom, G = !!ctx.generique;
   const affectes = ctx.personnel || [], effectif = ctx.effectif || [], outils = ctx.outillage || [];
-  const certs = []; affectes.forEach((p) => (p.certifications || []).forEach((c) => certs.push([MPEtude.libelleCertification(c), c.organisme || "non renseigné", p.nom, c.numero || "non renseigné", c.etat ? c.etat.libelle : (c.date_validite ? "valide jusqu'au " + MPEtude.dateFR(c.date_validite) : "sans date de fin de validité")])));
   const enfants = [];
-  enfants.push(p("1. Présentation du soumissionnaire", { heading: HeadingLevel.HEADING_1 }));
-  enfants.push(p(soc + (s.forme_juridique ? " (" + s.forme_juridique + ")" : "") + " est une entreprise marocaine spécialisée dans les réseaux informatiques et télécoms, le câblage structuré, la sécurité électronique et les infrastructures numériques. Elle présente ci-dessous les moyens humains et techniques qu'elle mobilise pour l'appel d'offres n° " + (ctx.ref || "[réf]") + " ayant pour objet : " + (ctx.objet || "[objet]") + ".", {}));
-  enfants.push(p("[à compléter : date de création, chiffres clés, principaux domaines d'intervention si le RC les demande]", {}));
-  enfants.push(p("1.1 Identification", { heading: HeadingLevel.HEADING_2 }));
+  /* 1. L'entreprise */
+  enfants.push(p("1. L'entreprise", { heading: HeadingLevel.HEADING_1 }));
+  enfants.push(p("1.1 Présentation", { heading: HeadingLevel.HEADING_2 }));
+  SOCIETE.presentation.forEach((t) => enfants.push(p(t, {})));
+  if (!G) enfants.push(p(soc + " présente ci-dessous les moyens humains et techniques qu'elle mobilise pour l'appel d'offres n° " + (ctx.ref || "[réf]") + " ayant pour objet : " + (ctx.objet || "[objet]") + ".", {}));
+  enfants.push(p("« " + SOCIETE.citation + " »", { italic: true, center: true, color: C.gris }));
+  enfants.push(p("1.2 Identification", { heading: HeadingLevel.HEADING_2 }));
   enfants.push(tableau(null, identite(s), [3000, 6638], { cle: true }));
+  enfants.push(p("1.3 Implantations", { heading: HeadingLevel.HEADING_2 }));
+  enfants.push(tableau(["Site", "Adresse", "Téléphone"], SOCIETE.sites.map((x) => [x.nom + " — " + x.ville, x.adresse, x.tel]), [2200, 5000, 2438]));
+  enfants.push(p(SOCIETE.chiffres.sites + " sites, " + SOCIETE.locaux_m2 + " m² de locaux, " + SOCIETE.chiffres.vehicules + " véhicules d'intervention. Courriel : " + SOCIETE.email + ".", {}));
+  enfants.push(p("1.4 Domaines d'expertise", { heading: HeadingLevel.HEADING_2 }));
+  enfants.push(p(SOCIETE.domaines.length + " domaines couverts en conception, réalisation et maintenance :", {}));
+  enfants.push(tableau(["Domaine", "Prestations"], SOCIETE.domaines.map((d) => [d.nom + "\n" + d.accroche, d.prestations.join("\n")]), [2800, 6838], { cle: true }));
+  /* 2. Moyens humains */
   enfants.push(p("2. Moyens humains", { heading: HeadingLevel.HEADING_1 }));
-  enfants.push(p("2.1 Effectif global", { heading: HeadingLevel.HEADING_2 }));
-  if (effectif.length) { enfants.push(p("Effectif actif de " + soc + " à la date du " + jourFR() + " (source : RH, lecture seule) : " + effectif.length + " personne" + (effectif.length > 1 ? "s" : "") + ".", {})); enfants.push(tableau(["Fonction", "Effectif"], effectifParFonction(effectif), [7000, 2638])); }
-  else enfants.push(p("[à compléter : effectif global par fonction — le personnel RH n'a pas été lu]", {}));
-  enfants.push(p("2.2 Personnel affecté au marché", { heading: HeadingLevel.HEADING_2 }));
-  enfants.push(p(ctx.personnelValide ? "Équipe choisie et validée dans MP pour ce marché. Les certifications sont celles enregistrées dans le référentiel des certifications des salariés, avec leur état à la date de dépôt." : "PROPOSITION non validée : les noms se choisissent dans l'onglet Dossier (« Choisir les noms »).", { bold: !ctx.personnelValide, color: ctx.personnelValide ? undefined : C.rouge }));
-  enfants.push(affectes.length ? tableau(["Nom", "Fonction", "Certifications techniques"], affectes.map((x) => [x.nom, x.poste || "non renseignée", certificationsTexte(x.certifications)]), [2800, 2400, 4438]) : p("[à compléter : aucun nom retenu]", {}));
-  enfants.push(p("2.3 Organisation de l'équipe", { heading: HeadingLevel.HEADING_2 }));
-  enfants.push(p("Le chef de projet est l'interlocuteur unique du maître d'ouvrage ; il planifie, coordonne les équipes et les sous-traitants éventuels, et rend compte de l'avancement. Le chef de chantier dirige l'exécution sur site et veille au respect des règles de sécurité. Les techniciens réalisent les travaux et les essais ; le personnel de direction et le service administratif assurent le suivi contractuel et la facturation.", {}));
-  enfants.push(p("[à compléter : nom du chef de projet et du chef de chantier, taux d'affectation, CV joints en annexe si le RC les exige]", {}));
-  enfants.push(p("3. Certifications techniques du personnel affecté", { heading: HeadingLevel.HEADING_1 }));
-  if (certs.length) enfants.push(tableau(["Certification", "Organisme", "Titulaire", "Numéro", "Validité"], certs, [2600, 1700, 2100, 1600, 1638]));
-  else enfants.push(p(affectes.length ? "Aucune certification enregistrée dans MP pour le personnel affecté : les saisir dans « Certifications des salariés » (menu de gauche) pour qu'elles figurent ici et que les certificats soient joints au dossier." : "Les certifications s'affichent ici une fois les noms choisis.", { note: true }));
-  enfants.push(p("Les certificats correspondants, encore valides à la date de dépôt, sont joints au dossier de réponse.", {}));
-  enfants.push(p("4. Moyens matériels et techniques", { heading: HeadingLevel.HEADING_1 }));
-  enfants.push(p("4.1 Matériel et outillage", { heading: HeadingLevel.HEADING_2 }));
+  enfants.push(p("2.1 Effectif", { heading: HeadingLevel.HEADING_2 }));
+  if (effectif.length) {
+    enfants.push(p("Effectif en activité au " + jourFR() + " (registre du personnel, RH) : " + effectif.length + " collaborateur" + (effectif.length > 1 ? "s" : "") + ", répartis par fonction comme suit.", {}));
+    enfants.push(tableau(["Fonction", "Effectif"], effectifParFonction(effectif), [7000, 2638]));
+  } else {
+    enfants.push(p("Effectif publié : " + SOCIETE.chiffres.collaborateurs + " collaborateurs (" + SOCIETE.source + ").", {}));
+    enfants.push(tableau(["Catégorie", "Effectif"], SOCIETE.effectif_structure.map((x) => [x.categorie, String(x.n)]), [7000, 2638]));
+  }
+  enfants.push(p("2.2 Organisation", { heading: HeadingLevel.HEADING_2 }));
+  enfants.push(p("L'entreprise s'organise en quatre catégories : les ingénieurs (direction technique, conception, chefs de projet), les techniciens spécialisés par domaine (exécution, essais, mise en service), le personnel de maintenance (contrats de maintenance et support) et le personnel administratif (achats, logistique, suivi contractuel et facturation). Structure publiée : " + SOCIETE.effectif_structure.map((x) => x.n + " " + x.categorie.toLowerCase()).join(", ") + ".", {}));
+  enfants.push(p("Sur chaque affaire, un chef de projet est l'interlocuteur unique du client : il planifie, coordonne les équipes et les sous-traitants éventuels et rend compte de l'avancement ; un chef de chantier dirige l'exécution sur site et veille au respect des règles de sécurité ; les techniciens réalisent les travaux, les essais et la recette.", {}));
+  if (!G) {
+    enfants.push(p("2.3 Personnel affecté au marché", { heading: HeadingLevel.HEADING_2 }));
+    enfants.push(p(ctx.personnelValide ? "Équipe choisie et validée dans MP pour ce marché, avec ses certifications (référentiel MP, état à la date de dépôt)." : "PROPOSITION non validée : les noms se choisissent dans l'onglet Dossier (« Choisir les noms »).", { bold: !ctx.personnelValide, color: ctx.personnelValide ? undefined : C.rouge }));
+    enfants.push(affectes.length ? tableau(["Nom", "Fonction", "Certifications techniques"], affectes.map((x) => [x.nom, x.poste || "non renseignée", certificationsTexte(x.certifications)]), [2800, 2400, 4438]) : p("[à compléter : aucun nom retenu]", {}));
+  }
+  const cp = certificationsPresentees(ctx.certifications);
+  enfants.push(p((G ? "2.3" : "2.4") + " Certifications et habilitations du personnel", { heading: HeadingLevel.HEADING_2 }));
+  enfants.push(p("Source : " + cp.source + ".", { size: 18, color: C.gris }));
+  enfants.push(tableau(["Certification ou habilitation", "Organisme", "Titulaires"], cp.lignes, [5200, 2400, 2038]));
+  enfants.push(p((G ? "2.4" : "2.5") + " Partenariats constructeurs", { heading: HeadingLevel.HEADING_2 }));
+  enfants.push(tableau(["Constructeur", "Statut", "Domaine"], SOCIETE.partenariats.map((x) => [x.marque, x.statut, x.domaine]), [2600, 3400, 3638], { cle: true }));
+  /* 3. Moyens techniques */
+  enfants.push(p("3. Moyens techniques", { heading: HeadingLevel.HEADING_1 }));
+  enfants.push(p("3.1 Matériel et outillage", { heading: HeadingLevel.HEADING_2 }));
   if (outils.length) {
-    enfants.push(p("Inventaire tiré de l'outillage de " + soc + " (ERP, lecture seule) le " + jourFR() + " : " + outils.length + " équipement" + (outils.length > 1 ? "s" : "") + ", hors matériel au rebut.", {}));
+    enfants.push(p("Inventaire de l'outillage en service au " + jourFR() + " (gestion du matériel, ERP) : " + outils.length + " équipement" + (outils.length > 1 ? "s" : "") + ", hors matériel réformé.", {}));
     for (const g of parCategorie(outils)) { enfants.push(p(g.categorie + " (" + g.outils.length + ")", { heading: HeadingLevel.HEADING_3 })); enfants.push(tableau(["Désignation", "Marque et modèle", "État"], g.outils.map((o) => [o.designation || "non renseignée", [o.marque, o.modele].filter(Boolean).join(" ") || "non renseignés", o.etat || "non renseigné"]), [4600, 3200, 1838])); }
-  } else enfants.push(p("[à compléter : liste du matériel — aucun outillage lu dans l'ERP]", {}));
-  enfants.push(p("4.2 Appareils de mesure, de test et de certification", { heading: HeadingLevel.HEADING_2 }));
-  enfants.push(p("[à compléter : certificateur de câblage cuivre et fibre, réflectomètre, analyseur de spectre WiFi, testeurs électriques, avec marque, modèle et date d'étalonnage, selon ce qu'exige le CPS]", {}));
-  enfants.push(p("4.3 Moyens logistiques", { heading: HeadingLevel.HEADING_2 }));
-  enfants.push(p("[à compléter : véhicules d'intervention, locaux et stock, outillage de levage et échafaudages, équipements de protection individuelle]", {}));
-  enfants.push(p("5. Engagement", { heading: HeadingLevel.HEADING_1 }));
-  enfants.push(p(soc + " s'engage à affecter au marché le personnel et le matériel décrits ci-dessus, à les maintenir pendant toute la durée d'exécution et à remplacer sans délai toute personne ou tout équipement indisponible par un équivalent de qualification ou de performance au moins égale, après information du maître d'ouvrage.", {}));
-  enfants.push(p("Fait à " + (s.ville || "[ville]") + ", le [date]   —   Signature et cachet : [à signer]", { bold: true, after: 240 }));
-  return documentWord("Moyens humains et techniques", enfants, ctx, { sousTitre: "Note sur les moyens humains et techniques affectés au marché", sommaire: true });
+  } else enfants.push(p("Inventaire de l'outillage : aucun équipement lu dans l'ERP à la date du " + jourFR() + ".", { color: C.rouge }));
+  enfants.push(p("3.2 Laboratoire et moyens de test", { heading: HeadingLevel.HEADING_2 }));
+  enfants.push(p("L'entreprise dispose d'un laboratoire de préparation et de maquettage : " + SOCIETE.laboratoire.join(", ") + ". Les installations de câblage sont certifiées à la livraison (cuivre et fibre), avec remise des rapports de mesure.", {}));
+  enfants.push(p("3.3 Moyens logistiques", { heading: HeadingLevel.HEADING_2 }));
+  enfants.push(p(SOCIETE.chiffres.vehicules + " véhicules d'intervention, deux sites (siège à Casablanca, agence à Rabat) et " + SOCIETE.locaux_m2 + " m² de locaux (bureaux, laboratoire, stock) permettent d'intervenir sur l'ensemble du territoire.", {}));
+  /* 4. Références */
+  enfants.push(p("4. Principales références", { heading: HeadingLevel.HEADING_1 }));
+  enfants.push(p("Plus de trente ans d'activité auprès de l'État, des institutions, des établissements de santé et des grandes entreprises. Clients cités (" + SOCIETE.source + ") :", {}));
+  enfants.push(tableau(["Secteur", "Clients"], SOCIETE.references.map((r) => [r.secteur, r.clients.join(" · ")]), [2600, 7038], { cle: true }));
+  enfants.push(p("Exemple de réalisation : " + SOCIETE.etude_de_cas.titre + " — " + SOCIETE.etude_de_cas.chiffres.join(", ") + " (" + SOCIETE.etude_de_cas.domaines + ").", {}));
+  if (ctx.references && ctx.references.length) enfants.push(tableau(["Client", "Objet", "Référence", "Année"], ctx.references.map((r) => [r.client || r.maitre_ouvrage || "non renseigné", r.objet || "", r.marche_ref || r.ref || "non renseignée", r.annee ? String(r.annee) : "non renseignée"]), [2400, 4400, 1400, 1438]));
+  /* 5. Engagement / contact */
+  if (!G) {
+    enfants.push(p("5. Engagement", { heading: HeadingLevel.HEADING_1 }));
+    enfants.push(p(soc + " s'engage à affecter au marché le personnel et le matériel décrits ci-dessus, à les maintenir pendant toute la durée d'exécution et à remplacer sans délai toute personne ou tout équipement indisponible par un équivalent de qualification ou de performance au moins égale, après information du maître d'ouvrage.", {}));
+    enfants.push(p("Fait à " + (s.ville || "[ville]") + ", le [date]   —   Signature et cachet : [à signer]", { bold: true, after: 240 }));
+  } else {
+    enfants.push(p("5. Contact", { heading: HeadingLevel.HEADING_1 }));
+    enfants.push(p(soc + " — " + SOCIETE.sites.map((x) => x.nom + " : " + x.adresse + ", tél. " + x.tel).join(" ; ") + ". Courriel : " + SOCIETE.email + ".", {}));
+  }
+  return documentWord("Moyens humains et techniques", enfants, ctx, { sousTitre: G ? "Présentation de l'entreprise, de ses équipes et de ses moyens" : "Note sur les moyens humains et techniques affectés au marché", sommaire: true });
 }
 async function conformiteWord(ctx) {
   const lignes = (ctx.conformite || []).map((c) => [c.num, c.designation || "", c.exigence, "Conforme", c.fourniture === "option" ? "Option à prévoir" : "Standard", c.article || MPEtude.A_VERIFIER]);
@@ -574,4 +632,4 @@ function zipDossier(ctx) {
 }
 
 module.exports = { documentWord, noteRelecture, CHARTE: C, bordereauXlsx, declarationHonneur, acteEngagement, memoireWord, moyensMateriels, moyensHumains, conformiteWord,
-  bordereauReferencesWord, referencesWord, lettreCaution, etudeWord, ganttPdf, phasesPlanning, zipDossier, identite, COL, moyensHumainsTechniques, parCategorie, effectifParFonction };
+  bordereauReferencesWord, referencesWord, lettreCaution, etudeWord, ganttPdf, phasesPlanning, zipDossier, identite, COL, moyensHumainsTechniques, parCategorie, effectifParFonction, certificationsPresentees, SOCIETE };

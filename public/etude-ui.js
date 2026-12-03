@@ -403,7 +403,7 @@
   function montantOuVide(n) { return n == null ? 'non renseigné' : e(M.montantFR(n)) + ' DH'; }
   function boutonsImport(cle) {
     return '<div class="et-btns" style="margin-bottom:10px"><button class="et-btn pri" data-' + cle + '-ajouter="1">' + (cle === 'ref' ? 'Ajouter une référence' : 'Ajouter une certification') + '</button>' +
-      '<button class="et-btn" data-' + cle + '-importer="1">Importer un tableau (Excel ou CSV)</button>' +
+      '<button class="et-btn" data-' + cle + '-importer="1">Importer un tableau (Excel ou CSV)</button>' + (cle === 'cert' ? '<button class="et-btn" data-telecharger-url="/api/moyens-techniques">Moyens humains et techniques (Word)</button>' : '') +
       '<input class="fc" type="search" data-filtre-lignes="1" placeholder="Filtrer les lignes affichées" aria-label="Filtrer" style="max-width:320px;font-size:14px"></div>';
   }
   function sectionAnnulees(fiches, cle, libelleDe) {
@@ -626,10 +626,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
       el.innerHTML = '<div class="info-box info-amber">Écran Étude : affichage impossible (' + window.esc(x.message) + ').</div>';
     }
   }
-  function telecharger(quoi) {
-    var c = E.data && E.data.courante; if (!c) return;
+  function telecharger(quoi, url) {
+    var c = E.data && E.data.courante; if (!c && !url) return;
     msg('Préparation du fichier…');
-    fetch('/api/etude-fichier?id=' + encodeURIComponent(c.id) + '&veilleId=' + encodeURIComponent(c.veilleId) + '&quoi=' + encodeURIComponent(quoi)).then(function (r) {
+    fetch(url || ('/api/etude-fichier?id=' + encodeURIComponent(c.id) + '&veilleId=' + encodeURIComponent(c.veilleId) + '&quoi=' + encodeURIComponent(quoi))).then(function (r) {
       if (!r.ok) return r.text().then(function (t) { throw new Error(t); });
       var cd = r.headers.get('Content-Disposition') || '', m = cd.match(/filename\*=UTF-8''([^;]+)/);
       var nom = m ? decodeURIComponent(m[1]) : quoi;
@@ -883,7 +883,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
 
   /* ---------- Délégation des clics ---------- */
   document.addEventListener('click', function (ev) {
-    var t = ev.target && ev.target.closest ? ev.target.closest('[data-src],[data-onglet],[data-action],[data-fichier],[data-valider],[data-coffre],[data-voir-coffre],[data-deposer],[data-nouvelle-version],[data-filtre-coffre],[data-modifier-coffre],[data-annuler-coffre],[data-annuler-version],[data-retablir-coffre],[data-lire-ia],[data-appliquer-ia],[data-garder-saisie],[data-ouvrir],[data-ref-ajouter],[data-ref-importer],[data-ref-modifier],[data-ref-annuler],[data-ref-retablir],[data-deposer-attestation],[data-cert-ajouter],[data-cert-importer],[data-cert-modifier],[data-cert-annuler],[data-cert-retablir],[data-cert-voir],tr[data-veille]') : null;
+    var t = ev.target && ev.target.closest ? ev.target.closest('[data-src],[data-onglet],[data-action],[data-fichier],[data-valider],[data-coffre],[data-voir-coffre],[data-deposer],[data-nouvelle-version],[data-filtre-coffre],[data-modifier-coffre],[data-annuler-coffre],[data-annuler-version],[data-retablir-coffre],[data-lire-ia],[data-appliquer-ia],[data-garder-saisie],[data-ouvrir],[data-ref-ajouter],[data-ref-importer],[data-ref-modifier],[data-ref-annuler],[data-ref-retablir],[data-deposer-attestation],[data-cert-ajouter],[data-cert-importer],[data-cert-modifier],[data-cert-annuler],[data-cert-retablir],[data-cert-voir],[data-telecharger-url],tr[data-veille]') : null;
     if (!t || !pb() || !pb().contains(t)) return;
     if (t.hasAttribute('data-ouvrir')) { window.etudeOuvrir(t.getAttribute('data-ouvrir')); return; }
     if (t.hasAttribute('data-veille')) { window.etudeOuvrir(t.getAttribute('data-veille')); return; }
@@ -914,6 +914,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
     if (t.hasAttribute('data-cert-annuler')) { formAnnulerFiche('/api/certifications', CT.certs, t.getAttribute('data-cert-annuler'), function (f) { return f.personne_nom + ' — ' + M.libelleCertification(f); }, chargerCertifications); return; }
     if (t.hasAttribute('data-cert-retablir')) { envoyerFiche('/api/certifications', { id: t.getAttribute('data-cert-retablir'), action: 'retablir' }, 'Certification rétablie', chargerCertifications); return; }
     if (t.hasAttribute('data-cert-voir')) { voirCertificat(t.getAttribute('data-cert-voir')); return; }
+    if (t.hasAttribute('data-telecharger-url')) { telecharger(null, t.getAttribute('data-telecharger-url')); return; }
     if (t.hasAttribute('data-garder-saisie')) { modifierCoffre({ id: t.getAttribute('data-garder-saisie'), action: 'garder_saisie', v: +t.getAttribute('data-v') }, 'Date saisie conservée'); return; }
     var act = t.getAttribute('data-action');
     if (act === 'lancer') lancer();

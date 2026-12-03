@@ -13,6 +13,7 @@
  *                                      apercu (tableau Excel ou CSV lu, rien d'écrit) | importer (fiches de l'aperçu) }
  *   GET/POST /api/certifications       certifications techniques des salariés : liste + personnel RH ; mêmes actions, et un scan du certificat (fichier)
  *   GET  /api/certifications-lien?id=  lien de lecture du scan (10 min)
+ *   GET  /api/moyens-techniques        note « Moyens humains et techniques » de l'entreprise (Word), pour toute offre, sans étude
  *
  * Exécution asynchrone : lot Anthropic soumis, relevé au tick. Le front n'a AUCUN délai d'attente
  * plus court que le job : il relit l'état tant qu'il est « en cours » (erreur du 07/09 évitée).
@@ -851,6 +852,14 @@ module.exports = async function routesEtude(fn, context, req, outils) {
       if (!r.ok) { json(400, { error: r.erreur }); return true; }
       await C.items.upsert(doc);
       json(200, { fiche: rendu(doc), changements: r.changements || null });
+      return true;
+    }
+    if (fn === "moyensTechniques") {
+      // Toute offre, AO ou non : identité et outillage (ERP), effectif (RH), certifications (référentiel), présentation (site public, daté).
+      let effectif = []; try { effectif = await personnel(db); } catch (e) { effectif = []; }
+      const c = { generique: true, societe: await societe(db), effectif, outillage: await outillage(db), certifications: await lireFiches(db, C_CERTIFS), destinataire: (req.query || {}).destinataire ? String(req.query.destinataire).slice(0, 200) : null };
+      const buf = await SO.moyensHumainsTechniques(c), nom = "Moyens humains et techniques - " + ((c.societe || {}).raison_sociale || "societe").replace(/[\\/:*?"<>|]/g, "-") + ".docx";
+      context.res = { status: 200, isRaw: true, body: buf, headers: { "Content-Type": MIME.docx, "Content-Disposition": "attachment; filename*=UTF-8''" + encodeURIComponent(nom), "Cache-Control": "no-store" } };
       return true;
     }
     if (fn === "certificationsLien") {
