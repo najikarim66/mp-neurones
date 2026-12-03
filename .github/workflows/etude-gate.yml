@@ -48,6 +48,8 @@ jobs:
         run: node test/etude-coffre.test.js
       - name: Aucun document du coffre envoyé à l'API
         run: node test/etude-coffre-hors-api.test.js
+      - name: Gate etude-coffre-ia (coffre : Modifier / Annuler, lecture IA des dates, chemin réel sans réseau)
+        run: node test/etude-coffre-ia.test.js
       - name: Formules de marge vivantes, écart à droite du TTC
         run: node test/etude-bordereau-xlsx.test.js
       - name: Pièces générées valides

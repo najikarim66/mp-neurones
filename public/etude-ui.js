@@ -340,13 +340,38 @@
   }
 
   /* ---------- Documents de la société ---------- */
-  function htmlCoffre(docs, maintenant, filtre) {
+  /* ---------- Documents de la société (coffre) : demande d'Imane 03/12/2026 — nom du fichier, Modifier / Annuler, lecture IA des dates ---------- */
+  function ligneVersion(d, x) {
+    var s = 'v' + x.v + ' déposée le ' + e(M.dateFR((x.depose_le || '').slice(0, 10))) + ' — ' + e(M.nomFichierVersion(x)) + (x.date_validite ? ', valide jusqu\'au ' + e(M.dateFR(x.date_validite)) : '');
+    var voir = ' <button class="et-btn sm" data-voir-coffre="' + e(d.id) + '" data-v="' + x.v + '">Voir</button>';
+    if (x.annulee) return '<span data-version-annulee="' + x.v + '"><s>' + s + '</s> <span class="et-tag bad">Annulée le ' + e(M.dateFR((x.annulee.le || '').slice(0, 10))) + '</span> ' + e(x.annulee.motif || 'motif non enregistré') + voir + '</span>';
+    return s + voir + ' <button class="et-btn sm" data-annuler-version="' + e(d.id) + '" data-v="' + x.v + '">Annuler cette version</button>';
+  }
+  function blocIa(d, v, opts) {
+    if (!v) return '';
+    var a = v.analyse, b = function (lib, attrs) { return ' <button class="et-btn sm" ' + attrs + '>' + lib + '</button>'; };
+    var relire = b('Lire les dates par l\'IA', 'data-lire-ia="' + e(d.id) + '" data-v="' + v.v + '"');
+    if (!a) return opts.analyse_ia && M.LISIBLE_IA[v.ext] ? '<div class="et-note" data-ia="aucune">Dates non relues par l\'IA.' + relire + '</div>' : '';
+    if (a.etat === 'en_attente') return '<div class="et-note" data-ia="en_attente">Lecture des dates par l\'IA en attente…' + relire + '</div>';
+    if (a.etat !== 'lue') return '<div class="et-note" data-ia="' + e(a.etat) + '">Lecture IA : ' + e(a.motif || a.etat) + (a.etat === 'echec' || a.etat === 'refusee' ? relire : '') + '</div>';
+    var ec = M.ecartsLectureCoffre(v), conf = a.confiance ? ' (confiance ' + e(a.confiance) + ')' : '';
+    if (ec.length) return ec.map(function (x) {
+      return '<div class="et-note" data-ia="ecart" data-champ="' + x.champ + '">Écart sur la ' + e(M.libelleChampCoffre(x.champ)) + ' : saisie ' + e(M.dateFR(x.saisie)) + ', l\'IA a lu ' + e(M.dateFR(x.lue)) + conf + '.' +
+        b('Appliquer la date lue', 'data-appliquer-ia="' + e(d.id) + '" data-v="' + v.v + '" data-champ="' + x.champ + '" data-val="' + x.lue + '"') + b('Garder la date saisie', 'data-garder-saisie="' + e(d.id) + '" data-v="' + v.v + '"') + '</div>';
+    }).join('');
+    if (!a.date_validite) return '<div class="et-note" data-ia="sans_date">L\'IA n\'a pas trouvé de date de fin de validité sur ce document' + conf + (a.resume ? ' : ' + e(a.resume) : '') + '.</div>';
+    return '<div class="et-note" data-ia="lue">Lu par l\'IA' + conf + ' : ' + e(a.type_detecte || 'document') + (a.emetteur ? ', ' + e(a.emetteur) : '') + ', fin de validité ' + e(M.dateFR(a.date_validite)) + ((a.appliquees || []).indexOf('date_validite') >= 0 ? ' (date remplie par l\'IA, à confirmer)' : ' (conforme à la saisie)') + '.</div>';
+  }
+  function htmlCoffre(docs, maintenant, filtre, opts) {
+    opts = opts || {};
+    var jours = opts.rappel_jours == null ? M.COFFRE_RAPPEL_JOURS : opts.rappel_jours;
     var auj = new Date(maintenant || Date.now()).toISOString().slice(0, 10);
-    var al = M.alertesCoffre(docs, auj, 15);
-    var alertes = al.length ? '<div class="et-alerte" data-a-traiter="' + al.length + '"><b>À traiter : ' + al.length + ' document' + (al.length > 1 ? 's' : '') + ' expiré' + (al.length > 1 ? 's' : '') + ' ou expirant sous 15 jours.</b><ul style="margin:6px 0 0 18px;padding:0">' +
-      al.map(function (a) { return '<li>' + e(a.libelle) + ' — ' + e(a.texte) + '</li>'; }).join('') + '</ul></div>' : '<div class="et-info" data-a-traiter="0">Aucun document n\'expire dans les 15 jours.</div>';
+    var actifs = (docs || []).filter(function (d) { return !d.archive; }), annules = (docs || []).filter(function (d) { return !!d.archive; });
+    var al = M.alertesCoffre(actifs, auj, jours);
+    var alertes = al.length ? '<div class="et-alerte" data-a-traiter="' + al.length + '"><b>À traiter : ' + al.length + ' document' + (al.length > 1 ? 's' : '') + ' expiré' + (al.length > 1 ? 's' : '') + ' ou expirant sous ' + jours + ' jours : renouvellement à lancer.</b><ul style="margin:6px 0 0 18px;padding:0">' +
+      al.map(function (a) { return '<li>' + e(a.libelle) + ' — ' + e(a.texte) + '</li>'; }).join('') + '</ul></div>' : '<div class="et-info" data-a-traiter="0">Aucun document n\'expire dans les ' + jours + ' jours.</div>';
     var parType = {};
-    for (var i = 0; i < (docs || []).length; i++) { var t = docs[i].type || 'autre'; (parType[t] = parType[t] || []).push(docs[i]); }
+    for (var i = 0; i < actifs.length; i++) { var t = actifs[i].type || 'autre'; (parType[t] = parType[t] || []).push(actifs[i]); }
     var rows = '';
     for (var k = 0; k < M.COFFRE_TYPES.length; k++) {
       var T = M.COFFRE_TYPES[k];
@@ -355,16 +380,23 @@
       if (!ds.length) { rows += '<tr data-type="' + T.cle + '"><td>' + e(T.l) + '</td><td colspan="3"><span class="et-tag bad">Absent du coffre</span></td><td><button class="et-btn sm" data-deposer="' + T.cle + '">Déposer</button></td></tr>'; continue; }
       for (var j = 0; j < ds.length; j++) {
         var d = ds[j], v = M.versionCourante(d), st = M.etatPieceCoffre(d, null, auj);
-        var bientot = v && v.date_validite && M.ajouterJours(auj, 15) >= v.date_validite && !st.rouge;
+        var bientot = v && v.date_validite && M.ajouterJours(auj, jours) >= v.date_validite && !st.rouge;
         var tag = st.rouge ? 'bad' : (bientot ? 'neg' : 'ok');
-        var hist = (d.versions || []).slice().reverse().map(function (x) { return 'v' + x.v + ' déposée le ' + e(M.dateFR((x.depose_le || '').slice(0, 10))) + (x.date_validite ? ', valide jusqu\'au ' + e(M.dateFR(x.date_validite)) : '') + ' <button class="et-btn sm" data-voir-coffre="' + e(d.id) + '" data-v="' + x.v + '">Voir</button>'; }).join('<br>');
-        rows += '<tr data-type="' + T.cle + '" data-coffre-etat="' + st.etat + '"><td>' + e(T.l) + '</td><td>' + e(d.libelle || T.l) + (d.marche_ref ? '<div class="et-note">Marché ' + e(d.marche_ref) + '</div>' : '') + '</td><td>' + (v && v.date_emission ? 'Émis le ' + e(M.dateFR(v.date_emission)) : 'Date d\'émission non renseignée') + '<br><span class="et-tag ' + tag + '">' + e(st.libelle) + '</span></td><td style="font-size:13px">' + hist + '</td><td><button class="et-btn sm" data-nouvelle-version="' + e(d.id) + '">Nouvelle version</button></td></tr>';
+        var hist = (d.versions || []).slice().reverse().map(function (x) { return ligneVersion(d, x); }).join('<br>');
+        var fichier = v ? '<div class="et-note" data-fichier-nom="1">Fichier : ' + e(M.nomFichierVersion(v)) + '</div>' : '<div class="et-note">Toutes les versions sont annulées : déposer une nouvelle version.</div>';
+        rows += '<tr data-type="' + T.cle + '" data-coffre-etat="' + st.etat + '" data-coffre-id="' + e(d.id) + '"><td>' + e(T.l) + '</td><td><b>' + e(d.libelle || T.l) + '</b>' + (d.marche_ref ? '<div class="et-note">Marché ' + e(d.marche_ref) + '</div>' : '') + fichier + '</td>' +
+          '<td>' + (v && v.date_emission ? 'Émis le ' + e(M.dateFR(v.date_emission)) : 'Date d\'émission non renseignée') + '<br><span class="et-tag ' + tag + '">' + e(st.libelle) + '</span>' + (v && v.date_validite_source === 'ia' ? '<div class="et-note" data-source-ia="1">Fin de validité relevée par l\'IA, à confirmer (bouton Modifier)</div>' : '') + blocIa(d, v, opts) + '</td>' +
+          '<td style="font-size:13px">' + hist + '</td><td><div class="et-btns" style="flex-direction:column;align-items:stretch"><button class="et-btn sm" data-modifier-coffre="' + e(d.id) + '">Modifier</button><button class="et-btn sm" data-nouvelle-version="' + e(d.id) + '">Nouvelle version</button><button class="et-btn sm" data-annuler-coffre="' + e(d.id) + '">Annuler le document</button></div></td></tr>';
       }
     }
+    var sa = annules.length ? '<section class="et-card" data-annules="' + annules.length + '"><h2>Documents annulés <small>gardés pour l\'historique, jamais joints à un dossier</small></h2><div class="et-tbl"><table><thead><tr><th>Type</th><th>Document</th><th>Annulé le</th><th>Par</th><th>Motif</th><th></th></tr></thead><tbody>' +
+      annules.map(function (d) { var an = d.annulation || {}; return '<tr data-annule="' + e(d.id) + '"><td>' + e(M.libelleDe(M.COFFRE_TYPES, d.type)) + '</td><td>' + e(d.libelle || M.libelleDe(M.COFFRE_TYPES, d.type)) + '</td><td>' + e(an.le ? M.dateFR(an.le.slice(0, 10)) : 'date non enregistrée') + '</td><td>' + e(an.par || 'non enregistré') + '</td><td>' + e(an.motif || 'motif non enregistré') + '</td><td><button class="et-btn sm" data-retablir-coffre="' + e(d.id) + '">Rétablir</button></td></tr>'; }).join('') +
+      '</tbody></table></div></section>' : '<p class="et-note" data-annules="0">Aucun document annulé.</p>';
     return cssTag() + '<div class="et-wrap" data-ecran="coffre">' + alertes + '<section class="et-card"><h2>Documents de la société <small>coffre privé : liens de lecture valables 10 minutes, rien n\'est public</small></h2>' +
       '<div class="et-btns" style="margin-bottom:10px"><button class="et-btn pri" data-deposer="">Déposer un document</button>' + (filtre ? '<button class="et-btn" data-filtre-coffre="">Voir tous les types</button>' : '') + '</div>' +
       '<div class="et-tbl"><table><thead><tr><th>Type</th><th>Document</th><th>Validité</th><th>Versions</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
-      '<p class="et-note">Ces pièces sont jointes au dossier de réponse, jamais envoyées à l\'analyse automatique. Une pièce expirée ou qui expire avant la date de dépôt sort en rouge dans le dossier de l\'AO.</p></section></div>';
+      '<p class="et-note">Ces pièces sont jointes au dossier de réponse, jamais envoyées avec l\'étude du DCE. ' + (opts.analyse_ia ? 'Au dépôt, l\'IA lit une fois le document (PDF, JPEG ou PNG, un appel séparé) pour relever la date de fin de validité : une date laissée vide est remplie et marquée « relevée par l\'IA », une date saisie n\'est jamais remplacée sans votre accord. ' : 'La lecture des dates par l\'IA est désactivée (Paramètres). ') +
+      'Rappel de renouvellement ' + jours + ' jours avant la fin de validité, ici et sur le tableau de bord. Une pièce expirée ou qui expire avant la date de dépôt sort en rouge dans le dossier de l\'AO.</p></section>' + sa + '</div>';
   }
 
   /* ---------- Paramètres : étude d'AO ---------- */
@@ -380,8 +412,9 @@
     var liste = (p.etudes_mois || []).map(function (x) { return '<tr><td>' + e(x.ref || 'AO sans référence') + '</td><td>' + (x.type === 'pre' ? 'pré-étude' : 'étude complète') + ' v' + x.version + '</td><td>' + e(x.statut) + '</td><td class="n">' + jet(x, 'input_tokens') + '</td><td class="n">' + jet(x, 'output_tokens') + '</td><td class="n">' + (x.cout_usd || 0).toFixed(2) + ' USD</td><td class="n">' + (x.duree_s ? Math.round(x.duree_s / 60) + ' min' : 'en cours') + '</td></tr>'; }).join('');
     return '<div class="card" data-param-etude="1" style="margin-top:14px"><div class="sh"><div class="st">Étude d\'AO automatisée</div></div>' +
       '<div style="font-size:13px;color:#4a5672;margin-bottom:8px">Clé de l\'API : ' + (p.cle_configuree ? 'configurée côté serveur' : '<b style="color:#b3261e">non configurée</b>') + ' · modèle ' + e(pa.modele) + ' · traitement par lot (moitié prix).</div>' +
-      '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px">' + champ('ep-seuil', 'Seuil de score pour la pré-étude automatique', pa.seuil_pre_etude) + champ('ep-pe', 'Plafond par étude', pa.plafond_etude_usd, 'USD') + champ('ep-pm', 'Plafond par mois', pa.plafond_mois_usd, 'USD') +
-      '<label style="display:flex;gap:6px;align-items:center;font-size:13px;color:#4a5672"><input type="checkbox" id="ep-actif"' + (pa.pre_etude_active !== false ? ' checked' : '') + (estDg ? '' : ' disabled') + '> Pré-étude automatique active</label></div>' +
+      '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px">' + champ('ep-seuil', 'Seuil de score pour la pré-étude automatique', pa.seuil_pre_etude) + champ('ep-pe', 'Plafond par étude', pa.plafond_etude_usd, 'USD') + champ('ep-pm', 'Plafond par mois', pa.plafond_mois_usd, 'USD') + champ('ep-rappel', 'Rappel de renouvellement des documents de la société', pa.coffre_rappel_jours == null ? M.COFFRE_RAPPEL_JOURS : pa.coffre_rappel_jours, 'jours avant la fin de validité') +
+      '<label style="display:flex;gap:6px;align-items:center;font-size:13px;color:#4a5672"><input type="checkbox" id="ep-actif"' + (pa.pre_etude_active !== false ? ' checked' : '') + (estDg ? '' : ' disabled') + '> Pré-étude automatique active</label>' +
+      '<label style="display:flex;gap:6px;align-items:center;font-size:13px;color:var(--charte-encre2)"><input type="checkbox" id="ep-ia"' + (pa.coffre_analyse_ia !== false ? ' checked' : '') + (estDg ? '' : ' disabled') + '> Lecture des dates par l\'IA au dépôt d\'un document de la société (un appel par document, jamais avec l\'étude)</label></div>' +
       '<div class="et-note">Distribution des scores de la veille (' + sc.length + ' AO) : médiane ' + q(0.5) + ', 3e quartile ' + q(0.75) + '. Au seuil ' + e(pa.seuil_pre_etude) + ', ' + nb(pa.seuil_pre_etude) + ' AO sur ' + sc.length + ' auraient eu leur pré-étude.</div>' +
       (estDg ? '<div style="margin-top:8px"><button class="btn btn-sm btn-prim" onclick="etudeEnregistrerParams()">Enregistrer</button></div>' : '<div class="et-note">Modification réservée au DG.</div>') +
       '<div style="margin-top:12px;font-size:14px"><b>Consommation de MP seule, ' + e(p.mois || 'mois en cours') + ' : ' + (p.conso_mois_usd || 0).toFixed(2) + ' USD</b> sur ' + e(pa.plafond_mois_usd) + ' USD · ' + (p.etudes_mois || []).length + ' étude(s) · ' + mil(totE) + ' jetons en entrée, ' + mil(totS) + ' en sortie</div>' +
@@ -544,15 +577,15 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
   }
 
   /* ---------- Coffre ---------- */
-  var K = { docs: null, filtre: null };
+  var K = { docs: null, filtre: null, rappel: null, ia: false };
   function chargerCoffre() {
-    return api('/api/coffre').then(function (r) { K.docs = (r && r.documents) || []; window.S.coffreDocs = K.docs; if (window.S.page === 'coffre') dessinerCoffre(); return K.docs; })
+    return api('/api/coffre').then(function (r) { K.docs = (r && r.documents) || []; K.rappel = r && r.rappel_jours != null ? r.rappel_jours : null; K.ia = !!(r && r.analyse_ia); window.S.coffreDocs = K.docs; window.S.coffreRappel = K.rappel; if (window.S.page === 'coffre') dessinerCoffre(); return K.docs; })
       .catch(function (x) { if (window.S.page === 'coffre') pb().innerHTML = '<div class="info-box info-amber">Coffre illisible : ' + window.esc(x.message) + '</div>'; });
   }
   function dessinerCoffre() {
     var el = pb(); if (!el) return;
     if (!K.docs) { el.innerHTML = '<div style="padding:20px;font-size:14px">Chargement du coffre…</div>'; return; }
-    try { el.innerHTML = U.htmlCoffre(K.docs, Date.now(), K.filtre); } catch (x) { el.innerHTML = '<div class="info-box info-amber">Documents de la société : affichage impossible (' + window.esc(x.message) + ').</div>'; }
+    try { el.innerHTML = U.htmlCoffre(K.docs, Date.now(), K.filtre, { rappel_jours: K.rappel, analyse_ia: K.ia }); } catch (x) { el.innerHTML = '<div class="info-box info-amber">Documents de la société : affichage impossible (' + window.esc(x.message) + ').</div>'; }
   }
   function voirCoffre(id, v) {
     api('/api/coffre-lien?id=' + encodeURIComponent(id) + (v ? '&v=' + encodeURIComponent(v) : '')).then(function (r) { window.open(r.url, '_blank', 'noopener'); }).catch(function (x) { msg('Lien impossible : ' + x.message); });
@@ -562,7 +595,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
     var types = M.COFFRE_TYPES.map(function (t) { return '<option value="' + t.cle + '"' + (((doc && doc.type) || type) === t.cle ? ' selected' : '') + '>' + t.l + '</option>'; }).join('');
     var h = (doc ? '<div style="font-size:14px;margin-bottom:8px">Nouvelle version de : <b>' + window.esc(doc.libelle || M.libelleDe(M.COFFRE_TYPES, doc.type)) + '</b> (les versions précédentes restent dans l\'historique)</div>' :
       '<div class="fg"><label>Type</label><select class="fc" id="cf-type">' + types + '</select></div><div class="fg"><label>Libellé</label><input class="fc" id="cf-lib" placeholder="ex. Attestation fiscale 2026"></div><div class="fg"><label>Marché (pour une attestation de bonne exécution)</label><input class="fc" id="cf-marche" placeholder="référence du marché"></div>') +
-      '<div class="fr2"><div class="fg"><label>Date d\'émission</label><input class="fc" id="cf-em" type="date"></div><div class="fg"><label>Date de fin de validité</label><input class="fc" id="cf-val" type="date"></div></div>' +
+      '<div class="fr2"><div class="fg"><label>Date d\'émission</label><input class="fc" id="cf-em" type="date"></div><div class="fg"><label>Date de fin de validité' + (K.ia ? ' (vide : l\'IA la relève sur le PDF ou l\'image)' : '') + '</label><input class="fc" id="cf-val" type="date"></div></div>' +
       '<div class="fg"><label>Fichier (PDF, JPEG, PNG ou Word, 15 Mo au plus)</label><input class="fc" id="cf-fic" type="file" accept=".pdf,.jpg,.jpeg,.png,.docx"></div>';
     window.openMod(doc ? 'Nouvelle version' : 'Déposer un document de la société', h, function () {
       var f = document.getElementById('cf-fic').files[0];
@@ -573,16 +606,63 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
         var body = { id: doc ? doc.id : null, type: doc ? doc.type : document.getElementById('cf-type').value, libelle: doc ? null : document.getElementById('cf-lib').value, marche_ref: doc ? null : (document.getElementById('cf-marche').value || null),
           date_emission: document.getElementById('cf-em').value || null, date_validite: document.getElementById('cf-val').value || null, nom_fichier: f.name, mime: f.type, contenu: b64 };
         api('/api/coffre', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
-          .then(function () { window.closeMod(); msg('Document enregistré', true); chargerCoffre(); })
+          .then(function (r) {
+            window.closeMod(); chargerCoffre();
+            var dd = r && r.document, vv = dd && M.versionCourante(dd);
+            if (r && r.analyse_ia && dd && vv) { msg('Document enregistré. Lecture des dates par l\'IA en cours…', true); lireIa(dd.id, vv.v); } else msg('Document enregistré', true);
+          })
           .catch(function (x) { msg('Dépôt impossible : ' + x.message); });
       };
       rd.readAsDataURL(f);
     });
   }
 
+  function g(id) { var el = document.getElementById(id); return el ? el.value : ''; }
+  function docCoffre(id) { return (K.docs || []).filter(function (d) { return d.id === id; })[0] || null; }
+  function modifierCoffre(body, ok) {
+    return api('/api/coffre-modifier', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      .then(function () { window.closeMod(); msg(ok, true); return chargerCoffre(); })
+      .catch(function (x) { msg('Modification impossible : ' + x.message); });
+  }
+  function lireIa(id, v) {
+    return api('/api/coffre-analyser', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: id, v: v }) })
+      .then(function (r) {
+        var a = (r && r.analyse) || {};
+        if (a.etat === 'lue') msg('Lecture IA terminée' + (a.date_validite ? ' : fin de validité ' + M.dateFR(a.date_validite) : ' : aucune date de fin de validité trouvée, à saisir'), true);
+        else msg('Lecture IA : ' + (a.motif || a.etat || 'sans résultat'));
+        return chargerCoffre();
+      })
+      .catch(function (x) { msg('Lecture IA impossible : ' + x.message); return chargerCoffre(); });
+  }
+  function formModifier(docId) {
+    var doc = docCoffre(docId); if (!doc) return;
+    var v = M.versionCourante(doc) || {};
+    var types = M.COFFRE_TYPES.map(function (t) { return '<option value="' + t.cle + '"' + (doc.type === t.cle ? ' selected' : '') + '>' + t.l + '</option>'; }).join('');
+    var h = '<div class="fg"><label>Type</label><select class="fc" id="cm-type">' + types + '</select></div><div class="fg"><label>Libellé</label><input class="fc" id="cm-lib" value="' + window.esc(doc.libelle || '') + '"></div>' +
+      '<div class="fg"><label>Marché (pour une attestation de bonne exécution)</label><input class="fc" id="cm-marche" value="' + window.esc(doc.marche_ref || '') + '"></div>' +
+      (v.v ? '<div style="font-size:13px;margin:6px 0">Dates de la version courante v' + v.v + ' — ' + window.esc(M.nomFichierVersion(v)) + '</div><div class="fr2"><div class="fg"><label>Date d\'émission</label><input class="fc" id="cm-em" type="date" value="' + (v.date_emission || '') + '"></div><div class="fg"><label>Date de fin de validité</label><input class="fc" id="cm-val" type="date" value="' + (v.date_validite || '') + '"></div></div>' : '<div class="et-note">Aucune version active : les dates se saisissent au dépôt d\'une nouvelle version.</div>') +
+      '<div class="et-note">Pour remplacer le fichier : « Nouvelle version ». Pour retirer un document erroné : « Annuler le document ». Chaque modification est journalisée.</div>';
+    window.openMod('Modifier le document', h, function () {
+      var body = { id: doc.id, action: 'modifier', type: g('cm-type'), libelle: g('cm-lib'), marche_ref: g('cm-marche') || null };
+      if (v.v) { body.v = v.v; body.date_emission = g('cm-em') || null; body.date_validite = g('cm-val') || null; }
+      modifierCoffre(body, 'Document modifié');
+    });
+  }
+  function formAnnuler(docId, v) {
+    var doc = docCoffre(docId); if (!doc) return;
+    var lib = window.esc(doc.libelle || M.libelleDe(M.COFFRE_TYPES, doc.type));
+    var h = '<div style="font-size:14px;margin-bottom:8px">' + (v ? 'Annuler la version v' + v + ' de <b>' + lib + '</b> : la version précédente redevient la version courante, le fichier reste consultable dans l\'historique.' : 'Annuler le document <b>' + lib + '</b> : il sort du coffre et du dossier de réponse, reste listé sous « Documents annulés » et peut être rétabli.') + '</div>' +
+      '<div class="fg"><label>Motif (obligatoire)</label><input class="fc" id="ca-motif" placeholder="ex. mauvais fichier déposé, document d\'une autre société"></div>';
+    window.openMod(v ? 'Annuler une version' : 'Annuler le document', h, function () {
+      var m = g('ca-motif'); if (!m) { msg('Le motif est obligatoire'); return; }
+      modifierCoffre(v ? { id: doc.id, action: 'annuler_version', v: v, motif: m } : { id: doc.id, action: 'annuler', motif: m }, v ? 'Version annulée' : 'Document annulé');
+    });
+  }
+
   /* ---------- Paramètres ---------- */
   window.etudeEnregistrerParams = function () {
-    var body = { seuil_pre_etude: document.getElementById('ep-seuil').value, plafond_etude_usd: document.getElementById('ep-pe').value, plafond_mois_usd: document.getElementById('ep-pm').value, pre_etude_active: document.getElementById('ep-actif').checked };
+    var body = { seuil_pre_etude: document.getElementById('ep-seuil').value, plafond_etude_usd: document.getElementById('ep-pe').value, plafond_mois_usd: document.getElementById('ep-pm').value, pre_etude_active: document.getElementById('ep-actif').checked,
+      coffre_rappel_jours: document.getElementById('ep-rappel') ? document.getElementById('ep-rappel').value : null, coffre_analyse_ia: document.getElementById('ep-ia') ? document.getElementById('ep-ia').checked : null };
     api('/api/etude-params', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
       .then(function () { msg('Paramètres de l\'étude enregistrés', true); chargerParams(); }).catch(function (x) { msg('Enregistrement impossible : ' + x.message); });
   };
@@ -593,7 +673,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
 
   /* ---------- Délégation des clics ---------- */
   document.addEventListener('click', function (ev) {
-    var t = ev.target && ev.target.closest ? ev.target.closest('[data-src],[data-onglet],[data-action],[data-fichier],[data-valider],[data-coffre],[data-voir-coffre],[data-deposer],[data-nouvelle-version],[data-filtre-coffre],[data-ouvrir],tr[data-veille]') : null;
+    var t = ev.target && ev.target.closest ? ev.target.closest('[data-src],[data-onglet],[data-action],[data-fichier],[data-valider],[data-coffre],[data-voir-coffre],[data-deposer],[data-nouvelle-version],[data-filtre-coffre],[data-modifier-coffre],[data-annuler-coffre],[data-annuler-version],[data-retablir-coffre],[data-lire-ia],[data-appliquer-ia],[data-garder-saisie],[data-ouvrir],tr[data-veille]') : null;
     if (!t || !pb() || !pb().contains(t)) return;
     if (t.hasAttribute('data-ouvrir')) { window.etudeOuvrir(t.getAttribute('data-ouvrir')); return; }
     if (t.hasAttribute('data-veille')) { window.etudeOuvrir(t.getAttribute('data-veille')); return; }
@@ -606,6 +686,13 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
     if (t.hasAttribute('data-deposer')) { formDepot(t.getAttribute('data-deposer')); return; }
     if (t.hasAttribute('data-nouvelle-version')) { formDepot(null, t.getAttribute('data-nouvelle-version')); return; }
     if (t.hasAttribute('data-filtre-coffre')) { K.filtre = null; dessinerCoffre(); return; }
+    if (t.hasAttribute('data-modifier-coffre')) { formModifier(t.getAttribute('data-modifier-coffre')); return; }
+    if (t.hasAttribute('data-annuler-coffre')) { formAnnuler(t.getAttribute('data-annuler-coffre'), null); return; }
+    if (t.hasAttribute('data-annuler-version')) { formAnnuler(t.getAttribute('data-annuler-version'), +t.getAttribute('data-v')); return; }
+    if (t.hasAttribute('data-retablir-coffre')) { modifierCoffre({ id: t.getAttribute('data-retablir-coffre'), action: 'retablir' }, 'Document rétabli'); return; }
+    if (t.hasAttribute('data-lire-ia')) { msg('Lecture des dates par l\'IA en cours…', true); lireIa(t.getAttribute('data-lire-ia'), +t.getAttribute('data-v')); return; }
+    if (t.hasAttribute('data-appliquer-ia')) { var bd = { id: t.getAttribute('data-appliquer-ia'), action: 'modifier', v: +t.getAttribute('data-v') }; bd[t.getAttribute('data-champ')] = t.getAttribute('data-val'); modifierCoffre(bd, 'Date lue par l\'IA appliquée'); return; }
+    if (t.hasAttribute('data-garder-saisie')) { modifierCoffre({ id: t.getAttribute('data-garder-saisie'), action: 'garder_saisie', v: +t.getAttribute('data-v') }, 'Date saisie conservée'); return; }
     var act = t.getAttribute('data-action');
     if (act === 'lancer') lancer();
     else if (act === 'copier-questions') copierQuestions();
@@ -626,9 +713,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
   var dashAvant = window.pgDash;
   if (dashAvant) window.pgDash = function () {
     var h = dashAvant();
-    var al = M.alertesCoffre(window.S.coffreDocs || [], new Date().toISOString().slice(0, 10), 15);
+    var jours = window.S.coffreRappel == null ? M.COFFRE_RAPPEL_JOURS : window.S.coffreRappel;
+    var al = M.alertesCoffre(window.S.coffreDocs || [], new Date().toISOString().slice(0, 10), jours);
     if (!al.length) return h;
-    return '<div class="ai-box ai-r" data-a-traiter-coffre="' + al.length + '" style="cursor:pointer" onclick="nav(\'coffre\')"><div class="ai-t">À traiter : ' + al.length + ' document(s) de la société expiré(s) ou expirant sous 15 jours</div><div class="ai-s">' +
+    return '<div class="ai-box ai-r" data-a-traiter-coffre="' + al.length + '" style="cursor:pointer" onclick="nav(\'coffre\')"><div class="ai-t">À traiter : ' + al.length + ' document(s) de la société expiré(s) ou expirant sous ' + jours + ' jours : renouvellement à lancer</div><div class="ai-s">' +
       al.map(function (a) { return window.esc(a.libelle) + ' — ' + window.esc(a.texte); }).join(' · ') + '</div></div>' + h;
   };
   function lienNav() {

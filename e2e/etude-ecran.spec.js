@@ -20,7 +20,7 @@ async function monter(page) {
     ? r.fulfill({ status: 200, contentType: 'application/json', body: '[]' })
     : r.fulfill({ status: 200, contentType: 'application/json', body: '{}' }));
   await page.route('**/api/etudes?**', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(F.reponseApi()) }));
-  await page.route('**/api/coffre', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ documents: F.COFFRE }) }));
+  await page.route('**/api/coffre', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ documents: F.COFFRE, rappel_jours: 30, analyse_ia: true }) }));
   await page.goto('/index.html');
   await page.waitForFunction(() => typeof window.etudeOuvrir === 'function' && !!window.MPEtudeUI && !!window.S);
 }
@@ -136,6 +136,13 @@ test('Documents de la société : rubrique à traiter, lisibilité', async ({ pa
   await expect(page.locator('[data-ecran="coffre"]')).toBeVisible();
   await expect(page.locator('[data-a-traiter="1"]')).toContainText('Attestation CNSS');
   await expect(page.locator('tr[data-type="cnss"][data-coffre-etat="expire"] .et-tag.bad')).toContainText('Expirée le 20/10/2026');
+  // Demande d'Imane 03/12/2026 : nom du fichier visible, boutons Modifier / Annuler, qualifications J et K, lecture IA proposée.
+  await expect(page.locator('tr[data-type="cnss"] [data-fichier-nom]')).toContainText('Attestation CNSS juillet 2026.pdf');
+  await expect(page.locator('button[data-modifier-coffre]')).toHaveCount(2);
+  await expect(page.locator('button[data-annuler-coffre]')).toHaveCount(2);
+  await expect(page.locator('tr[data-type="qualification_j"]')).toContainText('secteur J');
+  await expect(page.locator('tr[data-type="qualification_k"]')).toContainText('secteur K');
+  await expect(page.locator('tr[data-type="cnss"] button[data-lire-ia]')).toHaveCount(1);
   const l = await controlerLisibilite(page);
   expect(l.petits).toEqual([]);
   expect(l.tronques).toEqual([]);

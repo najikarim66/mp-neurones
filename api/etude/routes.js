@@ -7,6 +7,8 @@
  *   GET/POST /api/etude-params         seuil de pré-étude, plafonds, consommation du mois
  *   GET/POST /api/coffre               documents de la société (liste ; dépôt ou nouvelle version)
  *   GET  /api/coffre-lien?id=&v=       lien de lecture à durée courte (10 min)
+ *   POST /api/coffre-modifier          { id, action: modifier | annuler | annuler_version | retablir | garder_saisie, … } (demande d'Imane 03/12/2026)
+ *   POST /api/coffre-analyser          { id, v } lecture des dates par l'IA (appel séparé de l'étude, un document à la fois)
  *
  * Exécution asynchrone : lot Anthropic soumis, relevé au tick. Le front n'a AUCUN délai d'attente
  * plus court que le job : il relit l'état tant qu'il est « en cours » (erreur du 07/09 évitée).
@@ -17,6 +19,7 @@ const MPEtude = require("../etude-calc.js");
 const DCE = require("./dce.js");
 const CL = require("./claude.js");
 const SO = require("./sorties.js");
+const CIA = require("./coffre-ia.js");
 
 const C_ETUDES = "mp_etudes_ao";        // PK /veilleId
 const C_COFFRE = "mp_coffre_docs";      // PK /id
@@ -29,7 +32,8 @@ const TYPES_FICHIER = { "application/pdf": "pdf", "image/jpeg": "jpg", "image/pn
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx" };
 
 const PARAMS_DEFAUT = { id: "etude_params", seuil_pre_etude: 50, pre_etude_active: true, plafond_etude_usd: 3, plafond_mois_usd: 40,
-  modele: CL.MODELE_DEFAUT, marge_defaut: 0.3, pre_etude_depuis: null };
+  modele: CL.MODELE_DEFAUT, marge_defaut: 0.3, pre_etude_depuis: null,
+  coffre_rappel_jours: MPEtude.COFFRE_RAPPEL_JOURS, coffre_analyse_ia: true };
 
 function blobSvc() {
   const conn = process.env.STORAGE_CONNECTION_STRING;
@@ -328,6 +332,11 @@ async function tick(db, context) {
       catch (e) { bilan.purge = { ref: aPurger.reference_ao, erreur: e.message }; context.log.error("purge automatique " + aPurger.id + " : " + e.message); }
     }
   }
+  // Lecture IA restée « en attente » (l'appel du navigateur n'a pas abouti) : une version par tick, 2 min après le dépôt.
+  try {
+    const att = (await lireCoffre(db)).map((d) => ({ d, v: (d.versions || []).find((x) => x.analyse && x.analyse.etat === "en_attente" && Date.now() - Date.parse(x.analyse.le) > 120000) })).find((x) => x.v);
+    if (att) bilan.lecture_coffre = { id: att.d.id, v: att.v.v, analyse: await analyserVersionCoffre(db, att.d, att.v.v, params, "lecture IA (tick)") };
+  } catch (e) { context.log.error("lecture coffre tick : " + e.message); }
   return Object.assign({ ok: true }, bilan);
 }
 
@@ -482,6 +491,44 @@ async function dossierComplet(db, etude, c) {
 }
 
 /* ---------- Routeur ---------- */
+/* ---------- Coffre : lecture des dates par l'IA (demande d'Imane 03/12/2026) ----------
+ * Un document à la fois, par un appel Messages séparé (jamais dans les lots de l'étude : gate etude-coffre-hors-api). La lecture
+ * remplit une date VIDE (source « ia ») et signale un écart sur une date saisie, sans jamais la remplacer. Plafond : celui d'une étude.
+ * DEPS est remplaçable par la gate (etude-coffre-ia) pour exécuter ce chemin sans réseau. */
+const DEPS = {
+  telecharger: (blob) => blobSvc().getContainerClient(B_COFFRE).getBlobClient(blob).downloadToBuffer(),
+  lire: (octets, mime, ctx, modele) => CIA.lire(octets, mime, ctx, modele)
+};
+async function analyserVersionCoffre(db, doc, numV, params, par) {
+  const v = (doc.versions || []).find((x) => String(x.v) === String(numV));
+  if (!v) throw Object.assign(new Error("Version introuvable"), { status: 404 });
+  const le = maintenantISO(), typeL = MPEtude.libelleDe(MPEtude.COFFRE_TYPES, doc.type), mime = MPEtude.LISIBLE_IA[v.ext];
+  if (!mime) v.analyse = { etat: "non_lisible", le, motif: "fichier " + (v.ext || "sans extension") + " : l'IA ne lit que PDF, JPEG et PNG, dates à saisir à la main" };
+  else if (params.coffre_analyse_ia === false) v.analyse = { etat: "desactivee", le, motif: "lecture par l'IA désactivée dans Paramètres" };
+  else {
+    const modele = params.modele || CL.MODELE_DEFAUT;
+    const est = CIA.estimation(v.taille || 0, v.ext, modele);
+    const ctrl = MPEtude.controlePlafonds(est, 0, { plafond_etude_usd: params.plafond_etude_usd, plafond_mois_usd: params.plafond_mois_usd });
+    if (!ctrl.ok) v.analyse = { etat: "refusee", le, motif: "lecture non envoyée : " + ctrl.motif, estimation_usd: est };
+    else {
+      try {
+        const octets = await DEPS.telecharger(v.blob);
+        const r = await DEPS.lire(octets, mime, { libelle: doc.libelle, typeLibelle: typeL }, modele);
+        const cout = MPEtude.coutUsd(r.usage, r.modele || modele);
+        if (r.refus) v.analyse = { etat: "echec", le, motif: r.motif, cout_usd: cout, modele: r.modele || modele, estimation_usd: est };
+        else {
+          const ap = MPEtude.appliquerLectureCoffre(v, r.lecture);
+          v.analyse = Object.assign({ etat: "lue", le, modele: r.modele || modele, cout_usd: cout, estimation_usd: est, usage: r.usage, appliquees: ap.appliquees, ecarts: ap.ecarts, texte: r.texte }, r.lecture);
+          (doc.historique = doc.historique || []).push({ le, par: par || "lecture IA", action: "lecture_ia", version: v.v,
+            changements: ap.appliquees.map((k) => ({ champ: k, avant: null, apres: v[k], version: v.v })), ecarts: ap.ecarts, cout_usd: cout });
+        }
+      } catch (e) { v.analyse = { etat: "echec", le, motif: "lecture impossible : " + e.message, estimation_usd: est }; }
+    }
+  }
+  await db.container(C_COFFRE).items.upsert(doc);
+  return v.analyse;
+}
+
 module.exports = async function routesEtude(fn, context, req, outils) {
   const { getDb, getAuthenticatedUser, getRoleFromDb } = outils;
   const db = getDb();
@@ -579,6 +626,8 @@ module.exports = async function routesEtude(fn, context, req, outils) {
         if (b.plafond_etude_usd != null) { const n = num(b.plafond_etude_usd, 0, 50); if (n == null) { json(400, { error: "Plafond par étude entre 0 et 50 USD" }); return true; } maj.plafond_etude_usd = n; }
         if (b.plafond_mois_usd != null) { const n = num(b.plafond_mois_usd, 0, 1000); if (n == null) { json(400, { error: "Plafond mensuel entre 0 et 1000 USD" }); return true; } maj.plafond_mois_usd = n; }
         if (typeof b.pre_etude_active === "boolean") maj.pre_etude_active = b.pre_etude_active;
+        if (b.coffre_rappel_jours != null && b.coffre_rappel_jours !== "") { const n = num(b.coffre_rappel_jours, 1, 365); if (n == null) { json(400, { error: "Rappel de renouvellement entre 1 et 365 jours" }); return true; } maj.coffre_rappel_jours = Math.round(n); }
+        if (typeof b.coffre_analyse_ia === "boolean") maj.coffre_analyse_ia = b.coffre_analyse_ia;
         maj.maj_le = maintenantISO(); maj.maj_par = par;
         delete maj._rid; delete maj._self; delete maj._etag; delete maj._attachments; delete maj._ts;
         await db.container(C_CONFIG).items.upsert(maj);
@@ -593,7 +642,8 @@ module.exports = async function routesEtude(fn, context, req, outils) {
     }
     if (fn === "coffre") {
       const C = db.container(C_COFFRE);
-      if ((req.method || "GET").toUpperCase() === "GET") { json(200, { documents: await lireCoffre(db), types: MPEtude.COFFRE_TYPES }); return true; }
+      const paramsCoffre = await lireParams(db);
+      if ((req.method || "GET").toUpperCase() === "GET") { json(200, { documents: await lireCoffre(db), types: MPEtude.COFFRE_TYPES, rappel_jours: paramsCoffre.coffre_rappel_jours, analyse_ia: paramsCoffre.coffre_analyse_ia !== false && !!CL.client() }); return true; }
       const b = req.body || {};
       const ext = TYPES_FICHIER[b.mime];
       if (!ext) { json(400, { error: "Format refusé (PDF, JPEG, PNG ou Word)" }); return true; }
@@ -607,9 +657,45 @@ module.exports = async function routesEtude(fn, context, req, outils) {
       const v = (doc.versions.length ? doc.versions[doc.versions.length - 1].v : 0) + 1;
       const blob = doc.id + "/v" + v + "." + ext;
       await (await conteneurBlob(B_COFFRE)).getBlockBlobClient(blob).uploadData(oct, { blobHTTPHeaders: { blobContentType: b.mime } });
-      doc.versions.push({ v, blob, ext, nom_fichier: String(b.nom_fichier || "").slice(0, 200), taille: oct.length, date_emission: MPEtude.dateISO(b.date_emission), date_validite: MPEtude.dateISO(b.date_validite), depose_le: maintenantISO(), depose_par: par });
+      const version = { v, blob, ext, nom_fichier: String(b.nom_fichier || "").slice(0, 200), taille: oct.length, date_emission: MPEtude.dateISO(b.date_emission), date_validite: MPEtude.dateISO(b.date_validite), depose_le: maintenantISO(), depose_par: par };
+      if (version.date_emission) version.date_emission_source = "saisie";
+      if (version.date_validite) version.date_validite_source = "saisie";
+      // Lecture des dates par l'IA : marquée « en attente », lancée par le navigateur (POST coffre-analyser) ou par le tick 2 min plus tard.
+      const analyseIa = paramsCoffre.coffre_analyse_ia !== false && !!CL.client() && !!MPEtude.LISIBLE_IA[ext];
+      if (analyseIa) version.analyse = { etat: "en_attente", le: maintenantISO() };
+      doc.versions.push(version);
       await C.items.upsert(doc);
-      json(200, { document: rendu(doc) });
+      json(200, { document: rendu(doc), analyse_ia: analyseIa });
+      return true;
+    }
+    if (fn === "coffreModifier") {
+      if ((req.method || "GET").toUpperCase() !== "POST") { json(405, { error: "POST attendu" }); return true; }
+      const b = req.body || {};
+      if (!b.id) { json(400, { error: "id manquant" }); return true; }
+      const C = db.container(C_COFFRE);
+      let doc = null; try { doc = (await C.item(b.id, b.id).read()).resource; } catch (e) { doc = null; }
+      if (!doc) { json(404, { error: "Document introuvable" }); return true; }
+      const le = maintenantISO(); let r;
+      if (b.action === "annuler") r = MPEtude.annulerDocCoffre(doc, b.motif, par, le);
+      else if (b.action === "retablir") r = MPEtude.retablirDocCoffre(doc, par, le);
+      else if (b.action === "annuler_version") r = MPEtude.annulerVersionCoffre(doc, b.v, b.motif, par, le);
+      else if (b.action === "garder_saisie") r = MPEtude.garderSaisieCoffre(doc, b.v, par, le);
+      else if (b.action === "modifier" || !b.action) r = MPEtude.modifierDocCoffre(doc, b, par, le);
+      else r = { ok: false, erreur: "Action inconnue : " + b.action };
+      if (!r.ok) { json(400, { error: r.erreur }); return true; }
+      await C.items.upsert(doc);
+      json(200, { document: rendu(doc), changements: r.changements || null });
+      return true;
+    }
+    if (fn === "coffreAnalyser") {
+      if ((req.method || "GET").toUpperCase() !== "POST") { json(405, { error: "POST attendu" }); return true; }
+      const b = req.body || {};
+      let doc = null; try { doc = (await db.container(C_COFFRE).item(b.id, b.id).read()).resource; } catch (e) { doc = null; }
+      if (!doc) { json(404, { error: "Document introuvable" }); return true; }
+      const vc = MPEtude.versionCourante(doc);
+      if (b.v == null && !vc) { json(404, { error: "Aucune version active" }); return true; }
+      try { const a = await analyserVersionCoffre(db, doc, b.v == null ? vc.v : b.v, await lireParams(db), par); json(200, { analyse: a, document: rendu(doc) }); }
+      catch (e) { json(e.status || 500, { error: e.message }); }
       return true;
     }
     if (fn === "coffreLien") {
@@ -631,4 +717,4 @@ module.exports = async function routesEtude(fn, context, req, outils) {
   }
   return false;
 };
-module.exports._interne = { preparer, soumettreAnalyse, soumettreOcr, articlesTableur, contextePieces, tick, lancer, finaliser, PIECES, semainesDe, catalogueAchats, PARAMS_DEFAUT, texteOcrEnPages, cleRefusCourante, purgerRefusees, PURGE_LOT };
+module.exports._interne = { preparer, soumettreAnalyse, soumettreOcr, articlesTableur, contextePieces, tick, lancer, finaliser, PIECES, semainesDe, catalogueAchats, PARAMS_DEFAUT, texteOcrEnPages, cleRefusCourante, purgerRefusees, PURGE_LOT, analyserVersionCoffre, DEPS };

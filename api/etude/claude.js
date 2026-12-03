@@ -3,7 +3,8 @@
  *
  * Seuls les documents du DCE partent (origine « dce », contrôlée ici : un document d'une autre
  * origine fait échouer la construction — gate test/etude-coffre-hors-api.test.js). Les pièces
- * du coffre de la société ne sont JAMAIS lues ni envoyées.
+ * du coffre de la société ne sont JAMAIS envoyées avec l'étude ; leur lecture des dates au dépôt
+ * (demande d'Imane 03/12/2026) passe par coffre-ia.js, un appel séparé, un document à la fois.
  *
  * Doc relue le 01/11/2026 (platform.claude.com) : citations sur documents texte (char_location),
  * citations incompatibles avec les sorties structurées → une ligne par donnée, analysée en code ;

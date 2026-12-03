@@ -8,10 +8,15 @@
   `mp_config`, `mp_banques`, `mp_releves_banque`, `mp_paiements`, `mp_avenants`, `mp_avancements`, `mp_bordereau`, `mp_indices`,
   `mp_etudes_ao`, `mp_coffre_docs`, `mp_ocr_cache`, `mp_ocr_comparaisons`, `mp_mail_to`. Inventaire par `grep -rhoE "\bmp_[a-z_]+\b" api`.
 
-## Gates (28 fichiers dans `test/`, node pur, sans réseau ni base — `node test/<fichier>`)
+## Gates (29 fichiers dans `test/`, node pur, sans réseau ni base — `node test/<fichier>`)
 - Calculs métier (exécutent la logique pure, doctrine §3) : `echeances`, `cautions`, `avenant-date`, `rappr-lot`, `rapprochement-20-marches`,
   `releves-banque`, `piece-justif`, `pv-mainlevee`, `mainlevee-banque` (cycle DG 20/11, lettre PDF : `cd api && npm ci` d'abord), `dce-statut`, `acte-invariant-patch`, `apparier-acte`, `ocr-acte`, `ocr-mesure`.
-- Étude d'AO : `etude-sources`, `etude-ecarts`, `etude-coffre`, `etude-coffre-hors-api`, `etude-bordereau-xlsx`, `etude-pieces`, `etude-liste` (page « Études d'AO » :
+- Étude d'AO : `etude-sources`, `etude-ecarts`, `etude-coffre`, `etude-coffre-hors-api`, `etude-coffre-ia` (demande d'Imane 03/12 : coffre des documents de la
+  société — `POST /api/coffre-modifier` { id, action: modifier | annuler | annuler_version | retablir | garder_saisie } tout journalisé dans `historique`, rien d'effacé ;
+  types `qualification_j` / `qualification_k` (famille « qualification », `chercherDocCoffre` apparie l'exigence du RC) ; nom du fichier affiché (`nomFichierVersion`) ;
+  `POST /api/coffre-analyser` { id, v } lit les dates par l'IA au dépôt — appel Messages SÉPARÉ dans `api/etude/coffre-ia.js`, jamais dans les lots de l'étude, remplit
+  une date vide (source « ia »), signale un écart sans remplacer une saisie, plafond d'une étude, filet au tick 2 min après ; rappel de renouvellement
+  `coffre_rappel_jours` (défaut 30, DG) et `coffre_analyse_ia` dans Paramètres), `etude-bordereau-xlsx`, `etude-pieces`, `etude-liste` (page « Études d'AO » :
   `GET /api/etudes` sans veilleId = une ligne par AO, dernière version, `listeEtudes` ; nav sous la veille ; e2e dans `etude-ecran.spec.js`), `etude-plafonds`,
   `etude-charte-word` (DG 02/12 : pièces Word à la présentation des mémoires techniques Neurones — page de garde avec logo, titres bleu foncé numérotés,
   tableaux à en-tête bleu et lignes alternées, « [à compléter] » sur fond jaune, en-tête/pied, sources du dossier en « Note de relecture interne » finale ;

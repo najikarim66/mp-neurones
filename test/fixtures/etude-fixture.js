@@ -94,8 +94,8 @@ function etudeComplete() {
 var FICHE = { id: 'ao_fixture', ref: '00/TEST/2026', objet: 'Travaux de précâblage fictifs pour la gate', maitre_ouvrage: "Maître d'ouvrage fictif", type: 'travaux', budget_estime: 3480000, date_limite: '2026-11-12', heure_limite: '10:00' };
 var VEILLE = { id: 'veille_fixture', reference_ao: '00/TEST/2026', objet: FICHE.objet, acheteur: FICHE.maitre_ouvrage, dce_status: 'ready', dce_blob_name: 'fixture.zip', date_limite: '13/11/2026', heure_limite: '10:00', score: 70 };
 var COFFRE = [
-  { id: 'coffre_fiscale', type: 'attestation_fiscale', libelle: 'Attestation fiscale 2026', versions: [{ v: 1, date_emission: '2026-09-01', date_validite: '2027-03-12', depose_le: '2026-09-02T10:00:00Z' }] },
-  { id: 'coffre_cnss', type: 'cnss', libelle: 'Attestation CNSS', versions: [{ v: 1, date_emission: '2026-07-20', date_validite: '2026-10-20', depose_le: '2026-07-21T10:00:00Z' }] }
+  { id: 'coffre_fiscale', type: 'attestation_fiscale', libelle: 'Attestation fiscale 2026', versions: [{ v: 1, ext: 'pdf', nom_fichier: 'Attestation fiscale 2026.pdf', taille: 184320, date_emission: '2026-09-01', date_validite: '2027-03-12', depose_le: '2026-09-02T10:00:00Z' }] },
+  { id: 'coffre_cnss', type: 'cnss', libelle: 'Attestation CNSS', versions: [{ v: 1, ext: 'pdf', nom_fichier: 'Attestation CNSS juillet 2026.pdf', taille: 96000, date_emission: '2026-07-20', date_validite: '2026-10-20', depose_le: '2026-07-21T10:00:00Z' }] }
 ];
 
 /* Réponse de GET /api/etudes telle que l'écran la reçoit. */
