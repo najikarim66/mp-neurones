@@ -86,7 +86,7 @@
     '.et-files li span:first-child{word-break:break-word}.et-files li span:last-child{color:#4a5672;text-align:right}' +
     '.et-ecart{color:#b3261e;font-weight:700}' +
     '.et-alerte{background:#fbe9e7;border:1px solid #f0b8b2;color:#b3261e;border-radius:10px;padding:10px 14px;font-size:14px}' +
-    '.et-info{background:#fdf1dc;border:1px solid #f0d49a;color:#6b4000;border-radius:10px;padding:10px 14px;font-size:14px}';
+    '.et-pa-ia{background:var(--charte-statut-alerte-fond)}.et-info{background:#fdf1dc;border:1px solid #f0d49a;color:#6b4000;border-radius:10px;padding:10px 14px;font-size:14px}';
 
   function cssTag() { return '<style id="et-css">' + CSS + '</style>'; }
 
@@ -318,7 +318,7 @@
       if (a.section && a.section !== sec) { sec = a.section; rows += '<tr class="et-gr"><td colspan="10">' + e(sec) + '</td></tr>'; }
       var pu = M.prixVente(a.pa, a.marge, a.coef_pa);
       rows += '<tr data-article="' + e(a.num) + '"><td>' + e(a.num) + '</td><td>' + e(a.designation) + '</td><td data-produit="' + (a.marque && a.reference ? '1' : '0') + '">' + (a.marque || a.reference ? e([a.marque, a.reference].filter(Boolean).join(' — ')) : '<span class="et-tag neg">à compléter</span>') + '</td><td>' + e(a.unite || 'non renseignée') + '</td><td class="n">' + e(String(a.quantite).replace('.', ',')) + '</td>' +
-        '<td class="n"' + (a.pa_source === 'ia' ? ' data-pa-ia="1" style="background:#fdf1dc"' : '') + '>' + (a.pa != null ? e(M.montantFR(a.pa)) : '<span class="et-tag neg">à consulter</span>') + '</td><td>' + e(a.pa_origine || 'aucun PA connu') + '</td><td class="n">' + Math.round((a.marge == null ? 0.3 : a.marge) * 100) + ' %</td>' +
+        '<td class="n' + (a.pa_source === 'ia' ? ' et-pa-ia" data-pa-ia="1' : '') + '">' + (a.pa != null ? e(M.montantFR(a.pa)) : '<span class="et-tag neg">à consulter</span>') + '</td><td>' + e(a.pa_origine || 'aucun PA connu') + '</td><td class="n">' + Math.round((a.marge == null ? 0.3 : a.marge) * 100) + ' %</td>' +
         '<td class="n">' + (pu != null ? e(M.montantFR(pu)) : 'non chiffré') + '</td><td>' + reg.btn(a, 'Article du bordereau') + '</td></tr>';
     }
     var tot = t ? '<tr><td colspan="8" class="n"><b>Total HT</b></td><td class="n"><b>' + e(M.montantFR(t.ht)) + '</b></td><td></td></tr><tr><td colspan="8" class="n">TVA 20 %</td><td class="n">' + e(M.montantFR(t.tva)) + '</td><td></td></tr>' +

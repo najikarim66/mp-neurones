@@ -124,7 +124,11 @@ test('Étude : sources, à vérifier, écart en rouge, lisibilité', async ({ pa
     return { ttc: cells[1].getBoundingClientRect().right, ecart: row.querySelector('[data-ecart-ttc]').getBoundingClientRect().left };
   });
   expect(pos.ecart).toBeGreaterThanOrEqual(pos.ttc - 1);
-  await expect(page.locator('tr[data-article] .et-tag.neg')).toHaveText('à consulter');
+  // Kit AO (DG 04/12/2026) : produit proposé (marque — référence) sur la prise et la baie, « à compléter » sur le câble ; PA estimé IA de la baie nommé et distingué.
+  await expect(page.locator('tr[data-article] td[data-produit="1"]')).toHaveCount(2);
+  await expect(page.locator('tr[data-article] td[data-produit="0"] .et-tag.neg')).toHaveText(['à compléter']);
+  await expect(page.locator('tr[data-article] td[data-pa-ia="1"]')).toHaveText(/9[s  ]800,00/);
+  await expect(page.locator('tr[data-article] .et-tag.neg', { hasText: 'à consulter' })).toHaveCount(0);
   const l2 = await controlerLisibilite(page);
   expect(l2.petits).toEqual([]);
   expect(l2.tronques).toEqual([]);
