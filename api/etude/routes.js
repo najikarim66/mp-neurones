@@ -531,7 +531,7 @@ async function contextePieces(db, etude) {
     personnelValide: !!valid.moyens_humains, effectif, references: refs, referencesToutes: toutesRefs, referencesValidees: !!valid.references,
     banque: (fiche && fiche.caution_prov && fiche.caution_prov.banque) || null, cautionMontant: MPEtude.nombre(faits.caution_provisoire && faits.caution_provisoire.valeur) || (fiche && fiche.caution_prov && fiche.caution_prov.montant) || null,
     dateLimite: fiche && fiche.date_limite ? MPEtude.dateFR(fiche.date_limite) + (fiche.heure_limite ? " à " + fiche.heure_limite : "") : (faits.date_limite ? faits.date_limite.valeur : null),
-    delai: semainesDe(faits.delai_execution ? faits.delai_execution.valeur : ""), resultat: r, version: etude.version, type: etude.type,
+    delai: semainesDe(faits.delai_execution ? faits.delai_execution.valeur : ""), resultat: r, version: etude.version, type: etude.type, typeAo: etude.type_ao || null,
     etudeLe: (etude.terminee_le || etude.cree_le || "").slice(0, 10), dceLe: ((etude.dce && etude.dce.telecharge_le) || "").slice(0, 10),
     ecarts: MPEtude.ecartsFiche(faits, { date_limite: fiche ? fiche.date_limite : (veille && veille.date_limite), heure_limite: fiche ? fiche.heure_limite : (veille && veille.heure_limite), estimation: est }),
     eclaircissements: MPEtude.dateEclaircissements(fiche ? fiche.date_limite : (veille && veille.date_limite), faits.eclaircissements && faits.eclaircissements.valeur),
@@ -575,6 +575,8 @@ async function dossierComplet(db, etude, c) {
       }
     } else if (g) l.fichier = g.nom;
   }
+  // Liste de contrôle de dépôt (kit AO, DG 04/12/2026) : à la racine de tout dossier.
+  pieces.push({ dossier: null, nom: "Liste de controle de depot.docx", buffer: await SO.checklistWord(c) });
   // Présentation de la société (coffre, DG 04/12/2026) : jointe à TOUT dossier, dans le dossier technique, sous son nom de fichier d'origine.
   const pres = MPEtude.documentPresentation(c.coffre), vPres = pres ? MPEtude.versionCourante(pres) : null;
   if (vPres && !faits["coffre_" + pres.id]) {

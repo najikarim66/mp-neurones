@@ -422,19 +422,234 @@ async function acteEngagement(ctx) {
   if (avert) enfants.splice(5, 0, p(avert, { bold: true, color: C.rouge }));
   return documentWord("Acte d'engagement", enfants, ctx, { garde: false });
 }
+/* ========================= MÉMOIRE TECHNIQUE — format du kit AO ========================= */
+/* Kit AO (DG 04/12/2026, méthode Kénitra avril 2026) : 9 chapitres pour un marché de travaux (7 pour fournitures / services), optimisés sur la
+ * grille Nt/100 quand le RC en donne une (points affichés dans les titres), cartes de sous-phase (objectif / période / acteurs / livrables /
+ * points de contrôle), jalons du CPS replacés dans le planning, démonstration de respect du délai, Gantt hebdomadaire, chemin critique,
+ * PERT simplifié, HSE, PAQ, références, annexes avec liste de contrôle avant dépôt. La narration rendue par l'IA (CHAPITRE / PARA) alimente
+ * chaque chapitre ; tout ce que MP ne sait pas est écrit « [à compléter par Neurones : …] » et ressort en jaune. Rien n'est inventé. */
+const COULEURS_PHASES = ["70AD47", "4472C4", "ED7D31", "FFD966", "A5A5A5", "E94B3C", "7030A0", "9DC3E6"];
+/* Position d'une échéance du CPS dans un planning de n semaines : « 7 jours après l'OS » → S1 ; « 15 jours avant la réception provisoire » → S(n-2) ;
+ * « 30 jours après la réception provisoire » → RP + 5 semaines ; sans nombre → « à caler ». */
+function semaineJalon(echeance, n) {
+  const e = MPEtude.sansAccents(String(echeance || "")).toLowerCase();
+  const m = e.match(/(\d+)\s*(jours?|j\b|semaines?|sem\b|mois)/);
+  if (!m) return { s: null, libelle: "à caler (échéance sans durée chiffrée)" };
+  const q = parseInt(m[1], 10), u = m[2];
+  const sem = /mois/.test(u) ? Math.ceil(q * 4.33) : (/sem/.test(u) ? q : Math.max(1, Math.ceil(q / 7)));
+  const rp = /reception|\brp\b|achevement|fin des travaux/.test(e);
+  if (rp && /avant|j\s*-|moins/.test(e)) { const s = Math.max(1, (n || sem + 1) - sem); return { s, libelle: "S" + s + " (" + q + " " + u + " avant la réception)" }; }
+  if (rp) return { s: (n || 0) + sem, libelle: "RP + " + sem + " semaine" + (sem > 1 ? "s" : "") + " (S" + ((n || 0) + sem) + ")" };
+  return { s: sem, libelle: "S" + sem + (/ordre de service|\bos\b|notification|demarrage|commencement/.test(e) ? " (après l'ordre de service)" : "") };
+}
+/* Points de la grille du RC par chapitre : encadrement (N1), méthodologie (N2.1), planning (N2.2) ; null si le RC ne note pas ce chapitre. */
+function pointsParChapitre(notation) {
+  const out = { encadrement: 0, methodologie: 0, planning: 0 }, vu = { encadrement: false, methodologie: false, planning: false };
+  (notation || []).forEach((x) => {
+    const c = MPEtude.sansAccents(String(x.critere || "")).toLowerCase(), pts = x.points || 0;
+    if (/encadrement|personnel|equipe|cadres?|cv\b|moyens humains|n1\b/.test(c)) { out.encadrement += pts; vu.encadrement = true; }
+    else if (/planning|delai|calendrier|gantt|n2\.?2/.test(c)) { out.planning += pts; vu.planning = true; }
+    else if (/methodolog|organisation|approche|n2\.?1/.test(c)) { out.methodologie += pts; vu.methodologie = true; }
+  });
+  return { encadrement: vu.encadrement ? out.encadrement : null, methodologie: vu.methodologie ? out.methodologie : null, planning: vu.planning ? out.planning : null };
+}
+/* Tableau Gantt : une ligne par phase, une colonne par pas (semaine, quinzaine ou mois selon le délai), cases colorées par phase, jalons ★. */
+function tableauGantt(phases, semaines, jalons) {
+  const n = Math.max(1, semaines || 1), pas = n <= 26 ? 1 : (n <= 52 ? 2 : 4), nb = Math.ceil(n / pas);
+  const wLib = 2600, wPer = 1100, wCol = Math.floor((LARGEUR - wLib - wPer) / nb);
+  const L = [wLib, wPer].concat(Array(nb).fill(wCol));
+  const tete = ["Phase", "Période"].concat(Array.from({ length: nb }, (_, i) => (pas === 1 ? "S" : (pas === 2 ? "Q" : "M")) + (i + 1)));
+  const rows = [new TableRow({ tableHeader: true, children: tete.map((t, i) => cell(t, L[i], { entete: true, align: i > 1 ? AlignmentType.CENTER : undefined })) })];
+  const marques = {}; (jalons || []).forEach((j) => { if (j.semaine && j.semaine.s) { const k = Math.min(nb - 1, Math.max(0, Math.ceil(j.semaine.s / pas) - 1)); marques[k] = (marques[k] || 0) + 1; } });
+  phases.forEach((ph, i) => {
+    const deb = Math.floor(ph.debut / pas), fin = Math.max(deb, Math.ceil(ph.fin / pas) - 1), couleur = COULEURS_PHASES[i % COULEURS_PHASES.length];
+    const cases = Array.from({ length: nb }, (_, k) => cell(k >= deb && k <= fin ? "" : "", L[k + 2], { fill: k >= deb && k <= fin ? couleur : (i % 2 ? C.fond : C.blanc) }));
+    rows.push(new TableRow({ cantSplit: true, children: [cell(ph.nom, L[0], { bold: true, alt: i % 2 === 1 }), cell("S" + (ph.debut + 1) + " – S" + ph.fin, L[1], { alt: i % 2 === 1, align: AlignmentType.CENTER })].concat(cases) }));
+  });
+  rows.push(new TableRow({ cantSplit: true, children: [cell("Jalons CPS (★)", L[0], { bold: true }), cell(String((jalons || []).filter((j) => j.semaine && j.semaine.s).length) + " jalon(s)", L[1], { align: AlignmentType.CENTER })].concat(Array.from({ length: nb }, (_, k) => cell(marques[k] ? "★" : "", L[k + 2], { align: AlignmentType.CENTER, color: C.rouge, bold: true }))) }));
+  return new Table({ width: { size: LARGEUR, type: WidthType.DXA }, columnWidths: L, rows });
+}
 async function memoireWord(ctx) {
+  const r = ctx.resultat || {}, chap = ctx.memoire || [], s = ctx.societe || {}, soc = s.raison_sociale || SOCIETE.nom, faits = r.faits || {};
   const enfants = [], sources = [];
-  const chap = ctx.memoire || [];
-  if (!chap.length) enfants.push(p("La rédaction du mémoire n'a pas été rendue par l'analyse : relancer l'étude.", { color: C.rouge }));
-  for (const c of chap) {
-    enfants.push(p(c.num + ". " + c.titre, { heading: HeadingLevel.HEADING_1 }));
-    for (const para of c.paragraphes) {
-      enfants.push(p(para.texte, {}));
-      const src = (para.sources || [])[0];
-      if (src) sources.push([c.num + ". " + c.titre, String(para.texte).slice(0, 160), src.fichier.split("/").pop() + (src.page ? ", p. " + src.page : ""), "« " + String(src.extrait || "").slice(0, 300) + " »"]);
-    }
+  const H1 = (t) => p(t, { heading: HeadingLevel.HEADING_1 }), H2 = (t) => p(t, { heading: HeadingLevel.HEADING_2 }), H3 = (t) => p(t, { heading: HeadingLevel.HEADING_3 });
+  const aCompleter = (t) => p("[à compléter par Neurones : " + t + "]", {});
+  const fait = (k) => (faits[k] && faits[k].valeur ? faits[k].valeur + (faits[k].article ? " (" + faits[k].article + ")" : "") : "non relevé dans le dossier — " + MPEtude.A_VERIFIER);
+  const art = (x) => x.article || MPEtude.A_VERIFIER;
+  const neuf = ctx.typeAo ? (ctx.typeAo !== "fournitures" && ctx.typeAo !== "services") : chap.length !== 7;
+  const semaines = (ctx.delai && ctx.delai.semaines) || 0, delaiTexte = (ctx.delai && ctx.delai.texte) || (faits.delai_execution ? faits.delai_execution.valeur : "délai non relevé");
+  const articles = ctx.articles || [], phases = semaines ? phasesPlanning(articles, semaines) : [];
+  const jalons = (r.jalons || []).map((j) => Object.assign({}, j, { semaine: semaineJalon(j.echeance, semaines) }));
+  const pts = pointsParChapitre(r.notation), suffixe = (n, code) => (n != null ? " (" + code + " — " + n + " points)" : "");
+  const narration = (num) => { const c = chap.find((x) => String(x.num) === String(num)); if (!c) { enfants.push(aCompleter("texte du chapitre, non rendu par l'analyse")); return; } for (const pa of c.paragraphes) { enfants.push(p(pa.texte, {})); const src = (pa.sources || [])[0]; if (src) sources.push([c.num + ". " + c.titre, String(pa.texte).slice(0, 160), src.fichier.split("/").pop() + (src.page ? ", p. " + src.page : ""), "« " + String(src.extrait || "").slice(0, 300) + " »"]); } };
+  const personnel = ctx.personnel || [], outils = ctx.outillage || [], refs = MPEtude.trierReferencesRecentes(ctx.references || []), coffre = ctx.coffre || [];
+  const sansJalon = () => enfants.push(p("Aucun jalon contractuel relevé par l'analyse dans le CPS : à vérifier article par article avant dépôt (mémoire d'exécution, échantillons, plans, récolement, garantie).", { color: C.rouge }));
+
+  /* ---- 1. Présentation ---- */
+  enfants.push(H1("1. Présentation de l'entreprise"));
+  enfants.push(H2("1.1 Identité"));
+  enfants.push(tableau(null, identite(s), [3000, 6638], { cle: true }));
+  enfants.push(H2("1.2 Qualifications, classifications et certificats"));
+  const qualifs = coffre.filter((d) => !d.archive && /^qualification|^certificat/.test(d.type) && MPEtude.versionCourante(d));
+  if (qualifs.length) enfants.push(tableau(["Document", "Libellé", "Validité"], qualifs.map((d) => { const v = MPEtude.versionCourante(d); return [MPEtude.libelleDe(MPEtude.COFFRE_TYPES, d.type), d.libelle || "", v.date_validite ? "jusqu'au " + MPEtude.dateFR(v.date_validite) : "sans date de fin"]; }), [3200, 4200, 2238]));
+  else enfants.push(aCompleter("certificats de qualification et classification (aucun au coffre des documents)"));
+  enfants.push(p("Exigence du dossier : " + fait("qualification") + ".", {}));
+  enfants.push(H2("1.3 Domaines d'intervention"));
+  enfants.push(tableau(["Domaine", "Prestations"], SOCIETE.domaines.map((d) => [d.nom, d.prestations.join(", ")]), [3000, 6638], { cle: true }));
+  enfants.push(H2("1.4 Capacité financière"));
+  enfants.push(aCompleter("chiffre d'affaires des trois derniers exercices et attestation bancaire, si le RC les demande"));
+  narration(1);
+
+  /* ---- 2. Compréhension ---- */
+  enfants.push(H1(neuf ? "2. Compréhension du projet" : "2. Compréhension du besoin"));
+  enfants.push(H2("2.1 Données contractuelles"));
+  enfants.push(tableau(null, [["Maître d'ouvrage", ctx.moa || "non renseigné"], ["Appel d'offres", (ctx.ref || "non renseigné") + " — " + (ctx.objet || "")], ["Délai d'exécution", fait("delai_execution")], ["Estimation du maître d'ouvrage", fait("estimation")], ["Caution provisoire", fait("caution_provisoire")], ["Visite des lieux", fait("visite_lieux")], ["Date limite de dépôt", fait("date_limite")], ["Validité des offres", fait("validite_offres")], ["Régime de TVA", fait("tva")]], [3000, 6638], { cle: true }));
+  enfants.push(H2("2.2 Périmètre technique"));
+  const sections = []; for (const a of articles) { const n = a.section || "Prestations"; if (!sections.length || sections[sections.length - 1].nom !== n) sections.push({ nom: n, n: 0 }); sections[sections.length - 1].n++; }
+  if (sections.length) enfants.push(tableau(["Sous-ensemble du bordereau", "Nombre de prix"], sections.map((x) => [x.nom, String(x.n)]), [7000, 2638])); else enfants.push(p("Bordereau non lu : périmètre à décrire à la main.", { color: C.rouge }));
+  enfants.push(H2("2.3 Marques, normes et certifications imposées"));
+  if ((r.marques || []).length) enfants.push(tableau(["Équipement", "Imposé", "Équivalence", "Article"], r.marques.map((m) => [m.equipement, m.imposee, MPEtude.libelleEquivalent(m), art(m)]), [2600, 2600, 2400, 2038])); else enfants.push(p("Aucune marque imposée relevée dans le CPS.", {}));
+  enfants.push(H2("2.4 Contraintes et exigences du dossier"));
+  const contraintes = (r.eviction || []).map((x) => [ "Admissibilité", x.critere + " : " + x.exigence, art(x)]).concat((r.exigences || []).map((x) => ["Offre technique", x.document + (x.detail ? " — " + x.detail : ""), art(x)]));
+  if (r.seuil) contraintes.push(["Notation", "Seuil éliminatoire : " + r.seuil.valeur, r.seuil.article || MPEtude.A_VERIFIER]);
+  if (contraintes.length) enfants.push(tableau(["Nature", "Exigence", "Article"], contraintes, [1800, 5800, 2038])); else enfants.push(p("Aucune contrainte particulière relevée au-delà des pièces du RC.", {}));
+  narration(2);
+
+  if (neuf) {
+    /* ---- 3. Encadrement ---- */
+    enfants.push(H1("3. Encadrement technique du projet" + suffixe(pts.encadrement, "N1")));
+    enfants.push(H2("3.1 Organigramme du projet"));
+    enfants.push(p("Chef de projet (interlocuteur unique du maître d'ouvrage) → chef de chantier → équipes par corps d'état ; responsable qualité et responsable HSE rattachés au chef de projet.", {}));
+    enfants.push(aCompleter("organigramme nominatif (schéma) à insérer"));
+    enfants.push(H2("3.2 Personnel affecté au marché"));
+    if (personnel.length) enfants.push(tableau(["Nom", "Fonction", "Certifications techniques"], personnel.map((x) => [x.nom, x.poste || "non renseignée", certificationsTexte(x.certifications)]), [2800, 2400, 4438]));
+    else enfants.push(aCompleter("noms de l'équipe (onglet Dossier → « Choisir les noms ») — CV signés, diplômes certifiés et bordereaux CNSS à joindre"));
+    enfants.push(H2("3.3 Fiches des cadres-clés"));
+    (personnel.length ? personnel : [{ nom: "[à compléter par Neurones : nom du chef de projet]", poste: "Chef de projet" }, { nom: "[à compléter par Neurones : nom du chef de chantier]", poste: "Chef de chantier" }]).forEach((x) => {
+      enfants.push(H3(x.nom + " — " + (x.poste || "fonction à préciser")));
+      enfants.push(tableau(null, [["Diplôme", "[à compléter par Neurones : diplôme et année]"], ["Expérience", "[à compléter par Neurones : années d'expérience et postes tenus]"], ["Certifications", certificationsTexte(x.certifications) || "[à compléter par Neurones : certifications]"], ["Références similaires", "[à compléter par Neurones : projets achevés comparables, montants, années]"], ["Pièces à joindre", "CV signé, copie certifiée du diplôme, bordereau CNSS"]], [3000, 6638], { cle: true }));
+    });
+    narration(3);
   }
-  return documentWord("Mémoire technique", enfants, ctx, { sousTitre: "Note méthodologique — " + chap.length + " chapitres", sommaire: chap.length > 0, annexe: noteRelecture(sources) });
+
+  /* ---- 4. Méthodologie ---- */
+  const nM = neuf ? 4 : 3;
+  enfants.push(H1(nM + ". " + (neuf ? "Méthodologie d'exécution des travaux" : "Solution proposée, conformité et méthodologie") + suffixe(pts.methodologie, "N2.1")));
+  if (!neuf && (ctx.conformite || []).length) { enfants.push(H2(nM + ".1 Conformité de la solution au CPS")); enfants.push(tableau(["Prix", "Exigence du CPS", "Réponse", "Article"], ctx.conformite.map((c) => [c.num, c.exigence, "Conforme" + (c.fourniture === "option" ? " (option à prévoir)" : ""), c.article || MPEtude.A_VERIFIER]), [800, 5400, 1800, 1638])); }
+  enfants.push(H2(nM + "." + (neuf ? 1 : 2) + " Synthèse des phases"));
+  if (phases.length) enfants.push(tableau(["Phase", "Période", "Contenu"], phases.map((ph, i) => ["Phase " + (i + 1) + " — " + ph.nom, "S" + (ph.debut + 1) + " à S" + ph.fin, i === 0 ? "Études d'exécution, plans, échantillons, commandes" : (i === phases.length - 1 ? "Essais, recettes, formation, DOE, réception" : "Exécution des prestations du sous-ensemble, contrôles, attachements")]), [3400, 1600, 4638]));
+  else enfants.push(p("Délai d'exécution non relevé dans le dossier : le découpage en phases se cale une fois le délai connu (" + delaiTexte + ").", { color: C.rouge }));
+  enfants.push(H2(nM + "." + (neuf ? 2 : 3) + " Jalons contractuels du CPS et position dans le planning"));
+  if (jalons.length) enfants.push(tableau(["Jalon", "Échéance (CPS)", "Article", "Position planning", "Sanction"], jalons.map((j) => [j.libelle, j.echeance, art(j), j.semaine.libelle, j.sanction || "aucune mentionnée"]), [2400, 2200, 1200, 2000, 1838])); else sansJalon();
+  enfants.push(H2(nM + "." + (neuf ? 3 : 4) + " Phases détaillées"));
+  phases.forEach((ph, i) => {
+    enfants.push(p("PHASE " + (i + 1) + " — " + ph.nom.toUpperCase() + "   |   S" + (ph.debut + 1) + " à S" + ph.fin, { bold: true, color: C.blanc, brut: true, before: 240, after: 80, align: AlignmentType.LEFT, fill: C.bleu }));
+    const dedans = jalons.filter((j) => j.semaine.s && j.semaine.s > ph.debut && j.semaine.s <= ph.fin);
+    enfants.push(tableau(null, [["Objectif", i === 0 ? "Préparer et sécuriser l'exécution : études, visas, approvisionnements" : (i === phases.length - 1 ? "Recetter, former, documenter et réceptionner" : "Réaliser « " + ph.nom + " » conformément au CPS, sans reprise")], ["Période", "Semaines " + (ph.debut + 1) + " à " + ph.fin], ["Acteurs principaux", i === 0 ? "Chef de projet, bureau d'études, acheteur" : "Chef de chantier, techniciens, chef de projet"], ["Livrables", i === 0 ? "Plans d'exécution visés, fiches techniques agréées, planning détaillé" : (i === phases.length - 1 ? "PV d'essais, dossier des ouvrages exécutés, PV de réception" : "Attachements, rapports de contrôle, PV d'essais partiels")], ["Points de contrôle / d'arrêt", dedans.length ? dedans.map((j) => j.libelle + " (" + j.semaine.libelle + ")").join(" ; ") : "Revue hebdomadaire d'avancement avec le maître d'ouvrage"]], [3000, 6638], { cle: true }));
+  });
+  narration(nM);
+  if (!neuf) narration(4);
+
+  /* ---- 5. Planning ---- */
+  const nP = neuf ? 5 : 4;
+  if (neuf) enfants.push(H1("5. Planning des travaux" + suffixe(pts.planning, "N2.2")));
+  else enfants.push(H2("4.5 Planning"));
+  enfants.push(H2(nP + ".1 Démonstration de respect du délai contractuel"));
+  const demo = [["Ordre de service", "S1", "point de départ"], ["Réception provisoire", semaines ? "S" + semaines + " (" + delaiTexte + ")" : "délai non relevé", faits.delai_execution ? "Conforme " + (faits.delai_execution.article || "au CPS") : MPEtude.A_VERIFIER]].concat(jalons.map((j) => [j.libelle, j.semaine.libelle, j.semaine.s ? "Conforme " + art(j) : "à caler — " + art(j)]));
+  enfants.push(tableau(["Indicateur", "Position planning", "Conformité CPS"], demo, [3800, 3000, 2838]));
+  enfants.push(p("Sécurisation du délai : commandes des matériels critiques dès la première semaine, parallélisation des études et des approvisionnements, marche à blanc avant la réception, fournisseur de secours identifié pour chaque matériel critique, revue d'avancement hebdomadaire avec le maître d'ouvrage.", {}));
+  enfants.push(H2(nP + ".2 Planning général (Gantt)"));
+  if (phases.length) { enfants.push(p("Une colonne par " + (semaines <= 26 ? "semaine" : (semaines <= 52 ? "quinzaine" : "mois")) + " ; ★ = semaine d'un jalon du CPS.", { size: 18, color: C.gris })); enfants.push(tableauGantt(phases, semaines, jalons)); }
+  else enfants.push(p("Gantt à établir une fois le délai connu.", { color: C.rouge }));
+  enfants.push(H2(nP + ".3 Chemin critique et PERT simplifié"));
+  if (phases.length) enfants.push(tableau(["Tâche", "Durée (sem.)", "Prédécesseur", "Début au plus tôt", "Marge", "Critique"], phases.map((ph, i) => ["T" + (i + 1) + " — " + ph.nom, String(Math.max(1, ph.fin - ph.debut)), i ? "T" + i : "—", "S" + (ph.debut + 1), i === 0 || i === phases.length - 1 ? "0" : String(Math.max(0, (phases[i + 1] ? phases[i + 1].debut : ph.fin) - ph.fin)), i === 0 || i === phases.length - 1 || (phases[i + 1] && phases[i + 1].debut <= ph.fin) ? "★ oui" : "non"]), [3200, 1200, 1400, 1500, 1000, 1338]));
+  enfants.push(H2(nP + ".4 Échéancier du matériel et des effectifs"));
+  if (sections.length && phases.length) enfants.push(tableau(["Sous-ensemble", "Livraison sur site", "Mise en œuvre"], sections.map((x, i) => { const ph = phases[Math.min(i + 1, phases.length - 1)]; return [x.nom, "S" + Math.max(1, ph.debut), "S" + (ph.debut + 1) + " à S" + ph.fin]; }), [4600, 2400, 2638]));
+  enfants.push(aCompleter("évolution des effectifs par trimestre et par poste (chef de chantier, techniciens, câbleurs, électriciens)"));
+  narration(nP);
+
+  /* ---- 6. Moyens matériels / 5. Moyens humains et matériels ---- */
+  const nMoy = neuf ? 6 : 5;
+  enfants.push(H1(nMoy + ". " + (neuf ? "Moyens matériels mobilisés" : "Moyens humains et matériels")));
+  if (!neuf) { enfants.push(H2(nMoy + ".1 Personnel affecté")); enfants.push(personnel.length ? tableau(["Nom", "Fonction", "Certifications techniques"], personnel.map((x) => [x.nom, x.poste || "non renseignée", certificationsTexte(x.certifications)]), [2800, 2400, 4438]) : aCompleter("noms de l'équipe (onglet Dossier → « Choisir les noms »)")); enfants.push(H2(nMoy + ".2 Matériel et outillage")); }
+  if (outils.length) for (const g of parCategorie(outils)) { enfants.push(H3(g.categorie + " (" + g.outils.length + ")")); enfants.push(tableau(["Désignation", "Marque et modèle", "État"], g.outils.map((o) => [o.designation || "non renseignée", [o.marque, o.modele].filter(Boolean).join(" ") || "non renseignés", etatOutil(o.etat)]), [4400, 3200, 2038])); }
+  else enfants.push(p("Inventaire de l'outillage : aucun équipement lu dans l'ERP à la date du " + jourFR() + ".", { color: C.rouge }));
+  enfants.push(p("Laboratoire et moyens de test : " + SOCIETE.laboratoire.join(", ") + ". " + SOCIETE.chiffres.vehicules + " véhicules d'intervention, " + SOCIETE.locaux_m2 + " m² de locaux.", {}));
+  narration(nMoy);
+
+  if (neuf) {
+    /* ---- 7. HSE ---- */
+    enfants.push(H1("7. Hygiène, sécurité et environnement"));
+    enfants.push(H2("7.1 Organisation et plan de prévention"));
+    enfants.push(p("Un plan particulier de sécurité et de protection de la santé (PPSPS) est remis avant tout démarrage ; il couvre l'analyse des risques par tâche, les modes opératoires, la coactivité et le plan de circulation. Un responsable HSE est désigné pour le chantier.", {}));
+    enfants.push(aCompleter("nom du responsable HSE et habilitations détenues"));
+    enfants.push(H2("7.2 Habilitations électriques et équipements de protection"));
+    enfants.push(tableau(["Opération", "Habilitation", "Protection"], [["Travaux hors tension BT", "B1V / B2V, BC pour la consignation", "EPI de base, VAT, cadenas de consignation"], ["Interventions BT", "BR", "Gants isolants, écran facial, tapis isolant"], ["Travaux en hauteur", "Formation échafaudage / nacelle", "Harnais, ligne de vie, périmètre balisé"], ["Câblage et tirage", "Sensibilisation chantier", "Casque, gants, chaussures, lunettes"]], [3200, 3200, 3238]));
+    enfants.push(H2("7.3 Suivi, formation et environnement"));
+    enfants.push(p("Accueil sécurité de chaque intervenant, quart d'heure sécurité hebdomadaire, registre des incidents et presqu'accidents, tri et évacuation des déchets (câbles, emballages, DEEE) par filières agréées, nettoyage du site en fin de journée.", {}));
+    narration(7);
+    /* ---- 8. PAQ ---- */
+    enfants.push(H1("8. Plan d'assurance qualité"));
+    const iso = coffre.filter((d) => !d.archive && d.type === "certificat" && /iso/i.test(d.libelle || ""));
+    enfants.push(p(iso.length ? "Système de management certifié : " + iso.map((d) => d.libelle).join(", ") + " (certificat au coffre des documents)." : "[à compléter par Neurones : certificat ISO 9001 ou description du système qualité]", {}));
+    enfants.push(H2("8.1 Points d'arrêt et contrôles"));
+    const pa = jalons.filter((j) => j.sanction).map((j) => [j.libelle, j.semaine.libelle, j.sanction]);
+    enfants.push(tableau(["Point d'arrêt", "Position", "Enjeu"], [["Validation des plans d'exécution", phases.length ? "S" + Math.max(1, phases[0].fin) : "à caler", "aucune pose sans plan visé"], ["Agrément des matériels et échantillons", jalons.find((j) => /echantillon|agrement|materiel/i.test(MPEtude.sansAccents(j.libelle))) ? jalons.find((j) => /echantillon|agrement|materiel/i.test(MPEtude.sansAccents(j.libelle))).semaine.libelle : "avant toute commande", "conformité au CPS et aux marques imposées"], ["Essais et recettes", phases.length ? "S" + (phases[phases.length - 1].debut + 1) : "à caler", "PV d'essais signés avant réception"]].concat(pa), [3600, 2400, 3638]));
+    enfants.push(H2("8.2 Traitement des non-conformités et documentation"));
+    enfants.push(p("Toute non-conformité est enregistrée, analysée (cause, action corrective, délai), vérifiée à la clôture ; le dossier des ouvrages exécutés rassemble plans de récolement, fiches techniques, rapports de mesure (cuivre, fibre), notices et PV de formation.", {}));
+    narration(8);
+    /* ---- 9. Références ---- */
+    enfants.push(H1("9. Références sur projets similaires"));
+  } else {
+    enfants.push(H1("6. Garantie, maintenance et qualité"));
+    enfants.push(p("Garantie : " + ((r.clauses || []).find((c) => c.cle === "reception" && !c.absent) ? (r.clauses || []).find((c) => c.cle === "reception").valeur : "selon le CPS — à vérifier") + ". Support et maintenance assurés par les équipes de " + soc + " (" + SOCIETE.chiffres.vehicules + " véhicules, deux sites).", {}));
+    narration(6);
+    enfants.push(H1("7. Références sur projets similaires"));
+  }
+  if (refs.length) {
+    enfants.push(p(refs.length + " référence" + (refs.length > 1 ? "s" : "") + " présentée" + (refs.length > 1 ? "s" : "") + ", de la plus récente à la plus ancienne ; les attestations de bonne exécution sont jointes au dossier.", {}));
+    enfants.push(tableau(["Réception", "Client", "Objet", "Marché n°", "Montant TTC", "Attestation"], refs.map((x) => ligneReference(x, coffre)), [1200, 1900, 3200, 1200, 1300, 838]));
+  } else enfants.push(aCompleter("références similaires (onglet Dossier → « Choisir les références »)"));
+  narration(neuf ? 9 : 7);
+
+  /* ---- Annexes ---- */
+  enfants.push(H1("Annexes — liste de contrôle avant dépôt"));
+  const pieces = r.pieces || [];
+  const groupe = (cle, titre) => { const l = pieces.filter((x) => x.dossier === cle); if (!l.length) return; enfants.push(H2(titre)); enfants.push(tableau(["Pièce", "Article", "Précision"], l.map((x) => [x.piece, x.article || MPEtude.A_VERIFIER, x.precision || ""]), [5000, 1800, 2838])); };
+  groupe("ADMINISTRATIF", "A. Dossier administratif"); groupe("TECHNIQUE", "B. Dossier technique"); groupe("ADDITIF", "C. Dossier additif"); groupe("OFFRE_TECHNIQUE", "D. Offre technique"); groupe("FINANCIER", "E. Offre financière");
+  enfants.push(H2("F. Liste de contrôle finale"));
+  const controle = [
+    ["Pièces du RC toutes présentes, signées par le signataire habilité", "RC"],
+    ["Offre financière : acte d'engagement = BPDE (chiffres et lettres), aucun prix à zéro", "RC"],
+    ["Écart avec l'estimation dans la zone ± 20 % (bordereau MP, feuille Synthèse)", "bordereau"],
+    ["Une seule marque par article ; équivalences documentées", "CPS"]
+  ].concat((r.exigences || []).map((x) => [x.document + (x.detail ? " — " + x.detail : ""), art(x)])).concat(r.seuil ? [["Note technique au-dessus du seuil : " + r.seuil.valeur, r.seuil.article || MPEtude.A_VERIFIER]] : []).concat((r.eviction || []).map((x) => ["Admissibilité : " + x.critere + " — " + x.exigence, art(x)]));
+  enfants.push(tableau(["Point à vérifier", "Source"], controle, [7400, 2238]));
+  return documentWord("Mémoire technique", enfants, ctx, { sousTitre: "Note méthodologique — " + (neuf ? 9 : 7) + " chapitres, format du kit AO", sommaire: true, annexe: noteRelecture(sources) });
+}
+/* Liste de contrôle de dépôt (kit AO, DG 04/12/2026) : pièces du RC par dossier, exigences de forme, admissibilité, seuil de notation,
+ * cohérence financière, jalons à préparer dès l'OS. Document interne, à cocher avant le pli ; rien d'inventé : chaque ligne cite son article. */
+function lignesControle(r, ctx) {
+  const art = (x) => x.article || MPEtude.A_VERIFIER, out = [];
+  (r.pieces || []).forEach((x) => out.push([MPEtude.libelleDe(MPEtude.DOSSIERS, x.dossier) || x.dossier, x.piece + (x.precision ? " (" + x.precision + ")" : ""), art(x)]));
+  (r.exigences || []).forEach((x) => out.push(["Forme de l'offre", x.document + (x.detail ? " — " + x.detail : ""), art(x)]));
+  (r.eviction || []).forEach((x) => out.push(["Admissibilité", x.critere + " : " + x.exigence, art(x)]));
+  if (r.seuil) out.push(["Notation", "Note technique au-dessus du seuil : " + r.seuil.valeur, r.seuil.article || MPEtude.A_VERIFIER]);
+  (r.marques || []).forEach((m) => out.push(["Conformité", m.equipement + " : " + m.imposee + " — " + MPEtude.libelleEquivalent(m) + ", une seule marque par article", art(m)]));
+  out.push(["Offre financière", "Acte d'engagement = bordereau (chiffres et lettres), aucun prix à zéro, bordereau signé", "RC"]);
+  out.push(["Offre financière", "Écart avec l'estimation dans la zone ± 20 % (bordereau MP, feuille Synthèse)" + (ctx && ctx.totaux && ctx.totaux.ecart != null ? " — actuellement " + (ctx.totaux.ecart > 0 ? "+" : "") + ctx.totaux.ecart + " %" : ""), "bordereau"]);
+  out.push(["Caution provisoire", (r.faits && r.faits.caution_provisoire ? r.faits.caution_provisoire.valeur : "montant à vérifier") + " — récépissé ou caution bancaire dans le pli", r.faits && r.faits.caution_provisoire ? (r.faits.caution_provisoire.article || MPEtude.A_VERIFIER) : MPEtude.A_VERIFIER]);
+  out.push(["Dépôt", "Date, heure et lieu : " + [r.faits && r.faits.date_limite && r.faits.date_limite.valeur, r.faits && r.faits.heure_limite && r.faits.heure_limite.valeur, r.faits && r.faits.lieu_depot && r.faits.lieu_depot.valeur].filter(Boolean).join(" ") || "à vérifier", r.faits && r.faits.date_limite ? (r.faits.date_limite.article || MPEtude.A_VERIFIER) : MPEtude.A_VERIFIER]);
+  out.push(["Dépôt", "Signature et cachet par le signataire habilité sur chaque pièce qui l'exige ; aucune réserve ni restriction dans l'offre", "RC"]);
+  (r.jalons || []).slice(0, 6).forEach((j) => out.push(["Après notification", j.libelle + " : " + j.echeance + (j.sanction ? " (" + j.sanction + ")" : ""), art(j)]));
+  return out;
+}
+async function checklistWord(ctx) {
+  const r = ctx.resultat || {}, lignes = lignesControle(r, ctx), enfants = [];
+  enfants.push(p("À cocher avant la fermeture du pli. Chaque ligne cite l'article du dossier qui la fonde ; une ligne « à vérifier » n'a pas de source dans l'analyse et se contrôle à la main.", { italic: true }));
+  enfants.push(tableau(["Fait", "Dossier", "Point à vérifier", "Source"], lignes.map((l) => ["☐", l[0], l[1], l[2]]), [600, 1800, 5400, 1838]));
+  enfants.push(p(lignes.length + " points de contrôle — " + (r.pieces || []).length + " pièces du RC, " + (r.exigences || []).length + " exigences de forme, " + (r.eviction || []).length + " critères d'admissibilité.", { size: 18, color: C.gris }));
+  return documentWord("Liste de contrôle de dépôt", enfants, ctx, { garde: false });
 }
 async function moyensMateriels(ctx) {
   const outils = ctx.outillage || [];
@@ -753,4 +968,4 @@ function zipDossier(ctx) {
 }
 
 module.exports = { documentWord, noteRelecture, CHARTE: C, bordereauXlsx, declarationHonneur, acteEngagement, memoireWord, moyensMateriels, moyensHumains, conformiteWord,
-  bordereauReferencesWord, referencesWord, tableauReferencesWord, ligneReference, lettreCaution, etudeWord, ganttPdf, phasesPlanning, zipDossier, identite, COL, moyensHumainsTechniques, parCategorie, effectifParFonction, certificationsPresentees, SOCIETE };
+  bordereauReferencesWord, referencesWord, tableauReferencesWord, ligneReference, lettreCaution, semaineJalon, pointsParChapitre, checklistWord, lignesControle, etudeWord, ganttPdf, phasesPlanning, zipDossier, identite, COL, moyensHumainsTechniques, parCategorie, effectifParFonction, certificationsPresentees, SOCIETE };

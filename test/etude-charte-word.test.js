@@ -88,6 +88,31 @@ SO.memoireWord(ctx).then(function (buf) {
   check('acte d\'engagement : papier à en-tête, pas de page de garde', !/ROYAUME DU MAROC/.test(t) && /Acte d'engagement/.test(t) && /Partie réservée au concurrent/.test(t));
   return SO.etudeWord(ctx);
 }).then(function (buf) {
+  var tE = texte(parties(buf)['word/document.xml']);
+  check('étude d\'AO (document interne) : pas de page de garde, fiche synthèse présente (relecture)', !/ROYAUME DU MAROC/.test(tE) && /Fiche synthèse/.test(tE));
+  /* Kit AO (DG 04/12/2026) : mémoire technique au format du kit, sur la fixture (jalons, notation, marques, exigences). */
+  console.log('\n=== Mémoire technique : format du kit AO ===');
+  var rk = F.etudeComplete();
+  check('semaineJalon : 7 jours après l\'OS → S1 ; 15 jours avant la réception sur 16 semaines → S13 ; 30 jours après la RP → RP + 5 (S21) ; sans durée → à caler', SO.semaineJalon('7 jours après la notification de l\'ordre de service', 16).libelle === 'S1 (après l\'ordre de service)' && SO.semaineJalon('15 jours avant la réception provisoire', 16).s === 13 && SO.semaineJalon('30 jours après la réception provisoire', 16).s === 21 && SO.semaineJalon('à la demande du maître d\'ouvrage', 16).s === null);
+  check('pointsParChapitre : encadrement / méthodologie / planning depuis la grille, null si non noté', JSON.stringify(SO.pointsParChapitre([{ critere: 'Encadrement N1', points: 60 }, { critere: 'Méthodologie', points: 10 }, { critere: 'Planning', points: 30 }])) === '{"encadrement":60,"methodologie":10,"planning":30}' && SO.pointsParChapitre(rk.notation).encadrement === null);
+  var ctxM = Object.assign({}, ctx, { resultat: rk, memoire: [{ num: 1, titre: 'Présentation', paragraphes: [{ texte: 'Neurones présente son offre.', sources: [] }] }, { num: 4, titre: 'Méthodologie', paragraphes: [{ texte: 'Les travaux suivent six phases.', sources: [] }] }], delai: { semaines: 16, texte: '4 mois' }, articles: rk.bordereau.articles, personnel: [], outillage: [], references: [], coffre: [], typeAo: 'travaux' });
+  return SO.memoireWord(ctxM);
+}).then(function (buf) {
+  var t = texte(parties(buf)['word/document.xml']);
+  check('mémoire : 9 chapitres du kit + annexes (Présentation, Compréhension, Encadrement, Méthodologie, Planning, Moyens, HSE, PAQ, Références, Liste de contrôle)', /1\. Présentation de l'entreprise/.test(t) && /2\. Compréhension du projet/.test(t) && /3\. Encadrement technique du projet/.test(t) && /4\. Méthodologie d'exécution des travaux/.test(t) && /5\. Planning des travaux/.test(t) && /6\. Moyens matériels mobilisés/.test(t) && /7\. Hygiène, sécurité et environnement/.test(t) && /8\. Plan d'assurance qualité/.test(t) && /9\. Références sur projets similaires/.test(t) && /Liste de contrôle finale/.test(t));
+  check('mémoire : jalons du CPS replacés dans le planning (mémoire d\'exécution S1, récolement RP + 5 semaines), démonstration du délai S16, marque TELEVES, seuil 80/100, hypothèse non inventée', /Mémoire technique d'exécution/.test(t) && /S1 \(après l'ordre de service\)/.test(t) && /RP \+ 5 semaines/.test(t) && /Réception provisoire\s*S16/.test(t.replace(/\n/g, ' ')) && /TELEVES/.test(t) && /80\/100/.test(t), t.slice(t.indexOf('Démonstration'), t.indexOf('Démonstration') + 400));
+  check('mémoire : phases détaillées en cartes (Objectif / Période / Acteurs / Livrables / Points de contrôle), Gantt avec colonnes S1…S16 et jalons ★, PERT', /Objectif/.test(t) && /Points de contrôle \/ d'arrêt/.test(t) && /PHASE 1 — /.test(t) && /S16/.test(t) && /★/.test(t) && /Chemin critique et PERT/.test(t));
+  check('mémoire : narration de l\'IA placée dans son chapitre, placeholders « à compléter par Neurones » pour ce que MP ne sait pas (organigramme, CV, capacité financière), rien d\'inventé', /Neurones présente son offre/.test(t) && /Les travaux suivent six phases/.test(t) && /à compléter par Neurones : organigramme nominatif/.test(t) && /à compléter par Neurones : chiffre d'affaires/.test(t) && (parties(buf)['word/document.xml'].match(/w:fill="FFF2CC"/g) || []).length >= 5);
+  return SO.checklistWord(Object.assign({}, ctx, { resultat: F.etudeComplete(), totaux: { ecart: -3.2 } }));
+}).then(function (buf) {
+  var t = texte(parties(buf)['word/document.xml']), l = SO.lignesControle(F.etudeComplete(), { totaux: { ecart: -3.2 } });
+  check('liste de contrôle de dépôt : pièces du RC (8), exigence de forme (3 enveloppes, CD), admissibilité (1 000 000 DH), seuil 80/100, marque TELEVES, écart actuel -3,2 %, caution 35 000 DH, date 13/11/2026, jalons après notification ; cases à cocher', l.length >= 8 + 1 + 1 + 1 + 1 + 5 && /trois enveloppes/.test(t) && /1 000 000 DH/.test(t) && /80\/100/.test(t) && /TELEVES/.test(t) && /actuellement -3\.2 %/.test(t) && /35 000,00 DH/.test(t) && /13\/11\/2026/.test(t) && /Mémoire technique d'exécution/.test(t) && /☐/.test(t) && !/ROYAUME DU MAROC/.test(t), String(l.length));
+  return SO.memoireWord(Object.assign({}, ctx, { resultat: F.etudeComplete(), memoire: [], delai: { semaines: 0, texte: '' }, articles: [], typeAo: 'fournitures' }));
+}).then(function (buf) {
+  var t = texte(parties(buf)['word/document.xml']);
+  check('mémoire fournitures : 7 chapitres, délai absent dit tel quel (pas de Gantt inventé), texte des chapitres à compléter', /2\. Compréhension du besoin/.test(t) && /3\. Solution proposée, conformité et méthodologie/.test(t) && /6\. Garantie, maintenance et qualité/.test(t) && /7\. Références sur projets similaires/.test(t) && /Gantt à établir une fois le délai connu/.test(t) && /texte du chapitre, non rendu par l'analyse/.test(t));
+  return SO.etudeWord(ctx);
+}).then(function (buf) {
   var t = texte(parties(buf)['word/document.xml']);
   check('étude d\'AO (document interne) : pas de page de garde, fiche synthèse présente', !/ROYAUME DU MAROC/.test(t) && /Fiche synthèse/.test(t));
   check('étude d\'AO : sections du kit (jalons, notation et seuil, éviction, marques, exigences, hypothèses, risques)', /6\. Jalons contractuels du CPS/.test(t) && /7\. Notation de l'offre technique/.test(t) && /Seuil éliminatoire/.test(t) && /8\. Critères d'éviction/.test(t) && /9\. Marques, normes/.test(t) && /10\. Contenu exigé/.test(t) && /11\. Hypothèses/.test(t) && /12\. Risques et parades/.test(t));
