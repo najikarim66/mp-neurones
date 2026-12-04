@@ -745,8 +745,11 @@
    *    tracé dans l'historique). Les autres restent « à confirmer ».
    * 2) Une attestation qui couvre un marché déjà au référentiel (même n° de marché normalisé et même montant ; sans n° : même client et même montant)
    *    ne crée pas de seconde fiche : elle se RATTACHE à la fiche existante (doctrine §8) et complète ses champs vides. */
+  /* Numéro de marché ramené à sa forme comparable : sans « Marché / négocié / N° », sans parenthèses (« passé par A/O … »), sans mention
+   * d'avenant (« et son avenant n°1 », « +AV n°1 »), sans zéros de tête (« 02/DEF/2021 » = « n°2/DEF/2021 », lot du 04/12/2026). Clé interne, jamais affichée. */
   function normaliserMarche(s) {
-    return sansAccents(String(s || '')).toUpperCase().replace(/MARCHE|NEGOCIE|CONTRAT|BON DE COMMANDE|N[°O]\s*|\s/g, '').replace(/ETSONAVENANT.*$/, '');
+    return sansAccents(String(s || '')).toUpperCase().replace(/\([^)]*\)/g, '').replace(/MARCHE|NEGOCIE|CONTRAT|BON DE COMMANDE|N[°O]\s*|\s/g, '')
+      .replace(/(ETSONAVENANT|ETAVENANT|\+AV|AVENANT).*$/, '').replace(/(^|[^0-9])0+(?=[0-9])/g, '$1').replace(/[-;:,.]+$/, '');
   }
   function cleDoublonReference(f) {
     if (!f) return null;
