@@ -30,6 +30,8 @@ check('1 M jetons en entrée + 100 k en sortie, par lot : 2 + 1 = 3 USD', Math.a
 check('hors lot : le double (6 USD)', Math.abs(M.coutUsd({ input_tokens: 1000000, output_tokens: 100000 }, 'claude-opus-5-5', false) - 6) < 1e-9);
 
 console.log('\n=== Plafonds aux bornes ===');
+var RT = require('../api/etude/routes.js');
+check('plafond par étude par défaut : 20 USD (DG 04/12/2026, « supprimer les plafonds par étude et mettre 20 $ »), plafond du mois inchangé à 40', RT._interne.PARAMS_DEFAUT.plafond_etude_usd === 20 && RT._interne.PARAMS_DEFAUT.plafond_mois_usd === 40 && /plafonds 20 USD par étude/.test(M.controlePlafonds(5, 0, {}).motif), M.controlePlafonds(5, 0, {}).motif);
 var P = { plafond_etude_usd: 3, plafond_mois_usd: 40 };
 check('estimation = plafond par étude : acceptée', M.controlePlafonds(3, 0, P).ok === true);
 var r1 = M.controlePlafonds(3.01, 0, P);

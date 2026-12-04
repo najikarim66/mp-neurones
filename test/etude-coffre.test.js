@@ -146,4 +146,18 @@ check('date remplie par l\'IA : signalée « à confirmer » et « Lu par l\'IA 
 check('Word : motif de non-lecture affiché ; version annulée barrée avec son motif, la v1 reste courante', /dates à saisir à la main/.test(tvi) && /data-version-annulee="2"/.test(hi) && /<s>v2 déposée le 02\/12\/2026/.test(hi) && /doublon/.test(tvi) && /Fichier : s.docx/.test(tvi));
 check('lecture en attente nommée', /data-ia="en_attente"/.test(hi) && /en attente/.test(tvi));
 check('document annulé : section « Documents annulés » avec date, auteur, motif et bouton Rétablir ; hors du tableau principal', /data-annules="1"/.test(hi) && /signataire changé/.test(tvi) && /data-retablir-coffre="i5"/.test(hi) && !/data-coffre-id="i5"/.test(hi));
+/* DG 04/12/2026 : la présentation de la société (moyens humains et techniques) du coffre est jointe à tout dossier. */
+console.log('\n=== Présentation de la société : type dédié, toujours jointe ===');
+(function () {
+  var T = M.COFFRE_TYPES.filter(function (t) { return t.cle === 'presentation_societe'; })[0];
+  check('type presentation_societe présent, libellé lisible, marqué toujours jointe ; seul type ainsi marqué', !!T && /Présentation de la société/.test(T.l) && T.toujours_jointe === true && M.COFFRE_TYPES.filter(function (t) { return t.toujours_jointe; }).length === 1);
+  var d1 = { id: 'c1', type: 'presentation_societe', versions: [{ v: 1, nom_fichier: 'MOYENS HUMAINS ET TECHNIQUE NEURONES.pdf', ext: 'pdf', depose_le: '2026-11-17T10:00:00.000Z' }] };
+  var d2 = { id: 'c2', type: 'presentation_societe', versions: [{ v: 1, nom_fichier: 'ancienne.pdf', ext: 'pdf', depose_le: '2026-10-01T10:00:00.000Z' }] };
+  var d3 = { id: 'c3', type: 'presentation_societe', archive: true, versions: [{ v: 1, nom_fichier: 'annulee.pdf', ext: 'pdf', depose_le: '2026-12-01T10:00:00.000Z' }] };
+  var d4 = { id: 'c4', type: 'autre', versions: [{ v: 1, nom_fichier: 'autre.pdf', ext: 'pdf', depose_le: '2026-12-02T10:00:00.000Z' }] };
+  check('documentPresentation : la plus récente version déposée parmi les documents actifs du type ; annulés et autres types ignorés ; coffre vide → null', M.documentPresentation([d2, d1, d3, d4]).id === 'c1' && M.documentPresentation([d4]) === null && M.documentPresentation([]) === null && M.documentPresentation(null) === null);
+  var hc = U.htmlCoffre([d1], Date.parse('2026-12-04T12:00:00Z'), null, { rappel_jours: 30 });
+  check('écran coffre : la présentation apparaît sous son type lisible, avec son fichier', /Présentation de la société/.test(hc) && /MOYENS HUMAINS ET TECHNIQUE NEURONES.pdf/.test(hc));
+})();
+
 fin();

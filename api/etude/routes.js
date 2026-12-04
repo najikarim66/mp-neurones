@@ -45,7 +45,7 @@ const IMPORT_MAX_LIGNES = 500;
 const TYPES_FICHIER = { "application/pdf": "pdf", "image/jpeg": "jpg", "image/png": "png",
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx" };
 
-const PARAMS_DEFAUT = { id: "etude_params", seuil_pre_etude: 50, pre_etude_active: true, plafond_etude_usd: 3, plafond_mois_usd: 40,
+const PARAMS_DEFAUT = { id: "etude_params", seuil_pre_etude: 50, pre_etude_active: true, plafond_etude_usd: 20, plafond_mois_usd: 40,
   modele: CL.MODELE_DEFAUT, marge_defaut: 0.3, pre_etude_depuis: null,
   coffre_rappel_jours: MPEtude.COFFRE_RAPPEL_JOURS, coffre_analyse_ia: true };
 
@@ -563,6 +563,14 @@ async function dossierComplet(db, etude, c) {
         l.fichier = (d.libelle || d.type) + " v" + v.v + "." + (v.ext || "pdf");
       }
     } else if (g) l.fichier = g.nom;
+  }
+  // Présentation de la société (coffre, DG 04/12/2026) : jointe à TOUT dossier, dans le dossier technique, sous son nom de fichier d'origine.
+  const pres = MPEtude.documentPresentation(c.coffre), vPres = pres ? MPEtude.versionCourante(pres) : null;
+  if (vPres && !faits["coffre_" + pres.id]) {
+    faits["coffre_" + pres.id] = 1;
+    const nomPres = (vPres.nom_fichier && /\.[a-z0-9]{2,5}$/i.test(vPres.nom_fichier) ? vPres.nom_fichier : (pres.libelle || "Presentation societe") + "." + (vPres.ext || "pdf")).replace(/[\\/:*?"<>|]/g, "-");
+    pieces.push({ dossier: "TECHNIQUE", nom: nomPres, buffer: await cont.getBlobClient(vPres.blob).downloadToBuffer() });
+    lignes.filter((l) => /^moyens_/.test(l.type)).forEach((l) => { l.fichier = (l.fichier ? l.fichier + " + " : "") + nomPres; });
   }
   // Références choisies : leur attestation de bonne exécution (coffre) est jointe ; personnel choisi : ses certificats scannés encore valides.
   const sur = (s) => String(s || "").replace(/[\\/:*?"<>|]/g, "-");

@@ -71,6 +71,9 @@
     { cle: 'qualification', l: 'Autre qualification, classification ou agrément', famille: 'qualification' },
     { cle: 'certificat', l: 'Certificat (ISO, agrément…)' },
     { cle: 'attestation_reference', l: 'Attestation de bonne exécution (par marché)' },
+    /* DG 04/12/2026 : « c'est ce document qu'il faut toujours garder dans les AO et offres » : la présentation de la société (moyens humains
+     * et techniques, références) déposée au coffre est jointe à TOUT dossier de réponse, dans le dossier technique. */
+    { cle: 'presentation_societe', l: 'Présentation de la société — moyens humains et techniques', toujours_jointe: true },
     { cle: 'rib', l: 'RIB' },
     { cle: 'autre', l: 'Autre document' }
   ];
@@ -469,6 +472,13 @@
   var CHAMPS_DOC = ['type', 'libelle', 'marche_ref'], CHAMPS_VERSION = ['date_emission', 'date_validite'];
   function journal(doc, entree) { (doc.historique = doc.historique || []).push(entree); }
   function versionDe(doc, v) { var vs = (doc && doc.versions) || []; for (var i = 0; i < vs.length; i++) if (String(vs[i].v) === String(v)) return vs[i]; return null; }
+  /* Document du coffre joint à tout dossier (type marqué toujours_jointe, actif, avec une version active) ; null sinon. */
+  function documentPresentation(coffre) {
+    var types = {}; COFFRE_TYPES.forEach(function (t) { if (t.toujours_jointe) types[t.cle] = 1; });
+    var docs = (coffre || []).filter(function (d) { return d && !d.archive && types[d.type] && versionCourante(d); });
+    docs.sort(function (a, b) { var va = versionCourante(a), vb = versionCourante(b); return String(vb.depose_le || '').localeCompare(String(va.depose_le || '')); });
+    return docs[0] || null;
+  }
   function modifierDocCoffre(doc, champs, par, le) {
     champs = champs || {};
     if (champs.type != null && !COFFRE_TYPES.some(function (t) { return t.cle === champs.type; })) return { ok: false, erreur: 'Type de document inconnu' };
@@ -1178,7 +1188,7 @@
    * clé, le tick relançait la pré-étude à chaque passage (87 versions refusées sur un même AO). */
   function cleRefus(params, mois, versionEstimation) {
     params = params || {};
-    return [mois || '', params.modele || '', params.plafond_etude_usd == null ? 3 : params.plafond_etude_usd,
+    return [mois || '', params.modele || '', params.plafond_etude_usd == null ? 20 : params.plafond_etude_usd,
       params.plafond_mois_usd == null ? 40 : params.plafond_mois_usd, versionEstimation || ''].join('|');
   }
   /* Motif pour ne PAS relancer la pré-étude sur ce DCE (null = à lancer). etudes : versions de l'AO, toutes. */
@@ -1281,7 +1291,7 @@
   }
   function controlePlafonds(estimation, consoMois, params) {
     params = params || {};
-    var pe = params.plafond_etude_usd == null ? 3 : params.plafond_etude_usd, pm = params.plafond_mois_usd == null ? 40 : params.plafond_mois_usd;
+    var pe = params.plafond_etude_usd == null ? 20 : params.plafond_etude_usd, pm = params.plafond_mois_usd == null ? 40 : params.plafond_mois_usd;
     if (estimation == null) return { ok: false, motif: 'coût non estimable' };
     if (estimation > pe) return { ok: false, motif: 'coût estimé ' + estimation.toFixed(2) + ' USD au-dessus du plafond par étude (' + pe + ' USD)' };
     if ((consoMois || 0) + estimation > pm) return { ok: false, motif: 'plafond du mois atteint : ' + (consoMois || 0).toFixed(2) + ' + ' + estimation.toFixed(2) + ' USD dépasse ' + pm + ' USD' };
@@ -1304,7 +1314,7 @@
     annulerFiche: annulerDocCoffre, retablirFiche: retablirDocCoffre, lireTableauImport: lireTableauImport, lireCsv: lireCsv, attestationDe: attestationDe, proposerReferences: proposerReferences,
     lireReponseReference: lireReponseReference, ficheDepuisLecture: ficheDepuisLecture, confirmerFiche: confirmerFiche, A_CONFIRMER_REF: A_CONFIRMER_REF,
     classerPageLot: classerPageLot, fusionnerLecturesLot: fusionnerLecturesLot, grouperPagesLot: grouperPagesLot, libellePages: libellePages,
-    normaliserMarche: normaliserMarche, cleDoublonReference: cleDoublonReference, trouverDoublonReference: trouverDoublonReference, confirmationAutomatique: confirmationAutomatique, complementsDoublon: complementsDoublon, miseAJourDoublon: miseAJourDoublon, dateReference: dateReference, trierReferencesRecentes: trierReferencesRecentes,
+    documentPresentation: documentPresentation, normaliserMarche: normaliserMarche, cleDoublonReference: cleDoublonReference, trouverDoublonReference: trouverDoublonReference, confirmationAutomatique: confirmationAutomatique, complementsDoublon: complementsDoublon, miseAJourDoublon: miseAJourDoublon, dateReference: dateReference, trierReferencesRecentes: trierReferencesRecentes,
     etatCertification: etatCertification, libelleCertification: libelleCertification, certificationsDe: certificationsDe, alertesCertifications: alertesCertifications, grouperCertifications: grouperCertifications, personnelActif: personnelActif, CATEGORIES_EFFECTIF: CATEGORIES_EFFECTIF, categorieEffectif: categorieEffectif, effectifParCategorie: effectifParCategorie,
     originePiece: originePiece, ligneDossier: ligneDossier, compteursDossier: compteursDossier,
     lireBordereauFeuilles: lireBordereauFeuilles, choisirFeuilles: choisirFeuilles, chercherPA: chercherPA, prixVente: prixVente, totauxBordereau: totauxBordereau,
