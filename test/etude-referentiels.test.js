@@ -384,3 +384,19 @@ var chaine = Promise.all(tests).then(function () { return appeler('references', 
     }).catch(function (e) { check('lot scanné : sans exception', false, e && e.stack); });
   }));
 })();
+
+/* Coffre : les attestations de bonne exécution dans une section compacte (DG 04/12/2026, 42 attestations scannées), sans notion de validité,
+ * de la plus récente à la plus ancienne ; une longue liste de documents annulés se replie. */
+(function () {
+  console.log('\n=== Coffre : section compacte des attestations ===');
+  var docs = [{ id: 'f', type: 'attestation_fiscale', versions: [{ v: 1, ext: 'pdf', blob: 'f/1.pdf', date_emission: '2026-03-31', date_validite: '2027-03-31', depose_le: '2026-11-17' }] },
+    { id: 'a1', type: 'attestation_reference', marche_ref: '12/2021', libelle: 'Attestation de bonne exécution — ONCF (marché 12/2021)', versions: [{ v: 1, ext: 'pdf', blob: 'a1/v1.pdf', nom_fichier: 'x.pdf', date_emission: '2022-04-20', depose_le: '2026-12-04' }] },
+    { id: 'a2', type: 'attestation_reference', marche_ref: '9/2025', libelle: 'Attestation de bonne exécution — ANEF (marché 9/2025)', versions: [{ v: 1, ext: 'pdf', blob: 'a2/v1.pdf', nom_fichier: 'y.pdf', date_emission: '2026-01-10', depose_le: '2026-12-04' }] }];
+  for (var i = 0; i < 12; i++) docs.push({ id: 'z' + i, type: 'attestation_reference', archive: true, annulation: { le: '2026-12-04', par: 'u', motif: 'Doublon' }, versions: [] });
+  var h = U.htmlCoffre(docs, Date.parse(LE), null, { rappel_jours: 30, analyse_ia: true });
+  var sec = h.slice(h.indexOf('data-attestations='), h.indexOf('data-annules='));
+  check('section « Attestations de bonne exécution » : 2 attestations, la plus récente (ANEF 2026) avant ONCF 2022, client sans le préfixe du libellé', /data-attestations="2"/.test(h) && sec.indexOf('ANEF') < sec.indexOf('ONCF') && /<td>ONCF<\/td>/.test(sec));
+  check('chaque ligne : Voir, Modifier, Annuler ; aucune mention de validité ; hors du tableau principal, pas de ligne « Absent du coffre » pour ce type', /data-voir-coffre="a1"/.test(sec) && /data-annuler-coffre="a1"/.test(sec) && !/validit/.test(sec) && h.indexOf('data-coffre-id="a1"') > h.indexOf('data-attestations=') && !/<td>Attestation de bonne exécution \(par marché\)<\/td><td colspan/.test(h));
+  check('12 documents annulés : section repliée avec le compte ; 1 seul : tableau direct', /data-annules="12"/.test(h) && /<details><summary[^>]*>12 documents annulés/.test(h) && !/<details>/.test(U.htmlCoffre(docs.slice(0, 4), Date.parse(LE), null, {})));
+  check('sans attestation : section présente avec le renvoi vers Références clients', /data-attestations="0"/.test(U.htmlCoffre(docs.slice(0, 1), Date.parse(LE), null, {})) && /Références clients/.test(U.htmlCoffre(docs.slice(0, 1), Date.parse(LE), null, {})));
+})();

@@ -376,6 +376,7 @@
     for (var k = 0; k < M.COFFRE_TYPES.length; k++) {
       var T = M.COFFRE_TYPES[k];
       if (filtre && filtre !== T.cle) continue;
+      if (T.cle === 'attestation_reference') continue; /* section compacte dédiée, plus bas */
       var ds = parType[T.cle] || [];
       if (!ds.length) { rows += '<tr data-type="' + T.cle + '"><td>' + e(T.l) + '</td><td colspan="3"><span class="et-tag bad">Absent du coffre</span></td><td><button class="et-btn sm" data-deposer="' + T.cle + '">Déposer</button></td></tr>'; continue; }
       for (var j = 0; j < ds.length; j++) {
@@ -389,14 +390,22 @@
           '<td style="font-size:13px">' + hist + '</td><td style="min-width:170px"><div class="et-btns" style="flex-direction:column;align-items:stretch;white-space:nowrap"><button class="et-btn sm" data-modifier-coffre="' + e(d.id) + '">Modifier</button><button class="et-btn sm" data-nouvelle-version="' + e(d.id) + '">Nouvelle version</button><button class="et-btn sm" data-annuler-coffre="' + e(d.id) + '">Annuler le document</button></div></td></tr>';
       }
     }
-    var sa = annules.length ? '<section class="et-card" data-annules="' + annules.length + '"><h2>Documents annulés <small>gardés pour l\'historique, jamais joints à un dossier</small></h2><div class="et-tbl"><table><thead><tr><th>Type</th><th>Document</th><th>Annulé le</th><th>Par</th><th>Motif</th><th></th></tr></thead><tbody>' +
+    /* Attestations de bonne exécution (DG 04/12/2026 : 42 références scannées) : une ligne compacte par attestation, de la plus récente à la plus ancienne,
+     * sans notion de validité (une attestation n'expire pas) ; gérées depuis « Références clients ». */
+    var atts = (parType.attestation_reference || []).slice().sort(function (a, b) { var va = M.versionCourante(a), vb = M.versionCourante(b); var da = va && va.date_emission || '', db = vb && vb.date_emission || ''; if (da !== db) return da < db ? 1 : -1; return String(a.libelle || '').localeCompare(String(b.libelle || '')); });
+    var sAtt = '<section class="et-card" data-attestations="' + atts.length + '"><h2>Attestations de bonne exécution <small>' + (atts.length ? atts.length + ' au coffre, une par référence, de la plus récente à la plus ancienne' : 'aucune au coffre') + ' — déposées et confirmées depuis « Références clients »</small></h2>' +
+      (atts.length ? '<div class="et-tbl"><table><thead><tr><th>Émise le</th><th>Client</th><th>Marché n°</th><th>Fichier</th><th></th></tr></thead><tbody>' +
+        atts.map(function (d) { var v = M.versionCourante(d); var client = String(d.libelle || '').replace(/^Attestation de bonne exécution\s*[—-]\s*/, '').replace(/\s*\(marché [^)]*\)\s*$/, ''); return '<tr data-type="attestation_reference" data-coffre-id="' + e(d.id) + '"><td style="white-space:nowrap">' + e(v && v.date_emission ? M.dateFR(v.date_emission) : 'non renseignée') + '</td><td>' + e(client || 'client à confirmer') + '</td><td>' + e(d.marche_ref || 'non renseigné') + '</td><td class="et-note" data-fichier-nom="1">' + e(v ? M.nomFichierVersion(v) : 'aucune version active') + '</td><td style="white-space:nowrap">' + (v ? '<button class="et-btn sm" data-voir-coffre="' + e(d.id) + '" data-v="' + v.v + '">Voir</button> ' : '') + '<button class="et-btn sm" data-modifier-coffre="' + e(d.id) + '">Modifier</button> <button class="et-btn sm" data-annuler-coffre="' + e(d.id) + '">Annuler</button></td></tr>'; }).join('') +
+        '</tbody></table></div>' : '<p class="et-note">Scanner les attestations depuis « Références clients » : chacune entre ici et crée sa fiche de référence.</p>') + '</section>';
+    var tAnn = '<div class="et-tbl"><table><thead><tr><th>Type</th><th>Document</th><th>Annulé le</th><th>Par</th><th>Motif</th><th></th></tr></thead><tbody>' +
       annules.map(function (d) { var an = d.annulation || {}; return '<tr data-annule="' + e(d.id) + '"><td>' + e(M.libelleDe(M.COFFRE_TYPES, d.type)) + '</td><td>' + e(d.libelle || M.libelleDe(M.COFFRE_TYPES, d.type)) + '</td><td>' + e(an.le ? M.dateFR(an.le.slice(0, 10)) : 'date non enregistrée') + '</td><td>' + e(an.par || 'non enregistré') + '</td><td>' + e(an.motif || 'motif non enregistré') + '</td><td><button class="et-btn sm" data-retablir-coffre="' + e(d.id) + '">Rétablir</button></td></tr>'; }).join('') +
-      '</tbody></table></div></section>' : '<p class="et-note" data-annules="0">Aucun document annulé.</p>';
+      '</tbody></table></div>';
+    var sa = annules.length ? '<section class="et-card" data-annules="' + annules.length + '"><h2>Documents annulés <small>gardés pour l\'historique, jamais joints à un dossier</small></h2>' + (annules.length > 10 ? '<details><summary style="cursor:pointer;font-size:14px">' + annules.length + ' documents annulés : afficher la liste</summary>' + tAnn + '</details>' : tAnn) + '</section>' : '<p class="et-note" data-annules="0">Aucun document annulé.</p>';
     return cssTag() + '<div class="et-wrap" data-ecran="coffre">' + alertes + '<section class="et-card"><h2>Documents de la société <small>coffre privé : liens de lecture valables 10 minutes, rien n\'est public</small></h2>' +
       '<div class="et-btns" style="margin-bottom:10px"><button class="et-btn pri" data-deposer="">Déposer un document</button>' + (filtre ? '<button class="et-btn" data-filtre-coffre="">Voir tous les types</button>' : '') + '</div>' +
       '<div class="et-tbl"><table><thead><tr><th>Type</th><th>Document</th><th>Validité</th><th>Versions</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
       '<p class="et-note">Ces pièces sont jointes au dossier de réponse, jamais envoyées avec l\'étude du DCE. ' + (opts.analyse_ia ? 'Au dépôt, l\'IA lit une fois le document (PDF, JPEG ou PNG, un appel séparé) pour relever la date de fin de validité : une date laissée vide est remplie et marquée « relevée par l\'IA », une date saisie n\'est jamais remplacée sans votre accord. ' : 'La lecture des dates par l\'IA est désactivée (Paramètres). ') +
-      'Rappel de renouvellement ' + jours + ' jours avant la fin de validité, ici et sur le tableau de bord. Une pièce expirée ou qui expire avant la date de dépôt sort en rouge dans le dossier de l\'AO.</p></section>' + sa + '</div>';
+      'Rappel de renouvellement ' + jours + ' jours avant la fin de validité, ici et sur le tableau de bord. Une pièce expirée ou qui expire avant la date de dépôt sort en rouge dans le dossier de l\'AO.</p></section>' + sAtt + sa + '</div>';
   }
 
   /* ---------- Référentiels de réponse (demande du DG 03/12/2026) : références clients, certifications des salariés ---------- */
