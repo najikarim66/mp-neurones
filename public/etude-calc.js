@@ -740,6 +740,39 @@
     return { ok: true };
   }
 
+  /* ---------- Chaîne automatique (DG 04/12/2026 : « il faut que ce soit automatique ; confiance haute → confirmée ») ----------
+   * 1) Une attestation lue en confiance HAUTE, avec client, objet et un n° de marché ou un montant, est confirmée à la création (mode « automatique »,
+   *    tracé dans l'historique). Les autres restent « à confirmer ».
+   * 2) Une attestation qui couvre un marché déjà au référentiel (même n° de marché normalisé et même montant ; sans n° : même client et même montant)
+   *    ne crée pas de seconde fiche : elle se RATTACHE à la fiche existante (doctrine §8) et complète ses champs vides. */
+  function normaliserMarche(s) {
+    return sansAccents(String(s || '')).toUpperCase().replace(/MARCHE|NEGOCIE|CONTRAT|BON DE COMMANDE|N[°O]\s*|\s/g, '').replace(/ETSONAVENANT.*$/, '');
+  }
+  function cleDoublonReference(f) {
+    if (!f) return null;
+    var m = normaliserMarche(f.marche_ref), mt = f.montant == null || f.montant === '' ? null : Math.round(Number(f.montant));
+    if (m && mt != null) return 'M:' + m + '|' + mt;
+    if (m) return 'M:' + m;
+    var c = sansAccents(String(f.client || '')).toLowerCase().replace(/[^a-z0-9]+/g, ' ').replace(/^\s+|\s+$/g, '');
+    if (c && mt != null) return 'C:' + c + '|' + mt;
+    return null;
+  }
+  function trouverDoublonReference(lecture, refs) {
+    var k = cleDoublonReference(lecture); if (!k) return null;
+    for (var i = 0; i < (refs || []).length; i++) { var r = refs[i]; if (r && !r.archive && cleDoublonReference(r) === k) return r; }
+    return null;
+  }
+  function confirmationAutomatique(lecture) {
+    return !!(lecture && lecture.confiance === 'haute' && lecture.client && lecture.objet && (lecture.marche_ref || lecture.montant != null));
+  }
+  var CHAMPS_COMPLETABLES = ['date_debut', 'date_fin', 'annee', 'montant', 'lieu', 'domaine'];
+  /* Champs vides de la fiche que la nouvelle lecture renseigne (jamais d'écrasement). */
+  function complementsDoublon(fiche, lecture) {
+    var out = {}, n = 0;
+    CHAMPS_COMPLETABLES.forEach(function (c) { if ((fiche[c] == null || fiche[c] === '') && lecture && lecture[c] != null && lecture[c] !== '') { out[c] = lecture[c]; n++; } });
+    return n ? out : null;
+  }
+
   /* ---------- Lot scanné : plusieurs attestations à la suite dans UN PDF (DG 04/12/2026, « toutes les attestations d'un coup dans le chargeur ») ----------
    * Chaque page est lue séparément par l'IA, qui dit si elle COMMENCE une attestation (debut), la CONTINUE (suite) ou est VIERGE.
    * Le code regroupe : une attestation = une page « debut » suivie de ses pages « suite ». Sans classement lisible : une page où rien
@@ -1256,7 +1289,8 @@
     normaliserChamp: normaliserChamp, normaliserReference: normaliserReference, normaliserCertification: normaliserCertification, creerFiche: creerFiche, modifierFiche: modifierFiche,
     annulerFiche: annulerDocCoffre, retablirFiche: retablirDocCoffre, lireTableauImport: lireTableauImport, lireCsv: lireCsv, attestationDe: attestationDe, proposerReferences: proposerReferences,
     lireReponseReference: lireReponseReference, ficheDepuisLecture: ficheDepuisLecture, confirmerFiche: confirmerFiche, A_CONFIRMER_REF: A_CONFIRMER_REF,
-    classerPageLot: classerPageLot, fusionnerLecturesLot: fusionnerLecturesLot, grouperPagesLot: grouperPagesLot, libellePages: libellePages, dateReference: dateReference, trierReferencesRecentes: trierReferencesRecentes,
+    classerPageLot: classerPageLot, fusionnerLecturesLot: fusionnerLecturesLot, grouperPagesLot: grouperPagesLot, libellePages: libellePages,
+    normaliserMarche: normaliserMarche, cleDoublonReference: cleDoublonReference, trouverDoublonReference: trouverDoublonReference, confirmationAutomatique: confirmationAutomatique, complementsDoublon: complementsDoublon, dateReference: dateReference, trierReferencesRecentes: trierReferencesRecentes,
     etatCertification: etatCertification, libelleCertification: libelleCertification, certificationsDe: certificationsDe, alertesCertifications: alertesCertifications, grouperCertifications: grouperCertifications, personnelActif: personnelActif, CATEGORIES_EFFECTIF: CATEGORIES_EFFECTIF, categorieEffectif: categorieEffectif, effectifParCategorie: effectifParCategorie,
     originePiece: originePiece, ligneDossier: ligneDossier, compteursDossier: compteursDossier,
     lireBordereauFeuilles: lireBordereauFeuilles, choisirFeuilles: choisirFeuilles, chercherPA: chercherPA, prixVente: prixVente, totauxBordereau: totauxBordereau,

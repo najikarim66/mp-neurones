@@ -632,9 +632,42 @@ async function enregistrerAttestation(db, o) {
   if (!r.ok) throw new Error("fiche impossible : " + r.erreur);
   r.fiche.a_confirmer = true; r.fiche.attestation_coffre_id = docId; r.fiche.lecture = Object.assign({ fichier: o.nom_fichier || null, manquants: champs.manquants }, o.lot ? { lot: { id: o.lot.id, pages: o.lot.pages } } : {}, analyse);
   r.fiche.historique.push({ le, par: o.par, action: "lecture_ia", etat: analyse.etat, motif: analyse.motif || null, cout_usd: analyse.cout_usd || null, confiance: lecture ? lecture.confiance : null });
+  // Règle DG 04/12/2026 : lecture en confiance haute (client, objet, marché ou montant lus) → confirmée automatiquement, tracé.
+  if (analyse.etat === "lue" && MPEtude.confirmationAutomatique(lecture)) {
+    r.fiche.a_confirmer = false; r.fiche.confirmation = { le, par: o.par, mode: "automatique", motif: "lecture par l'IA en confiance haute (règle DG 04/12/2026)" };
+    r.fiche.historique.push({ le, par: o.par, action: "confirmation", mode: "automatique", motif: r.fiche.confirmation.motif });
+  }
   await C.items.create(r.fiche);
   return { fiche: rendu(r.fiche), document: rendu(doc), analyse };
 }
+/* Doublon au dépôt (doctrine §8) : le marché est déjà au référentiel → pas de seconde fiche. Le fichier devient une nouvelle version du document
+ * du coffre de la fiche existante (sauf fichier strictement identique : nom et taille, journalisé sans dépôt), et la lecture complète les champs
+ * vides de la fiche (jamais d'écrasement, modification journalisée). */
+async function rattacherDoublon(db, existante, o) {
+  const le = o.le || maintenantISO(), C = await conteneurFiches(db, C_REFERENCES);
+  const rf = await C.item(existante.id, existante.id).read(); const fiche = rf && rf.resource; if (!fiche) return null;
+  let doc = null;
+  if (fiche.attestation_coffre_id) { try { const rd = await db.container(C_COFFRE).item(fiche.attestation_coffre_id, fiche.attestation_coffre_id).read(); doc = rd && rd.resource; } catch (e) { doc = null; } }
+  let stocke = false, version = null;
+  if (doc && !doc.archive) {
+    const identique = (doc.versions || []).some((v) => v.nom_fichier === String(o.nom_fichier || "").slice(0, 200) && v.taille === o.oct.length);
+    if (!identique) {
+      const n = (doc.versions || []).length + 1, blob = doc.id + "/v" + n + "." + o.ext;
+      await DEPS.televerser(blob, o.oct, o.mime);
+      version = { v: n, blob, ext: o.ext, nom_fichier: String(o.nom_fichier || "").slice(0, 200), taille: o.oct.length, date_emission: o.lecture && o.lecture.date_attestation || null, date_validite: null, depose_le: le, depose_par: o.par, analyse: Object.assign({}, o.analyse, { type_detecte: "Attestation de bonne exécution", doublon_de: fiche.id }) };
+      if (version.date_emission) version.date_emission_source = "ia";
+      (doc.versions = doc.versions || []).push(version); stocke = true;
+      await db.container(C_COFFRE).items.upsert(doc);
+    }
+  }
+  const comp = MPEtude.complementsDoublon(fiche, o.lecture);
+  if (comp) MPEtude.modifierFiche(fiche, comp, o.par, le);
+  const motif = "déjà au référentiel (" + (fiche.client || "") + (fiche.marche_ref ? ", marché " + fiche.marche_ref : "") + ") : " + (stocke ? "fichier rattaché comme version " + version.v + " de l'attestation" : (doc ? "fichier identique déjà au coffre, non redéposé" : "fiche sans attestation au coffre, fichier non déposé")) + (comp ? ", champs complétés : " + Object.keys(comp).join(", ") : "");
+  (fiche.historique = fiche.historique || []).push({ le, par: o.par, action: "doublon", fichier: o.nom_fichier || null, stocke, version: version ? version.v : null, complements: comp ? Object.keys(comp) : null, lot: o.lot ? o.lot : null });
+  await C.items.upsert(fiche);
+  return { doublon: true, motif, fiche: rendu(fiche), document: doc ? rendu(doc) : null, analyse: o.analyse };
+}
+async function refsActives(db) { return (await lireFiches(db, C_REFERENCES)).filter((r) => !r.archive); }
 /* Scan d'UNE attestation de référence (DG 03/12/2026) : dépôt dans le coffre (type attestation_reference), lecture IA, fiche « à confirmer ».
  * Sans clé ou IA coupée : le document est déposé et la fiche créée vide (à saisir), avec le motif. Plafond : celui d'une étude. */
 function octetsFichier(f) {
@@ -648,7 +681,10 @@ function octetsFichier(f) {
 async function scannerAttestation(db, f, params, par) {
   const { ext, oct } = octetsFichier(f);
   const l = await lireAttestationIA(oct, ext, f.nom_fichier, params);
-  return enregistrerAttestation(db, { oct, ext, mime: f.mime, nom_fichier: f.nom_fichier, lecture: l.lecture, analyse: l.analyse, par, le: l.analyse.le });
+  const o = { oct, ext, mime: f.mime, nom_fichier: f.nom_fichier, lecture: l.lecture, analyse: l.analyse, par, le: l.analyse.le };
+  const ex = l.lecture ? MPEtude.trouverDoublonReference(l.lecture, await refsActives(db)) : null;
+  if (ex) { const r = await rattacherDoublon(db, ex, o); if (r) return r; }
+  return enregistrerAttestation(db, o);
 }
 
 /* ---------- Lot scanné (DG 04/12/2026 : « toutes les attestations d'un coup dans le chargeur ») ----------
@@ -710,9 +746,12 @@ async function lotAssembler(db, b, par) {
     for (const g of aFaire) {
       const oct = await LP.extrairePages(original, g.pages), nom = lot.fichier + " (" + MPEtude.libellePages(g.pages) + ")";
       const analyse = g.lecture ? Object.assign({ etat: "lue", le, cout_usd: g.cout_usd, lot_pages: g.pages }, g.lecture) : { etat: g.etat, le, motif: g.motif, cout_usd: g.cout_usd, lot_pages: g.pages };
-      const r = await enregistrerAttestation(db, { oct, ext: "pdf", mime: "application/pdf", nom_fichier: nom, lecture: g.lecture, analyse, par, le, lot: { id: lot.id, pages: g.pages } });
-      g.fait = true; g.fiche_id = r.fiche.id; g.coffre_id = r.document.id;
-      lot.resultats.push({ pages: g.pages, fiche_id: r.fiche.id, coffre_id: r.document.id, client: r.fiche.client, objet: r.fiche.objet, marche_ref: r.fiche.marche_ref, etat: analyse.etat, motif: analyse.motif || null, confiance: g.lecture ? g.lecture.confiance : null });
+      const o = { oct, ext: "pdf", mime: "application/pdf", nom_fichier: nom, lecture: g.lecture, analyse, par, le, lot: { id: lot.id, pages: g.pages } };
+      const ex = g.lecture ? MPEtude.trouverDoublonReference(g.lecture, await refsActives(db)) : null;
+      let r = ex ? await rattacherDoublon(db, ex, o) : null;
+      if (!r) r = await enregistrerAttestation(db, o);
+      g.fait = true; g.fiche_id = r.fiche.id; g.coffre_id = r.document ? r.document.id : null;
+      lot.resultats.push({ pages: g.pages, fiche_id: r.fiche.id, coffre_id: g.coffre_id, client: r.fiche.client, objet: r.fiche.objet, marche_ref: r.fiche.marche_ref, etat: analyse.etat, motif: r.doublon ? r.motif : (analyse.motif || null), confiance: g.lecture ? g.lecture.confiance : null, doublon: !!r.doublon, confirmee: !r.fiche.a_confirmer });
     }
   }
   lot.etat = lot.groupes.every((g) => g.fait) ? "assemble" : "assemblage";
@@ -1044,4 +1083,4 @@ module.exports = async function routesEtude(fn, context, req, outils) {
   return false;
 };
 module.exports._interne = { preparer, soumettreAnalyse, soumettreOcr, articlesTableur, contextePieces, tick, lancer, finaliser, PIECES, semainesDe, catalogueAchats, PARAMS_DEFAUT, texteOcrEnPages, cleRefusCourante, purgerRefusees, PURGE_LOT, analyserVersionCoffre, DEPS,
-  lignesTableur, celluleTexte, referencesPour, choixReference, avecCertifications, C_REFERENCES, C_CERTIFS, C_LOTS, IMPORT_MAX_LIGNES, LOT_MAX_PAGES, LOT_GROUPES_PAR_APPEL, scannerAttestation, lireAttestationIA, enregistrerAttestation, lotOuvrir, lotPage, lotAssembler };
+  lignesTableur, celluleTexte, referencesPour, choixReference, avecCertifications, C_REFERENCES, C_CERTIFS, C_LOTS, IMPORT_MAX_LIGNES, LOT_MAX_PAGES, LOT_GROUPES_PAR_APPEL, scannerAttestation, lireAttestationIA, enregistrerAttestation, rattacherDoublon, lotOuvrir, lotPage, lotAssembler };

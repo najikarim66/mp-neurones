@@ -248,10 +248,26 @@ var chaine = Promise.all(tests).then(function () { return appeler('references', 
     var docs = Object.keys(db.store.mp_coffre_docs).map(function (k) { return db.store.mp_coffre_docs[k]; }), refs = Object.keys(db.store.mp_references).map(function (k) { return db.store.mp_references[k]; });
     check('scan : le fichier est téléversé puis lu avec son nom', Object.keys(blobs).length === 1 && blobs[Object.keys(blobs)[0]].octets === 'PDF' && appels[0].nom === 'ONCF 12-2021.pdf' && appels[0].mime === 'application/pdf');
     check('coffre : un document attestation_reference, marché 12/2021, libellé nommant le client, version avec analyse « lue » et date d\'émission lue', docs.length === 1 && docs[0].type === 'attestation_reference' && docs[0].marche_ref === '12/2021' && /ONCF/.test(docs[0].libelle) && docs[0].versions[0].analyse.etat === 'lue' && docs[0].versions[0].date_emission === '2022-04-20' && docs[0].versions[0].date_emission_source === 'ia', JSON.stringify(docs[0]));
-    check('référence : source scan, à confirmer, rattachée au document du coffre, client / objet / montant / année lus, coût relevé', refs.length === 1 && refs[0].source === 'scan' && refs[0].a_confirmer === true && refs[0].attestation_coffre_id === docs[0].id && refs[0].client === 'ONCF' && refs[0].montant === 1250000 && refs[0].annee === 2022 && refs[0].lecture.etat === 'lue' && refs[0].lecture.cout_usd > 0 && refs[0].historique[1].action === 'lecture_ia', JSON.stringify(refs[0]));
+    check('référence : source scan, CONFIRMÉE AUTOMATIQUEMENT (confiance haute, règle DG 04/12/2026) avec le mode tracé dans l\'historique, rattachée au document du coffre, client / objet / montant / année lus, coût relevé', refs.length === 1 && refs[0].source === 'scan' && refs[0].a_confirmer === false && refs[0].confirmation.mode === 'automatique' && refs[0].historique[2].action === 'confirmation' && refs[0].historique[2].mode === 'automatique' && refs[0].attestation_coffre_id === docs[0].id && refs[0].client === 'ONCF' && refs[0].montant === 1250000 && refs[0].annee === 2022 && refs[0].lecture.etat === 'lue' && refs[0].lecture.cout_usd > 0 && refs[0].historique[1].action === 'lecture_ia', JSON.stringify(refs[0]));
     check('réponse : fiche, document, analyse', r.fiche && r.document && r.analyse.etat === 'lue');
-    var prop = M.proposerReferences(refs, [], 'câblage', docs, 3);
-    check('proposition par AO : attestation rattachée par l\'identifiant du coffre, mention « à confirmer » portée', prop[0].attestation === 'dans le coffre' && prop[0].attestation_coffre_id === docs[0].id && prop[0].a_confirmer === true && /fiche à confirmer/.test(U.htmlChoixReferences(prop, [])));
+    check('écran : la fiche confirmée automatiquement le dit (note), sans bouton Confirmer', /data-confirmation-auto="1"/.test(U.htmlReferences(refs, docs, Date.now(), { analyse_ia: true })) && !/data-ref-confirmer=/.test(U.htmlReferences(refs, docs, Date.now(), { analyse_ia: true })));
+    // Même attestation redéposée sous un autre nom : doublon → rattachée comme version 2 du document du coffre, aucune seconde fiche.
+    return R._interne.scannerAttestation(db, { nom_fichier: 'ONCF bis.pdf', mime: 'application/pdf', contenu: Buffer.from('PDF2').toString('base64') }, PARAMS, 'u');
+  }).then(function (r) {
+    var docs = Object.keys(db.store.mp_coffre_docs).map(function (k) { return db.store.mp_coffre_docs[k]; }), refs = Object.keys(db.store.mp_references).map(function (k) { return db.store.mp_references[k]; });
+    check('doublon (même marché, même montant) : pas de seconde fiche, fichier rattaché en version 2 de l\'attestation, motif en clair, historique « doublon »', r.doublon === true && refs.length === 1 && docs.length === 1 && docs[0].versions.length === 2 && docs[0].versions[1].nom_fichier === 'ONCF bis.pdf' && /déjà au référentiel/.test(r.motif) && /version 2/.test(r.motif) && refs[0].historique[refs[0].historique.length - 1].action === 'doublon', JSON.stringify(r.motif));
+    return R._interne.scannerAttestation(db, { nom_fichier: 'ONCF 12-2021.pdf', mime: 'application/pdf', contenu: Buffer.from('PDF').toString('base64') }, PARAMS, 'u');
+  }).then(function (r) {
+    var docs = Object.keys(db.store.mp_coffre_docs).map(function (k) { return db.store.mp_coffre_docs[k]; });
+    check('fichier strictement identique (même nom, même taille) redéposé : journalisé, rien de redéposé', r.doublon === true && docs[0].versions.length === 2 && /identique/.test(r.motif));
+    // Lecture en confiance moyenne, autre marché, sans date : fiche à confirmer.
+    R._interne.DEPS.lireReference = function () { var t = 'CLIENT: OCP\nOBJET: Vidéosurveillance\nMARCHE_REF: 7/2023\nMONTANT: 500000\nCONFIANCE: moyenne'; return Promise.resolve({ texte: t, lecture: M.lireReponseReference(t), usage: { input_tokens: 3000, output_tokens: 100 }, modele: 'm' }); };
+    return R._interne.scannerAttestation(db, { nom_fichier: 'OCP.pdf', mime: 'application/pdf', contenu: Buffer.from('PDF3').toString('base64') }, PARAMS, 'u');
+  }).then(function (r) {
+    var docs = Object.keys(db.store.mp_coffre_docs).map(function (k) { return db.store.mp_coffre_docs[k]; }), refs = Object.keys(db.store.mp_references).map(function (k) { return db.store.mp_references[k]; });
+    check('confiance moyenne : fiche créée « à confirmer », sans confirmation automatique', r.fiche.a_confirmer === true && !r.fiche.confirmation && refs.length === 2);
+    var prop = M.proposerReferences(refs, [], 'vidéosurveillance', docs, 3);
+    check('proposition par AO : attestation rattachée par l\'identifiant du coffre, mention « à confirmer » portée', prop[0].attestation === 'dans le coffre' && prop[0].attestation_coffre_id === r.fiche.attestation_coffre_id && prop[0].a_confirmer === true && /fiche à confirmer/.test(U.htmlChoixReferences(prop, [])));
     var hR = U.htmlReferences(refs, docs, Date.now(), { analyse_ia: true });
     check('écran : bouton « Scanner des attestations », fiche marquée à confirmer avec bouton Confirmer, bandeau de relecture', /data-ref-scanner/.test(hR) && /data-reference-a-confirmer="1"/.test(hR) && /data-ref-confirmer="r/.test(hR) && /data-nb-a-confirmer="1"/.test(hR));
     check('écran sans IA : pas de bouton Scanner', !/data-ref-scanner/.test(U.htmlReferences(refs, docs, Date.now(), { analyse_ia: false })));
@@ -259,7 +275,7 @@ var chaine = Promise.all(tests).then(function () { return appeler('references', 
     R._interne.DEPS.lireReference = function () { return Promise.reject(new Error('délai dépassé')); };
     return R._interne.scannerAttestation(db, { nom_fichier: 'flou.jpg', mime: 'image/jpeg', contenu: Buffer.from('JPG').toString('base64') }, PARAMS, 'u');
   }).then(function (r) {
-    check('lecture en échec : attestation quand même déposée, fiche « À CONFIRMER » avec le motif, manquants client et objet', r.analyse.etat === 'echec' && /délai dépassé/.test(r.analyse.motif) && /^À CONFIRMER/.test(r.fiche.client) && r.fiche.lecture.manquants.join() === 'client,objet' && Object.keys(db.store.mp_coffre_docs).length === 2);
+    check('lecture en échec : attestation quand même déposée, fiche « À CONFIRMER » avec le motif, manquants client et objet', r.analyse.etat === 'echec' && /délai dépassé/.test(r.analyse.motif) && /^À CONFIRMER/.test(r.fiche.client) && r.fiche.lecture.manquants.join() === 'client,objet' && Object.keys(db.store.mp_coffre_docs).length === 3);
     return R._interne.scannerAttestation(db, { nom_fichier: 'gros.pdf', mime: 'application/pdf', contenu: Buffer.alloc(14 * 1024 * 1024, 1).toString('base64') }, Object.assign({}, PARAMS, { plafond_etude_usd: 0.5 }), 'u');
   }).then(function (r) {
     check('au-dessus du plafond : « refusee » nommée, rien envoyé, fiche à saisir', r.analyse.etat === 'refusee' && /plafond/.test(r.analyse.motif) && /^À CONFIRMER/.test(r.fiche.client));
@@ -267,8 +283,8 @@ var chaine = Promise.all(tests).then(function () { return appeler('references', 
   }).then(function () {
     return appeler('references', 'POST', { action: 'scanner', nom_fichier: 'x.pdf', mime: 'application/pdf', contenu: Buffer.from('P').toString('base64') }, db).then(function (res) { check('route POST references { action: scanner } : 200 avec fiche et document', res.status === 200 && res.body.fiche && res.body.document); });
   }).then(function () {
-    var id = Object.keys(db.store.mp_references)[0];
-    return appeler('references', 'POST', { action: 'confirmer', id: id }, db).then(function (res) { check('route confirmer : fiche ONCF confirmée', res.status === 200 && res.body.fiche.a_confirmer === false); });
+    var id = Object.keys(db.store.mp_references).filter(function (k) { return db.store.mp_references[k].client === 'OCP'; })[0];
+    return appeler('references', 'POST', { action: 'confirmer', id: id }, db).then(function (res) { check('route confirmer : fiche OCP (confiance moyenne) confirmée à la main', res.status === 200 && res.body.fiche.a_confirmer === false && !res.body.fiche.confirmation.mode); });
   }).then(function () {
     var fs = require('fs'), path = require('path');
     var cl = fs.readFileSync(path.join(__dirname, '..', 'api', 'etude', 'claude.js'), 'utf8'), dce = fs.readFileSync(path.join(__dirname, '..', 'api', 'etude', 'dce.js'), 'utf8');
@@ -312,6 +328,9 @@ var chaine = Promise.all(tests).then(function () { return appeler('references', 
   var fu = M.fusionnerLecturesLot([M.lireReponseReference('CLIENT: ONCF\nOBJET: a\nCONFIANCE: haute'), M.lireReponseReference('MONTANT: 100\nCLIENT: autre\nCONFIANCE: basse')]);
   check('fusion : première valeur lue par champ, confiance la plus basse', fu.client === 'ONCF' && fu.montant === 100 && fu.confiance === 'basse');
   check('libellé de pages', M.libellePages([4]) === 'page 4' && M.libellePages([1, 2, 3]) === 'pages 1-3');
+  check('clé de doublon : « Marché N° 27/DH/BG/2016 » = « Marché négocié N° 27/DH/BG/2016 » = « 27/DH/BG/2016 » ; l\'avenant ignoré ; montants différents → clés différentes ; sans marché : client + montant ; rien → null', M.cleDoublonReference({ marche_ref: 'Marché N° 27/DH/BG/2016', montant: 27437724 }) === M.cleDoublonReference({ marche_ref: 'Marché négocié N° 27/DH/BG/2016', montant: 27437724.4 }) && M.normaliserMarche('Marché n°11/DH/BG/2016 et son avenant n°1') === '11/DH/BG/2016' && M.cleDoublonReference({ marche_ref: '37/DH/BG/2012', montant: 8470879.2 }) !== M.cleDoublonReference({ marche_ref: '37/DH/BG/2012', montant: 8889570.91 }) && M.cleDoublonReference({ client: 'Concentrix Maroc SASU', montant: 13122605.65 }) === 'C:concentrix maroc sasu|13122606' && M.cleDoublonReference({ client: 'X' }) === null);
+  check('confirmation automatique : haute + client + objet + (marché ou montant) ; refusée en confiance moyenne ou sans client', M.confirmationAutomatique({ confiance: 'haute', client: 'A', objet: 'B', marche_ref: '1/2' }) && M.confirmationAutomatique({ confiance: 'haute', client: 'A', objet: 'B', montant: 5 }) && !M.confirmationAutomatique({ confiance: 'moyenne', client: 'A', objet: 'B', marche_ref: '1/2' }) && !M.confirmationAutomatique({ confiance: 'haute', client: null, objet: 'B', marche_ref: '1/2' }) && !M.confirmationAutomatique({ confiance: 'haute', client: 'A', objet: 'B' }));
+  check('compléments d\'un doublon : seuls les champs vides, jamais d\'écrasement', JSON.stringify(M.complementsDoublon({ date_fin: null, annee: 2020, montant: 10 }, { date_fin: '2021-01-01', annee: 2021, montant: 99, lieu: 'Rabat' })) === '{"date_fin":"2021-01-01","lieu":"Rabat"}' && M.complementsDoublon({ date_fin: 'x' }, { date_fin: 'y' }) === null);
 
   var suitesAvant = (global.__suites || []).slice();
   (global.__suites = global.__suites || []).push(Promise.all(suitesAvant).then(function () {
