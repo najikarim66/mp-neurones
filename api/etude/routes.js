@@ -662,8 +662,15 @@ async function rattacherDoublon(db, existante, o) {
   }
   const comp = MPEtude.complementsDoublon(fiche, o.lecture);
   if (comp) MPEtude.modifierFiche(fiche, comp, o.par, le);
-  const motif = "déjà au référentiel (" + (fiche.client || "") + (fiche.marche_ref ? ", marché " + fiche.marche_ref : "") + ") : " + (stocke ? "fichier rattaché comme version " + version.v + " de l'attestation" : (doc ? "fichier identique déjà au coffre, non redéposé" : "fiche sans attestation au coffre, fichier non déposé")) + (comp ? ", champs complétés : " + Object.keys(comp).join(", ") : "");
-  (fiche.historique = fiche.historique || []).push({ le, par: o.par, action: "doublon", fichier: o.nom_fichier || null, stocke, version: version ? version.v : null, complements: comp ? Object.keys(comp) : null, lot: o.lot ? o.lot : null });
+  /* DG 04/12/2026 « toujours supprimer les doublons » : un marché = une fiche ; si l'attestation déposée est plus récente que celle déjà lue
+   * (décompte définitif, avenant, réémission), la fiche prend son montant, sa date de fin et son année, les anciennes valeurs restent dans l'historique. */
+  const maj = MPEtude.miseAJourDoublon(fiche, o.lecture);
+  if (maj) { MPEtude.modifierFiche(fiche, maj.champs, o.par, le); fiche.lecture = Object.assign({}, fiche.lecture || {}, { date_attestation: maj.date_attestation, fichier_plus_recent: o.nom_fichier || null }); }
+  const dh = (v) => v == null ? "non renseigné" : Number(v).toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " DH";
+  const montantLu = o.lecture && o.lecture.montant != null ? Number(o.lecture.montant) : null;
+  const ecart = !maj && montantLu != null && fiche.montant != null && Math.round(montantLu) !== Math.round(Number(fiche.montant)) ? ", montant lu " + dh(montantLu) + " différent de la fiche (" + dh(fiche.montant) + ") : fiche gardée, attestation déposée pas plus récente" : "";
+  const motif = "déjà au référentiel (" + (fiche.client || "") + (fiche.marche_ref ? ", marché " + fiche.marche_ref : "") + ") : " + (stocke ? "fichier rattaché comme version " + version.v + " de l'attestation" : (doc ? "fichier identique déjà au coffre, non redéposé" : "fiche sans attestation au coffre, fichier non déposé")) + (comp ? ", champs complétés : " + Object.keys(comp).join(", ") : "") + (maj ? ", attestation plus récente (" + MPEtude.dateFR(maj.date_attestation) + ") : fiche mise à jour (" + Object.keys(maj.champs).map((c) => c + " " + (c === "montant" ? dh(maj.anciens[c]) + " → " + dh(maj.champs[c]) : (maj.anciens[c] == null ? "non renseigné" : maj.anciens[c]) + " → " + maj.champs[c])).join(", ") + ")" : ecart);
+  (fiche.historique = fiche.historique || []).push({ le, par: o.par, action: "doublon", fichier: o.nom_fichier || null, stocke, version: version ? version.v : null, complements: comp ? Object.keys(comp) : null, mise_a_jour: maj ? { champs: maj.champs, anciens: maj.anciens, date_attestation: maj.date_attestation } : null, montant_lu: montantLu, lot: o.lot ? o.lot : null });
   await C.items.upsert(fiche);
   return { doublon: true, motif, fiche: rendu(fiche), document: doc ? rendu(doc) : null, analyse: o.analyse };
 }

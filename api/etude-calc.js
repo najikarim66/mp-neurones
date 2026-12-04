@@ -750,8 +750,9 @@
   }
   function cleDoublonReference(f) {
     if (!f) return null;
+    /* DG 04/12/2026 « toujours supprimer les doublons » : un numéro de marché = une fiche, même si le montant lu diffère (avenant, décompte
+     * définitif, attestation réémise) ; l'attestation la plus récente met la fiche à jour (miseAJourDoublon). Sans marché : client + montant. */
     var m = normaliserMarche(f.marche_ref), mt = f.montant == null || f.montant === '' ? null : Math.round(Number(f.montant));
-    if (m && mt != null) return 'M:' + m + '|' + mt;
     if (m) return 'M:' + m;
     var c = sansAccents(String(f.client || '')).toLowerCase().replace(/[^a-z0-9]+/g, ' ').replace(/^\s+|\s+$/g, '');
     if (c && mt != null) return 'C:' + c + '|' + mt;
@@ -767,6 +768,16 @@
   }
   var CHAMPS_COMPLETABLES = ['date_debut', 'date_fin', 'annee', 'montant', 'lieu', 'domaine'];
   /* Champs vides de la fiche que la nouvelle lecture renseigne (jamais d'écrasement). */
+  /* Attestation plus récente que celle déjà lue pour la fiche (date d'attestation strictement postérieure) et montant, date de fin ou
+   * année différents : la fiche prend les valeurs de la plus récente ; les anciennes sont rendues pour l'historique. Sinon null. */
+  var CHAMPS_MISE_A_JOUR = ['montant', 'date_fin', 'annee'];
+  function miseAJourDoublon(fiche, lecture) {
+    var dAnc = fiche && fiche.lecture && fiche.lecture.date_attestation || null, dNouv = lecture && lecture.date_attestation || null;
+    if (!dAnc || !dNouv || !(dNouv > dAnc)) return null;
+    var champs = {}, anciens = {}, n = 0;
+    CHAMPS_MISE_A_JOUR.forEach(function (c) { if (lecture[c] != null && lecture[c] !== '' && String(lecture[c]) !== String(fiche[c] == null ? '' : fiche[c])) { champs[c] = lecture[c]; anciens[c] = fiche[c] == null ? null : fiche[c]; n++; } });
+    return n ? { champs: champs, anciens: anciens, date_attestation: dNouv, ancienne_date_attestation: dAnc } : null;
+  }
   function complementsDoublon(fiche, lecture) {
     var out = {}, n = 0;
     CHAMPS_COMPLETABLES.forEach(function (c) { if ((fiche[c] == null || fiche[c] === '') && lecture && lecture[c] != null && lecture[c] !== '') { out[c] = lecture[c]; n++; } });
@@ -1290,7 +1301,7 @@
     annulerFiche: annulerDocCoffre, retablirFiche: retablirDocCoffre, lireTableauImport: lireTableauImport, lireCsv: lireCsv, attestationDe: attestationDe, proposerReferences: proposerReferences,
     lireReponseReference: lireReponseReference, ficheDepuisLecture: ficheDepuisLecture, confirmerFiche: confirmerFiche, A_CONFIRMER_REF: A_CONFIRMER_REF,
     classerPageLot: classerPageLot, fusionnerLecturesLot: fusionnerLecturesLot, grouperPagesLot: grouperPagesLot, libellePages: libellePages,
-    normaliserMarche: normaliserMarche, cleDoublonReference: cleDoublonReference, trouverDoublonReference: trouverDoublonReference, confirmationAutomatique: confirmationAutomatique, complementsDoublon: complementsDoublon, dateReference: dateReference, trierReferencesRecentes: trierReferencesRecentes,
+    normaliserMarche: normaliserMarche, cleDoublonReference: cleDoublonReference, trouverDoublonReference: trouverDoublonReference, confirmationAutomatique: confirmationAutomatique, complementsDoublon: complementsDoublon, miseAJourDoublon: miseAJourDoublon, dateReference: dateReference, trierReferencesRecentes: trierReferencesRecentes,
     etatCertification: etatCertification, libelleCertification: libelleCertification, certificationsDe: certificationsDe, alertesCertifications: alertesCertifications, grouperCertifications: grouperCertifications, personnelActif: personnelActif, CATEGORIES_EFFECTIF: CATEGORIES_EFFECTIF, categorieEffectif: categorieEffectif, effectifParCategorie: effectifParCategorie,
     originePiece: originePiece, ligneDossier: ligneDossier, compteursDossier: compteursDossier,
     lireBordereauFeuilles: lireBordereauFeuilles, choisirFeuilles: choisirFeuilles, chercherPA: chercherPA, prixVente: prixVente, totauxBordereau: totauxBordereau,
