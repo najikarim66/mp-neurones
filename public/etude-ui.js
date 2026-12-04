@@ -257,6 +257,25 @@
       '<p class="et-note">Trois origines : MP rédige (modèles, mémoire, planning, financier), MP joint depuis le coffre des documents de la société en vérifiant la validité à la date de dépôt, ou MP signale ce que seul quelqu\'un peut produire (qualification, signatures, banque). Rien n\'est déposé sans relecture.</p>' +
       '<div class="et-btns" style="margin-top:10px"><button class="et-btn pri" data-fichier="dossier">Télécharger le dossier complet (zip)</button><button class="et-btn" data-fichier="moyens_humains_techniques">Moyens humains et techniques (Word)</button></div></section>';
   }
+  /* Kit AO (DG 04/12/2026, méthode Kénitra) : jalons CPS, notation et seuil, éviction, marques imposées, exigences de l'offre, hypothèses, risques. */
+  function carteKit(r, reg) {
+    function tbl(attr, entetes, items, ligne) {
+      if (!items || !items.length) return '<p class="et-note" data-' + attr + '-vide="1">Rien de relevé dans le dossier sur ce point : ' + e(M.A_VERIFIER) + '.</p>';
+      return '<div class="et-tbl"><table><thead><tr>' + entetes.map(function (h) { return '<th>' + e(h) + '</th>'; }).join('') + '<th>Source</th></tr></thead><tbody>' +
+        items.map(function (it) { return '<tr data-' + attr + '="1">' + ligne(it).map(function (c) { return '<td>' + e(c) + '</td>'; }).join('') + '<td>' + reg.btn(it, entetes[0]) + '</td></tr>'; }).join('') + '</tbody></table></div>';
+    }
+    var tot = M.totalNotation(r.notation);
+    var h = '<section class="et-card" data-section="kit"><h2>Ce que le dossier impose <small>jalons, notation, éviction, marques, contenu de l\'offre</small></h2>';
+    h += '<h3>Jalons contractuels du CPS</h3>' + tbl('jalon', ['Jalon', 'Échéance', 'Sanction', 'Article'], r.jalons, function (j) { return [j.libelle, j.echeance, j.sanction || 'aucune mentionnée', j.article || M.A_VERIFIER]; });
+    h += '<h3>Notation de l\'offre technique' + (tot != null ? ' <small>' + tot + ' points</small>' : '') + '</h3>' + tbl('notation', ['Critère', 'Points', 'Barème', 'Article'], r.notation, function (n) { return [n.critere, n.points != null ? String(n.points) : (n.points_texte || 'non chiffré'), n.bareme, n.article || M.A_VERIFIER]; });
+    h += '<p data-seuil="' + (r.seuil ? '1' : '0') + '"><b>Seuil éliminatoire :</b> ' + (r.seuil ? e(r.seuil.valeur) + ' ' + reg.btn(r.seuil, 'Seuil éliminatoire') : 'aucun seuil relevé : ' + e(M.A_VERIFIER)) + '</p>';
+    h += '<h3>Critères d\'éviction</h3>' + tbl('eviction', ['Critère', 'Exigence du dossier', 'Article'], r.eviction, function (x) { return [x.critere, x.exigence, x.article || M.A_VERIFIER]; });
+    h += '<h3>Marques, normes et certifications imposées</h3>' + tbl('marque', ['Équipement', 'Imposé', 'Équivalence', 'Article'], r.marques, function (m) { return [m.equipement, m.imposee, M.libelleEquivalent(m), m.article || M.A_VERIFIER]; });
+    h += '<h3>Contenu exigé de l\'offre technique et forme du pli</h3>' + tbl('exigence', ['Exigence', 'Détail', 'Article'], r.exigences, function (x) { return [x.document, x.detail, x.article || M.A_VERIFIER]; });
+    h += '<h3>Hypothèses à confirmer avant de chiffrer</h3>' + tbl('assomption', ['Hypothèse', 'Pourquoi le dossier ne tranche pas', 'Article'], r.assomptions, function (a) { return [a.hypothese, a.motif, a.article || M.A_VERIFIER]; });
+    h += '<h3>Risques et parades</h3>' + tbl('risque', ['Type', 'Risque', 'Parade', 'Article'], r.risques, function (x) { return [M.RISQUE_TYPES[x.type] || x.type, x.risque, x.parade, x.article || M.A_VERIFIER]; });
+    return h + '</section>';
+  }
   function carteQuestions(r, extras, reg) {
     var qs = r.questions || [];
     var avant = extras && extras.eclaircissements && extras.eclaircissements.date ? ' <small>avant le ' + e(M.dateFR(extras.eclaircissements.date)) + ' (' + e(M.A_VERIFIER) + ')</small>' : '';
@@ -297,7 +316,7 @@
     for (var i = 0; i < arts.length; i++) {
       var a = arts[i];
       if (a.section && a.section !== sec) { sec = a.section; rows += '<tr class="et-gr"><td colspan="9">' + e(sec) + '</td></tr>'; }
-      var pu = M.prixVente(a.pa, a.marge);
+      var pu = M.prixVente(a.pa, a.marge, a.coef_pa);
       rows += '<tr data-article="' + e(a.num) + '"><td>' + e(a.num) + '</td><td>' + e(a.designation) + '</td><td>' + e(a.unite || 'non renseignée') + '</td><td class="n">' + e(String(a.quantite).replace('.', ',')) + '</td>' +
         '<td class="n">' + (a.pa != null ? e(M.montantFR(a.pa)) : '<span class="et-tag neg">à consulter</span>') + '</td><td>' + e(a.pa_origine || 'aucun PA connu') + '</td><td class="n">' + Math.round((a.marge == null ? 0.3 : a.marge) * 100) + ' %</td>' +
         '<td class="n">' + (pu != null ? e(M.montantFR(pu)) : 'non chiffré') + '</td><td>' + reg.btn(a, 'Article du bordereau') + '</td></tr>';
@@ -329,7 +348,7 @@
     if (onglet === 'etude') {
       if (pret) {
         var r = et.resultat || {};
-        corps = carteAvis(r, reg) + carteSynthese(r, d.extras, reg) + carteClauses(r, reg) + carteBordereau(r, d.extras, et) + (et.type === 'pre' ? '' : tableDossier(d, reg, maintenant)) + carteQuestions(r, d.extras, reg);
+        corps = carteAvis(r, reg) + carteSynthese(r, d.extras, reg) + carteClauses(r, reg) + (et.type === 'pre' ? '' : carteKit(r, reg)) + carteBordereau(r, d.extras, et) + (et.type === 'pre' ? '' : tableDossier(d, reg, maintenant)) + carteQuestions(r, d.extras, reg);
       }
     } else if (onglet === 'bordereau') corps = pret ? ongletBordereau(d, reg) : '';
     else if (onglet === 'dossier') corps = pret && et.type !== 'pre' ? tableDossier(d, reg, maintenant) : (pret ? '<section class="et-card"><p class="et-note">Pré-étude : le dossier de réponse se prépare avec l\'étude complète.</p></section>' : '');
@@ -529,7 +548,9 @@
     var liste = (p.etudes_mois || []).map(function (x) { return '<tr><td>' + e(x.ref || 'AO sans référence') + '</td><td>' + (x.type === 'pre' ? 'pré-étude' : 'étude complète') + ' v' + x.version + '</td><td>' + e(x.statut) + '</td><td class="n">' + jet(x, 'input_tokens') + '</td><td class="n">' + jet(x, 'output_tokens') + '</td><td class="n">' + (x.cout_usd || 0).toFixed(2) + ' USD</td><td class="n">' + (x.duree_s ? Math.round(x.duree_s / 60) + ' min' : 'en cours') + '</td></tr>'; }).join('');
     return '<div class="card" data-param-etude="1" style="margin-top:14px"><div class="sh"><div class="st">Étude d\'AO automatisée</div></div>' +
       '<div style="font-size:13px;color:#4a5672;margin-bottom:8px">Clé de l\'API : ' + (p.cle_configuree ? 'configurée côté serveur' : '<b style="color:#b3261e">non configurée</b>') + ' · modèle ' + e(pa.modele) + ' · traitement par lot (moitié prix).</div>' +
-      '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px">' + champ('ep-seuil', 'Seuil de score pour la pré-étude automatique', pa.seuil_pre_etude) + champ('ep-pe', 'Plafond par étude', pa.plafond_etude_usd, 'USD') + champ('ep-pm', 'Plafond par mois', pa.plafond_mois_usd, 'USD') + champ('ep-rappel', 'Rappel de renouvellement des documents de la société', pa.coffre_rappel_jours == null ? M.COFFRE_RAPPEL_JOURS : pa.coffre_rappel_jours, 'jours avant la fin de validité') +
+      '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px">' + champ('ep-seuil', 'Seuil de score pour la pré-étude automatique', pa.seuil_pre_etude) + champ('ep-pe', 'Plafond par étude', pa.plafond_etude_usd, 'USD') + champ('ep-pm', 'Plafond par mois', pa.plafond_mois_usd, 'USD') +
+      /* Kit AO (DG 04/12/2026) : marges par catégorie et coefficient PA du bordereau v4, en pourcentage à l'écran. */
+      champ('ep-ma', 'Marge sur les équipements actifs', Math.round(((pa.marges || M.MARGES_DEFAUT).active) * 100), '%') + champ('ep-mp', 'Marge sur le passif (câblage, baies, prises)', Math.round(((pa.marges || M.MARGES_DEFAUT).passive) * 100), '%') + champ('ep-ms', 'Marge sur les services (pose, études, mise en service)', Math.round(((pa.marges || M.MARGES_DEFAUT).service) * 100), '%') + champ('ep-coef', 'Coefficient sur le prix d\x27achat (1 = tarif, 0,75 = remise négociée)', pa.coef_pa == null ? M.COEF_PA_DEFAUT : pa.coef_pa) + champ('ep-rappel', 'Rappel de renouvellement des documents de la société', pa.coffre_rappel_jours == null ? M.COFFRE_RAPPEL_JOURS : pa.coffre_rappel_jours, 'jours avant la fin de validité') +
       '<label style="display:flex;gap:6px;align-items:center;font-size:13px;color:#4a5672"><input type="checkbox" id="ep-actif"' + (pa.pre_etude_active !== false ? ' checked' : '') + (estDg ? '' : ' disabled') + '> Pré-étude automatique active</label>' +
       '<label style="display:flex;gap:6px;align-items:center;font-size:13px;color:var(--charte-encre2)"><input type="checkbox" id="ep-ia"' + (pa.coffre_analyse_ia !== false ? ' checked' : '') + (estDg ? '' : ' disabled') + '> Lecture des dates par l\'IA au dépôt d\'un document de la société (un appel par document, jamais avec l\'étude)</label></div>' +
       '<div class="et-note">Distribution des scores de la veille (' + sc.length + ' AO) : médiane ' + q(0.5) + ', 3e quartile ' + q(0.75) + '. Au seuil ' + e(pa.seuil_pre_etude) + ', ' + nb(pa.seuil_pre_etude) + ' AO sur ' + sc.length + ' auraient eu leur pré-étude.</div>' +
@@ -955,7 +976,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
 
   /* ---------- Paramètres ---------- */
   window.etudeEnregistrerParams = function () {
-    var body = { seuil_pre_etude: document.getElementById('ep-seuil').value, plafond_etude_usd: document.getElementById('ep-pe').value, plafond_mois_usd: document.getElementById('ep-pm').value, pre_etude_active: document.getElementById('ep-actif').checked,
+    var pct = function (id) { var v = Number(String(document.getElementById(id).value).replace(',', '.')); return isFinite(v) ? v / 100 : null; };
+    var body = { marges: { active: pct('ep-ma'), passive: pct('ep-mp'), service: pct('ep-ms') }, coef_pa: Number(String(document.getElementById('ep-coef').value).replace(',', '.')), seuil_pre_etude: document.getElementById('ep-seuil').value, plafond_etude_usd: document.getElementById('ep-pe').value, plafond_mois_usd: document.getElementById('ep-pm').value, pre_etude_active: document.getElementById('ep-actif').checked,
       coffre_rappel_jours: document.getElementById('ep-rappel') ? document.getElementById('ep-rappel').value : null, coffre_analyse_ia: document.getElementById('ep-ia') ? document.getElementById('ep-ia').checked : null };
     api('/api/etude-params', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
       .then(function () { msg('Paramètres de l\'étude enregistrés', true); chargerParams(); }).catch(function (x) { msg('Enregistrement impossible : ' + x.message); });

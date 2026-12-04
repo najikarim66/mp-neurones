@@ -90,5 +90,6 @@ SO.memoireWord(ctx).then(function (buf) {
 }).then(function (buf) {
   var t = texte(parties(buf)['word/document.xml']);
   check('étude d\'AO (document interne) : pas de page de garde, fiche synthèse présente', !/ROYAUME DU MAROC/.test(t) && /Fiche synthèse/.test(t));
+  check('étude d\'AO : sections du kit (jalons, notation et seuil, éviction, marques, exigences, hypothèses, risques)', /6\. Jalons contractuels du CPS/.test(t) && /7\. Notation de l'offre technique/.test(t) && /Seuil éliminatoire/.test(t) && /8\. Critères d'éviction/.test(t) && /9\. Marques, normes/.test(t) && /10\. Contenu exigé/.test(t) && /11\. Hypothèses/.test(t) && /12\. Risques et parades/.test(t));
   fin();
 }).catch(function (e) { check('génération exécutée', false, e.stack); fin(); });

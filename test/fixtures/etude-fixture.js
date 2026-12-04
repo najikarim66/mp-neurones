@@ -17,11 +17,13 @@ function avecPages(pages) {
 
 var RC = avecPages([
   'REGLEMENT DE CONSULTATION\nArticle 2 - Date limite\nLa date limite de remise des plis est fixée au 13/11/2026 à 10:00.\nArticle 5 - Cautionnement provisoire\nLe montant du cautionnement provisoire est fixé à trente-cinq mille dirhams (35 000,00 DH).',
-  'Article 6 - Pièces des dossiers\nLe dossier administratif comprend : la déclaration sur l\'honneur ; l\'attestation de la CNSS ; l\'attestation fiscale ; le récépissé du cautionnement provisoire.\nLe dossier technique comprend une note méthodologique et les références de travaux similaires.\nArticle 10 - Éclaircissements\nTout concurrent peut demander des éclaircissements au plus tard sept (7) jours avant la date de remise des offres.\nArticle 11 - Offre financière\nL\'offre financière comprend l\'acte d\'engagement et le bordereau des prix - détail estimatif.'
+  'Article 6 - Pièces des dossiers\nLe dossier administratif comprend : la déclaration sur l\'honneur ; l\'attestation de la CNSS ; l\'attestation fiscale ; le récépissé du cautionnement provisoire.\nLe dossier technique comprend une note méthodologique et les références de travaux similaires.\nArticle 10 - Éclaircissements\nTout concurrent peut demander des éclaircissements au plus tard sept (7) jours avant la date de remise des offres.\nArticle 11 - Offre financière\nL\'offre financière comprend l\'acte d\'engagement et le bordereau des prix - détail estimatif.',
+  'Article 10 - Capacités\nLe concurrent justifie d\'au moins une attestation de référence depuis 2020 d\'un montant minimal de 1 000 000 DH.\nArticle 18 - Notation\nLa note technique est attribuée sur 100 points : station IPTV 25 points, serveur middleware 25 points, antennes 50 points. Toute offre dont la note technique est strictement inférieure à 80 points est éliminée.\nArticle 19 - Validité\nLes concurrents restent engagés par leurs offres pendant quatre-vingt-dix (90) jours à compter de la date d\'ouverture des plis.\nArticle 14 - Présentation\nLe pli contient trois enveloppes et un CD numérique de l\'offre technique.'
 ]);
 var CPS = avecPages([
   'CAHIER DES PRESCRIPTIONS SPECIALES\nArticle 8 - Délai\nLe délai d\'exécution des travaux est fixé à quatre (4) mois.',
-  'Article 24 - Pénalités\nIl sera appliqué une pénalité journalière de deux pour mille (2 ‰) du montant initial du marché, plafonnée à dix pour cent (10 %).\nArticle 16 - Cautionnement définitif\nLe cautionnement définitif est fixé à trois pour cent (3 %) du montant initial du marché.'
+  'Article 24 - Pénalités\nIl sera appliqué une pénalité journalière de deux pour mille (2 ‰) du montant initial du marché, plafonnée à dix pour cent (10 %).\nArticle 16 - Cautionnement définitif\nLe cautionnement définitif est fixé à trois pour cent (3 %) du montant initial du marché.',
+  'Article 30 - Mémoire technique d\'exécution\nLe titulaire remet le mémoire technique d\'exécution dans les sept (7) jours suivant la notification de l\'ordre de service.\nArticle 39 - Plans de récolement\nLes plans de récolement sont remis dans les trente (30) jours suivant la réception provisoire, sous peine d\'une retenue de un pour cent (1 %).\nArticle 46 - Matériaux\nLe système de télédistribution sera de marque TELEVES ou similaire.'
 ]);
 var DOCS = [
   { fichier: 'Fixture/RC fictif.pdf', titre: 'RC fictif.pdf', classe: 'rc', pages: RC.pages, texte: RC.texte },
@@ -61,7 +63,29 @@ var BLOCS = [
   { type: 'text', text: 'l\'attestation fiscale', citations: [cit(0, 'Le dossier administratif comprend : la déclaration sur l\'honneur ; l\'attestation de la CNSS ; l\'attestation fiscale ; le récépissé du cautionnement provisoire.')] },
   { type: 'text', text: '\nPIECE: ADMINISTRATIF | Récépissé du cautionnement provisoire | RC art. 6 | original\nPIECE: TECHNIQUE | Note méthodologique | RC art. 6 | \nPIECE: TECHNIQUE | Références de travaux similaires | RC art. 6 | \nPIECE: FINANCIER | Acte d\'engagement | RC art. 11 | ' },
   { type: 'text', text: 'l\'acte d\'engagement', citations: [cit(0, 'L\'offre financière comprend l\'acte d\'engagement et le bordereau des prix - détail estimatif.')] },
-  { type: 'text', text: '\nPIECE: FINANCIER | Bordereau des prix - détail estimatif | RC art. 11 | \nQUESTION: Le CPS ne fixe pas le délai de paiement : merci de le préciser. | Clause absente du CPS. | CPS\n' }
+  { type: 'text', text: '\nPIECE: FINANCIER | Bordereau des prix - détail estimatif | RC art. 11 | \nQUESTION: Le CPS ne fixe pas le délai de paiement : merci de le préciser. | Clause absente du CPS. | CPS\n' },
+  /* Kit AO (DG 04/12/2026) : jalons, notation, seuil, éviction, marques, exigences, hypothèses, risques. */
+  { type: 'text', text: 'FAIT: validite_offres | 90 jours à compter de l\'ouverture des plis | RC art. 19 | ' },
+  { type: 'text', text: 'quatre-vingt-dix jours', citations: [cit(0, 'Les concurrents restent engagés par leurs offres pendant quatre-vingt-dix (90) jours à compter de la date d\'ouverture des plis.')] },
+  { type: 'text', text: '\nJALON: Mémoire technique d\'exécution | 7 jours après la notification de l\'ordre de service | CPS art. 30 | ABSENT | ' },
+  { type: 'text', text: 'sept jours suivant l\'ordre de service', citations: [cit(1, 'Le titulaire remet le mémoire technique d\'exécution dans les sept (7) jours suivant la notification de l\'ordre de service.')] },
+  { type: 'text', text: '\nJALON: Plans de récolement | 30 jours après la réception provisoire | CPS art. 39 | retenue de 1 % | ' },
+  { type: 'text', text: 'trente jours, retenue de un pour cent', citations: [cit(1, 'Les plans de récolement sont remis dans les trente (30) jours suivant la réception provisoire, sous peine d\'une retenue de un pour cent (1 %).')] },
+  { type: 'text', text: '\nNOTATION: Station IPTV | 25 | conformité aux spécifications du CPS | RC art. 18 | ' },
+  { type: 'text', text: 'station IPTV 25 points', citations: [cit(0, 'La note technique est attribuée sur 100 points : station IPTV 25 points, serveur middleware 25 points, antennes 50 points.')] },
+  { type: 'text', text: '\nNOTATION: Serveur middleware | 25 | conformité aux spécifications du CPS | RC art. 18 | ' },
+  { type: 'text', text: 'serveur middleware 25 points', citations: [cit(0, 'La note technique est attribuée sur 100 points : station IPTV 25 points, serveur middleware 25 points, antennes 50 points.')] },
+  { type: 'text', text: '\nNOTATION: Antennes | 50 | conformité aux spécifications du CPS | RC art. 18\nSEUIL: note technique strictement inférieure à 80/100 = éliminée | RC art. 18 | ' },
+  { type: 'text', text: 'strictement inférieure à 80 points est éliminée', citations: [cit(0, 'Toute offre dont la note technique est strictement inférieure à 80 points est éliminée.')] },
+  { type: 'text', text: '\nEVICTION: Référence | au moins une attestation depuis 2020, montant minimal 1 000 000 DH | RC art. 10 | ' },
+  { type: 'text', text: 'une attestation de référence depuis 2020', citations: [cit(0, 'Le concurrent justifie d\'au moins une attestation de référence depuis 2020 d\'un montant minimal de 1 000 000 DH.')] },
+  { type: 'text', text: '\nMARQUE: Système de télédistribution | TELEVES | OUI | CPS art. 46 | ' },
+  { type: 'text', text: 'TELEVES ou similaire', citations: [cit(1, 'Le système de télédistribution sera de marque TELEVES ou similaire.')] },
+  { type: 'text', text: '\nEXIGENCE: Présentation du pli | trois enveloppes et un CD numérique de l\'offre technique | RC art. 14 | ' },
+  { type: 'text', text: 'trois enveloppes et un CD', citations: [cit(0, 'Le pli contient trois enveloppes et un CD numérique de l\'offre technique.')] },
+  { type: 'text', text: '\nASSOMPTION: Le réseau VDI existant est réutilisé pour l\'IPTV | le CPS ne décrit pas le câblage existant | CPS art. 46\nRISQUE: EVICTION | note technique sous 80 si une fiche technique manque | une fiche technique par prix, référence explicite | RC art. 18 | ' },
+  { type: 'text', text: 'inférieure à 80 points', citations: [cit(0, 'Toute offre dont la note technique est strictement inférieure à 80 points est éliminée.')] },
+  { type: 'text', text: '\n' }
 ];
 
 var FEUILLES = [

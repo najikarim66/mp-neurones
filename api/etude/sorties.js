@@ -19,79 +19,145 @@ const fmt = (n) => MPEtude.montantFR(n);
 const jourFR = (d) => MPEtude.dateFR((d || new Date()).toISOString().slice(0, 10));
 
 /* ========================= BORDEREAU EXCEL ========================= */
-/* articles : [{ num, designation, unite, quantite, section, pa, pa_origine, marge, sources }]
-   Colonnes : A N° | B Désignation | C Unité | D Qté | E PA HT | F Origine du PA | G Marge | H PU vente HT | I Total HT | J Source.
-   Ligne TOTAL TTC : écart avec l'estimation du maître d'ouvrage À DROITE du total (K = libellé, L = formule). */
-const COL = { num: 1, des: 2, u: 3, q: 4, pa: 5, orig: 6, marge: 7, pu: 8, tot: 9, src: 10 };
+/* Format v4 du kit AO (DG 04/12/2026, méthode Kénitra avril 2026), colonnes A–N identiques au modèle du kit, puis la traçabilité MP :
+ *   A N° | B Désignation | C Unité | D Qté | E Marque | F Référence 100 % conforme | G PA HT | H Cat. | I Marge % | J BPU calculé |
+ *   K BPU override | L BPU final | M Justification de conformité (exigence du CPS) | N Total HT | O Origine du PA | P Source (DCE).
+ * Paramètres de pilotage en tête : marges par catégorie (B3-B5, plages nommées marge_active / marge_passive / marge_service), coefficient
+ * PA (N3, coef_pa), taux de TVA (N5, taux_tva). Totaux HT / TVA / TTC, écart avec l'estimation À DROITE du TTC (règle du DG), comparaison
+ * avec l'estimation du maître d'ouvrage (zone admissible ± 20 %), récapitulatif par catégorie, notes et hypothèses de chiffrage.
+ * articles : [{ num, designation, unite, quantite, section, pa, pa_origine, categorie, marge, coef_pa, marque, reference, sources }] */
+const COL = { num: 1, des: 2, u: 3, q: 4, marque: 5, refc: 6, pa: 7, cat: 8, marge: 9, bpu: 10, over: 11, bpuf: 12, just: 13, tot: 14, orig: 15, src: 16 };
+const JAUNE = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFDF1DC" } };
 async function bordereauXlsx(ctx) {
   const wb = new ExcelJS.Workbook();
   wb.creator = "MP Manager — étude d'AO";
   wb.created = new Date();
-  const ws = wb.addWorksheet("Bordereau", { views: [{ state: "frozen", ySplit: 8 }], pageSetup: { orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0 } });
-  ws.columns = [{ width: 8 }, { width: 60 }, { width: 8 }, { width: 10 }, { width: 14 }, { width: 30 }, { width: 9 }, { width: 15 }, { width: 17 }, { width: 34 }, { width: 26 }, { width: 14 }];
-  const titre = ws.getCell("A1"); titre.value = "BORDEREAU DES PRIX — DÉTAIL ESTIMATIF (brouillon MP, à relire avant dépôt)"; titre.font = { bold: true, size: 14 };
-  ws.getCell("A2").value = "AO n° " + (ctx.ref || "non renseigné") + " — " + (ctx.objet || "");
-  ws.getCell("A3").value = "Maître d'ouvrage : " + (ctx.moa || "non renseigné");
-  ws.getCell("A4").value = "Marge par défaut"; ws.getCell("B4").value = 0.3; ws.getCell("B4").numFmt = "0%";
-  ws.getCell("C4").value = "← la marge se modifie article par article (colonne G) ; le prix de vente (colonne H) est celui du bordereau à remettre.";
-  ws.getCell("A5").value = "Estimation MO TTC"; ws.getCell("B5").value = ctx.estimation != null ? ctx.estimation : null; ws.getCell("B5").numFmt = "#,##0.00";
-  if (ctx.estimation == null) ws.getCell("C5").value = "estimation absente : à saisir pour calculer l'écart";
-  ws.getCell("A6").value = "Taux de TVA"; ws.getCell("B6").value = ctx.tva != null ? ctx.tva : 0.2; ws.getCell("B6").numFmt = "0%";
-  const ent = ws.getRow(8);
-  ["N°", "Désignation", "Unité", "Quantité", "PA HT estimé", "Origine du PA", "Marge", "PU vente HT (à remettre)", "Total HT", "Source (DCE)"].forEach((t, i) => { ent.getCell(i + 1).value = t; });
-  ent.font = { bold: true }; ent.alignment = { wrapText: true, vertical: "middle" };
-  ent.eachCell((c) => { c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE6ECF7" } }; c.border = { bottom: { style: "thin" } }; });
-  let r = 9, section = null;
-  const premiere = r;
-  for (const a of ctx.articles) {
-    if (a.section && a.section !== section) {
-      section = a.section;
-      const s = ws.getRow(r); s.getCell(COL.des).value = section; s.font = { bold: true, color: { argb: "FF1D3A6E" } }; r++;
-    }
+  const ws = wb.addWorksheet("Bordereau", { views: [{ state: "frozen", ySplit: 10 }], pageSetup: { orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0 } });
+  ws.columns = [{ width: 6 }, { width: 44 }, { width: 7 }, { width: 8 }, { width: 16 }, { width: 44 }, { width: 14 }, { width: 9 }, { width: 9 }, { width: 13 }, { width: 13 }, { width: 13 }, { width: 52 }, { width: 16 }, { width: 34 }, { width: 30 }];
+  const marges = Object.assign({}, MPEtude.MARGES_DEFAUT, ctx.marges || {}), coef = ctx.coef_pa != null ? ctx.coef_pa : MPEtude.COEF_PA_DEFAUT, tva = ctx.tva != null ? ctx.tva : 0.2;
+  const fusion = (r, a, b) => ws.mergeCells(r, a, r, b);
+  const bandeau = (r, txt, o, fin) => { fusion(r, 1, fin || 14); const c = ws.getCell(r, 1); c.value = txt; c.alignment = { wrapText: true, vertical: "middle" }; if (o && o.font) c.font = o.font; if (o && o.fill) c.fill = o.fill; return c; };
+  const BLEU = { type: "pattern", pattern: "solid", fgColor: { argb: "FF1F4E78" } }, BLEU_CLAIR = { type: "pattern", pattern: "solid", fgColor: { argb: "FFDEEBF7" } }, GRIS = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF2F2F2" } };
+  const BLANC_GRAS = { bold: true, color: { argb: "FFFFFFFF" } };
+  const nom = (cellule, n) => wb.definedNames.add("Bordereau!" + cellule, n);
+  /* 1-5 : paramètres de pilotage */
+  bandeau(1, "PARAMÈTRES DE PILOTAGE — marges par catégorie (B3-B5), coefficient PA (N3) et taux de TVA (N5) : modifiables, toutes les formules suivent", { font: BLANC_GRAS, fill: BLEU });
+  ws.getCell("A2").value = "Catégorie"; ws.getCell("B2").value = "Marge"; ws.getCell("C2").value = "Description"; ws.getRow(2).font = { bold: true };
+  [["active", "Équipements actifs : switch, serveur, onduleur, caméra, antenne, station, logiciel, licence"], ["passive", "Câblage, fibre, baies, panneaux, prises, accessoires, coffrets"], ["service", "Installation, mise en service, intégration, formation, études, génie civil"]].forEach(([k, d], i) => {
+    const r = 3 + i; ws.getCell(r, 1).value = k; ws.getCell(r, 2).value = marges[k]; ws.getCell(r, 2).numFmt = "0%"; ws.getCell(r, 2).fill = JAUNE; ws.getCell(r, 3).value = d; nom("$B$" + r, "marge_" + k);
+  });
+  ws.getCell("L3").value = "Coef PA :"; ws.getCell("L3").font = { bold: true }; ws.getCell("N3").value = coef; ws.getCell("N3").numFmt = "0.00"; ws.getCell("N3").fill = JAUNE; nom("$N$3", "coef_pa");
+  ws.getCell("L4").value = "multiplicateur du prix d'achat : 1,00 = tarif, 0,75 = remise négociée";
+  ws.getCell("L5").value = "Taux de TVA :"; ws.getCell("L5").font = { bold: true }; ws.getCell("N5").value = tva; ws.getCell("N5").numFmt = "0%"; ws.getCell("N5").fill = JAUNE; nom("$N$5", "taux_tva");
+  /* 6-9 : en-tête du bordereau */
+  bandeau(6, "ROYAUME DU MAROC – " + (ctx.moa || "maître d'ouvrage non renseigné"), { font: { bold: true } });
+  bandeau(7, String(ctx.objet || "").toUpperCase() || "OBJET NON RENSEIGNÉ", { font: { bold: true } });
+  bandeau(8, "BORDEREAU DES PRIX – AO N° " + (ctx.ref || "non renseigné") + " – brouillon MP, à relire avant dépôt", { font: { bold: true, size: 13 } });
+  const marques = (ctx.marques || []).map((m) => m.imposee + (m.equivalent === true ? " ou équivalent" : (m.equivalent === false ? " (sans équivalence)" : ""))).filter(Boolean);
+  bandeau(9, (marques.length ? "Marques imposées par le CPS : " + marques.join(" · ") : "Aucune marque imposée relevée dans le CPS") + " — PA HT (colonne G) = catalogue d'achats ou à consulter, à remplacer par les devis fermes", { font: { italic: true, color: { argb: "FF9A5B00" } } });
+  /* 10 : en-têtes de colonnes */
+  const ent = ws.getRow(10);
+  ["N°", "DÉSIGNATION", "Unité", "Qté", "MARQUE", "RÉFÉRENCE 100 % CONFORME (composition)", "PA HT (MAD)", "Cat.", "Marge %", "BPU calculé", "BPU override (facultatif)", "BPU final", "JUSTIFICATION DE CONFORMITÉ — exigence du CPS", "TOTAL HT (MAD)", "Origine du PA", "Source (DCE)"]
+    .forEach((t, i) => { const c = ent.getCell(i + 1); c.value = t; c.font = BLANC_GRAS; c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF1D3A6E" } }; c.alignment = { wrapText: true, vertical: "middle" }; });
+  ent.height = 30;
+  /* articles */
+  const conf = {}; (ctx.conformite || []).forEach((x) => { conf[String(x.num)] = x; });
+  let r = 11, section = null; const premiere = r;
+  for (const a of ctx.articles || []) {
+    if (a.section && a.section !== section) { section = a.section; fusion(r, 2, 14); const sc = ws.getCell(r, 2); sc.value = section; sc.font = { bold: true, color: { argb: "FF1D3A6E" } }; sc.fill = BLEU_CLAIR; r++; } /* section : colonne A vide, comme une ligne sans numéro */
     const row = ws.getRow(r);
     row.getCell(COL.num).value = a.num;
     row.getCell(COL.des).value = a.designation; row.getCell(COL.des).alignment = { wrapText: true, vertical: "top" };
     row.getCell(COL.u).value = a.unite;
     row.getCell(COL.q).value = a.quantite;
+    row.getCell(COL.marque).value = a.marque || "[à compléter : marque]";
+    row.getCell(COL.refc).value = a.reference || "[à compléter : référence proposée et composition]"; row.getCell(COL.refc).alignment = { wrapText: true, vertical: "top" };
     if (a.pa != null) { row.getCell(COL.pa).value = a.pa; row.getCell(COL.orig).value = a.pa_origine || "non renseignée"; }
-    else {
-      row.getCell(COL.orig).value = "à consulter";
-      row.getCell(COL.pa).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFDF1DC" } };
-      row.getCell(COL.orig).font = { color: { argb: "FF9A5B00" }, bold: true };
-    }
-    row.getCell(COL.marge).value = a.marge != null ? a.marge : 0.3;
-    row.getCell(COL.marge).numFmt = "0%";
-    row.getCell(COL.pu).value = { formula: 'IF(E' + r + '="","",ROUND(E' + r + '*(1+G' + r + '),2))' };
-    row.getCell(COL.tot).value = { formula: 'IF(H' + r + '="","",ROUND(D' + r + '*H' + r + ',2))' };
-    [COL.pa, COL.pu, COL.tot].forEach((c) => { row.getCell(c).numFmt = "#,##0.00"; });
+    else { row.getCell(COL.orig).value = "à consulter"; row.getCell(COL.pa).fill = JAUNE; row.getCell(COL.orig).font = { color: { argb: "FF9A5B00" }, bold: true }; }
+    row.getCell(COL.cat).value = a.categorie || MPEtude.categorieArticle(a.designation);
+    row.getCell(COL.marge).value = { formula: 'IF(H' + r + '="active",marge_active,IF(H' + r + '="passive",marge_passive,marge_service))' }; row.getCell(COL.marge).numFmt = "0%";
+    row.getCell(COL.bpu).value = { formula: 'IF(G' + r + '="","",ROUND(G' + r + '*coef_pa*(1+I' + r + '),2))' };
+    row.getCell(COL.over).fill = JAUNE;
+    row.getCell(COL.bpuf).value = { formula: 'IF(K' + r + '<>"",K' + r + ',J' + r + ')' }; row.getCell(COL.bpuf).font = { bold: true };
+    const cx = conf[String(a.num)];
+    row.getCell(COL.just).value = cx ? "Exigence CPS" + (cx.article ? " (" + cx.article + ")" : "") + " : " + cx.exigence + " — [à compléter : conformité point par point]" : "[à compléter : exigence du CPS non relevée pour ce prix]";
+    row.getCell(COL.just).alignment = { wrapText: true, vertical: "top" };
+    row.getCell(COL.tot).value = { formula: 'IF(L' + r + '="","",ROUND(D' + r + '*L' + r + ',2))' };
     const s0 = (a.sources || [])[0];
     row.getCell(COL.src).value = s0 ? (s0.fichier.split("/").pop() + (s0.feuille ? ", feuille " + s0.feuille + ", ligne " + s0.ligne : (s0.page ? ", p. " + s0.page : ""))) : MPEtude.A_VERIFIER;
     row.getCell(COL.src).alignment = { wrapText: true, vertical: "top" };
+    [COL.pa, COL.bpu, COL.over, COL.bpuf, COL.tot].forEach((c) => { row.getCell(c).numFmt = "#,##0.00"; });
     r++;
   }
   const derniere = r - 1;
   r++;
-  const ht = r, tva = r + 1, ttc = r + 2;
-  ws.getCell("H" + ht).value = "TOTAL HT"; ws.getCell("I" + ht).value = { formula: "SUM(I" + premiere + ":I" + derniere + ")" };
-  ws.getCell("H" + tva).value = "TVA"; ws.getCell("I" + tva).value = { formula: "ROUND(I" + ht + "*$B$6,2)" };
-  ws.getCell("H" + ttc).value = "TOTAL TTC"; ws.getCell("I" + ttc).value = { formula: "I" + ht + "+I" + tva };
-  // L'écart avec l'estimation, À DROITE du total TTC (règle du DG).
-  ws.getCell("J" + ttc).value = "Écart avec l'estimation du maître d'ouvrage";
-  ws.getCell("K" + ttc).value = { formula: 'IF(N($B$5)>0,(I' + ttc + '-$B$5)/$B$5,"estimation absente")' };
-  ws.getCell("K" + ttc).numFmt = "+0.00%;-0.00%;0.00%";
-  ws.getCell("J" + (ttc + 1)).value = "PA à confirmer (à consulter)";
-  // PA encore vides parmi les lignes d'articles (se met à jour quand un PA est saisi).
-  ws.getCell("K" + (ttc + 1)).value = { formula: 'SUMPRODUCT((A' + premiere + ':A' + derniere + '<>"")*(E' + premiere + ':E' + derniere + '=""))' };
-  [ht, tva, ttc].forEach((x) => { ws.getCell("I" + x).numFmt = "#,##0.00"; ws.getCell("H" + x).font = { bold: true }; ws.getCell("I" + x).font = { bold: true }; });
-  ws.getCell("J" + ttc).font = { bold: true }; ws.getCell("K" + ttc).font = { bold: true };
+  /* totaux : libellé fusionné A:M, montant en N ; l'écart avec l'estimation À DROITE du TTC (O libellé, P formule), règle du DG */
+  const ht = r, tvaR = r + 1, ttc = r + 2;
+  const total = (rr, lib, formule) => { bandeau(rr, lib, { font: { bold: true }, fill: GRIS }, 13); /* libellé A:M, montant en N hors de la fusion */ ws.getCell(rr, 1).alignment = { horizontal: "right" }; const c = ws.getCell(rr, 14); c.value = { formula: formule }; c.numFmt = "#,##0.00"; c.font = { bold: true }; c.fill = GRIS; };
+  total(ht, "TOTAL HT", "SUM(N" + premiere + ":N" + derniere + ")");
+  total(tvaR, tva ? "TVA (taux en N5)" : "TVA : exonération relevée dans le dossier (taux 0 % en N5)", "ROUND(N" + ht + "*taux_tva,2)");
+  total(ttc, "TOTAL TTC", "N" + ht + "+N" + tvaR);
+  const est = ttc + 3; /* ligne de l'estimation TTC, nommée est_ttc */
+  ws.getCell("O" + ttc).value = "Écart avec l'estimation du maître d'ouvrage"; ws.getCell("O" + ttc).font = { bold: true };
+  ws.getCell("P" + ttc).value = { formula: 'IF(N(est_ttc)>0,(N' + ttc + '-est_ttc)/est_ttc,"estimation absente")' }; ws.getCell("P" + ttc).numFmt = "+0.00%;-0.00%;0.00%"; ws.getCell("P" + ttc).font = { bold: true };
+  ws.getCell("O" + (ttc + 1)).value = "PA à confirmer (à consulter)";
+  ws.getCell("P" + (ttc + 1)).value = { formula: 'SUMPRODUCT((A' + premiere + ':A' + derniere + '<>"")*(G' + premiere + ':G' + derniere + '=""))' };
+  /* comparaison avec l'estimation du maître d'ouvrage */
+  bandeau(ttc + 2, "COMPARAISON AVEC L'ESTIMATION DU MAÎTRE D'OUVRAGE — zone admissible ± 20 %", { font: BLANC_GRAS, fill: BLEU });
+  bandeau(est, "Estimation du maître d'ouvrage TTC (fiche AO ou avis) :" + (ctx.estimation == null ? " absente, à saisir en N" + est : ""), { font: { bold: true } }, 13);
+  ws.getCell(est, 14).value = ctx.estimation != null ? ctx.estimation : null; ws.getCell(est, 14).numFmt = "#,##0.00"; ws.getCell(est, 14).fill = JAUNE; nom("$N$" + est, "est_ttc");
+  bandeau(est + 1, "Estimation du maître d'ouvrage HT (= TTC / (1 + taux de TVA)) :", { font: { bold: true } }, 13);
+  ws.getCell(est + 1, 14).value = { formula: 'IF(N(est_ttc)>0,ROUND(est_ttc/(1+taux_tva),2),"")' }; ws.getCell(est + 1, 14).numFmt = "#,##0.00";
+  const cmp = est + 3;
+  ["Indicateur", "Estimation MOA", "Notre offre", "Écart MAD", "Écart %"].forEach((t, i) => { const c = ws.getCell(cmp, i + 1); c.value = t; c.font = { bold: true }; c.fill = GRIS; });
+  fusion(cmp, 6, 14); ws.getCell(cmp, 6).value = "Statut d'admissibilité (seuils ± 20 % de l'estimation)"; ws.getCell(cmp, 6).font = { bold: true }; ws.getCell(cmp, 6).fill = GRIS;
+  const statut = (rr) => 'IF(E' + rr + '="","estimation absente : statut non calculable",IF(E' + rr + '>0.2,"EXCESSIVE : au-dessus de +20 %, rejet probable",IF(E' + rr + '<-0.2,"ANORMALEMENT BASSE : sous -20 %, rejet probable","ADMISSIBLE : dans la zone ± 20 %")))';
+  [["Total HT", "N" + (est + 1), "N" + ht], ["Total TTC", "N" + est, "N" + ttc]].forEach(([lib, refEst, refNous], i) => {
+    const rr = cmp + 1 + i;
+    ws.getCell(rr, 1).value = lib; ws.getCell(rr, 2).value = { formula: 'IF(' + refEst + '="","",' + refEst + ')' }; ws.getCell(rr, 3).value = { formula: refNous };
+    ws.getCell(rr, 4).value = { formula: 'IF(B' + rr + '="","",C' + rr + '-B' + rr + ')' }; ws.getCell(rr, 5).value = { formula: 'IF(OR(B' + rr + '="",N(B' + rr + ')=0),"",D' + rr + '/B' + rr + ')' };
+    fusion(rr, 6, 14); ws.getCell(rr, 6).value = { formula: statut(rr) }; ws.getCell(rr, 6).font = { bold: true };
+    [2, 3, 4].forEach((c) => { ws.getCell(rr, c).numFmt = "#,##0.00"; }); ws.getCell(rr, 5).numFmt = "+0.00%;-0.00%;0.00%";
+  });
+  const zone = cmp + 4;
+  bandeau(zone, "ZONE ADMISSIBLE — repères (TTC)", { font: { bold: true }, fill: BLEU_CLAIR });
+  [["Plancher (-20 %)", 0.8, "en dessous : offre anormalement basse, rejet probable"], ["Cible (-7 %)", 0.93, "zone visée : compétitive et rentable"], ["Plafond (+20 %)", 1.2, "au-dessus : offre excessive, rejet probable"]].forEach(([lib, k, note], i) => {
+    const rr = zone + 1 + i; ws.getCell(rr, 1).value = lib; ws.getCell(rr, 2).value = { formula: 'IF(N(est_ttc)>0,ROUND(est_ttc*' + k + ',2),"")' }; ws.getCell(rr, 2).numFmt = "#,##0.00"; fusion(rr, 3, 14); ws.getCell(rr, 3).value = note;
+  });
+  /* récapitulatif par catégorie */
+  const rec = zone + 5;
+  bandeau(rec, "RÉCAPITULATIF PAR CATÉGORIE", { font: BLANC_GRAS, fill: BLEU });
+  ["Catégorie", "Achat HT (PA × coef × qté)", "Vente HT", "Marge MAD", "Marge %", "% du total vente"].forEach((t, i) => { const c = ws.getCell(rec + 1, i + 1); c.value = t; c.font = { bold: true }; c.fill = GRIS; });
+  const H = "H" + premiere + ":H" + derniere, Dq = "D" + premiere + ":D" + derniere, G = "G" + premiere + ":G" + derniere, N = "N" + premiere + ":N" + derniere;
+  ["active", "passive", "service"].forEach((k, i) => {
+    const rr = rec + 2 + i; ws.getCell(rr, 1).value = k;
+    ws.getCell(rr, 2).value = { formula: 'SUMPRODUCT((' + H + '="' + k + '")*' + Dq + '*' + G + '*coef_pa)' };
+    ws.getCell(rr, 3).value = { formula: 'SUMPRODUCT((' + H + '="' + k + '")*' + N + ')' };
+    ws.getCell(rr, 4).value = { formula: 'C' + rr + '-B' + rr }; ws.getCell(rr, 5).value = { formula: 'IF(B' + rr + '=0,"",D' + rr + '/B' + rr + ')' }; ws.getCell(rr, 6).value = { formula: 'IF($N$' + ht + '=0,"",C' + rr + '/$N$' + ht + ')' };
+    [2, 3, 4].forEach((c) => { ws.getCell(rr, c).numFmt = "#,##0.00"; }); [5, 6].forEach((c) => { ws.getCell(rr, c).numFmt = "0.00%"; });
+  });
+  const tot = rec + 5;
+  ws.getCell(tot, 1).value = "TOTAL"; ws.getCell(tot, 1).font = { bold: true };
+  ws.getCell(tot, 2).value = { formula: "SUM(B" + (rec + 2) + ":B" + (rec + 4) + ")" }; ws.getCell(tot, 3).value = { formula: "SUM(C" + (rec + 2) + ":C" + (rec + 4) + ")" }; ws.getCell(tot, 4).value = { formula: "C" + tot + "-B" + tot }; ws.getCell(tot, 5).value = { formula: 'IF(B' + tot + '=0,"",D' + tot + '/B' + tot + ')' };
+  [2, 3, 4].forEach((c) => { ws.getCell(tot, c).numFmt = "#,##0.00"; }); ws.getCell(tot, 5).numFmt = "0.00%";
+  /* notes et hypothèses de chiffrage */
+  const notes = tot + 2;
+  bandeau(notes, "NOTES ET HYPOTHÈSES DE CHIFFRAGE", { font: BLANC_GRAS, fill: BLEU });
+  const lignesNotes = [
+    "PA HT (colonne G) : prix d'achat du catalogue MP ou « à consulter » — à remplacer par les devis fermes des fournisseurs avant dépôt.",
+    "Coef PA (N3) : " + coef.toLocaleString("fr-FR") + " par défaut — à ajuster selon la remise négociée ; marges (B3-B5) : " + Math.round(marges.active * 100) + " % actif, " + Math.round(marges.passive * 100) + " % passif, " + Math.round(marges.service * 100) + " % service — modifiables.",
+    "Override BPU (colonne K) : vide = calcul automatique ; saisir un montant pour imposer un prix (négociation, arrondi, prix d'appel).",
+    "Catégorie (colonne H) : proposée par MP d'après la désignation — à corriger si besoin, la marge suit."
+  ].concat(ctx.notesBordereau || []).concat((ctx.assomptions || []).map((a) => "Hypothèse à confirmer : " + a.hypothese + " — " + a.motif + (a.article ? " (" + a.article + ")" : "")));
+  lignesNotes.forEach((t, i) => { bandeau(notes + 1 + i, t, { font: { color: { argb: "FF4A5672" } } }); });
 
-  /* Sous-détail des prix : décompose le PU du bordereau (liens vivants vers la feuille Bordereau). */
+  /* Sous-détail des prix : décompose le BPU final (liens vivants vers la feuille Bordereau). */
   const sd = wb.addWorksheet("Sous-détail");
   sd.columns = [{ width: 8 }, { width: 55 }, { width: 15 }, { width: 18 }, { width: 18 }, { width: 15 }, { width: 30 }];
   sd.getCell("A1").value = "SOUS-DÉTAIL DES PRIX (brouillon MP, à relire)"; sd.getCell("A1").font = { bold: true, size: 13 };
   sd.getCell("A2").value = ctx.sousDetailMotif || "Articles retenus : ceux demandés par le RC, sinon les plus lourds du bordereau.";
   const sh = sd.getRow(4);
-  ["N°", "Désignation", "Fourniture HT (PA)", "Pose et main d'œuvre", "Frais et marge", "PU vente HT", "Remarque"].forEach((t, i) => { sh.getCell(i + 1).value = t; });
+  ["N°", "Désignation", "Fourniture HT (PA × coef)", "Pose et main d'œuvre", "Frais et marge", "BPU final HT", "Remarque"].forEach((t, i) => { sh.getCell(i + 1).value = t; });
   sh.font = { bold: true };
   let sr = 5;
   const lignesBordereau = {};
@@ -100,26 +166,28 @@ async function bordereauXlsx(ctx) {
     const lr = lignesBordereau[String(num)]; if (!lr) continue;
     sd.getCell("A" + sr).value = num;
     sd.getCell("B" + sr).value = { formula: "Bordereau!B" + lr }; sd.getCell("B" + sr).alignment = { wrapText: true };
-    sd.getCell("C" + sr).value = { formula: 'IF(Bordereau!E' + lr + '="","",Bordereau!E' + lr + ')' };
+    sd.getCell("C" + sr).value = { formula: 'IF(Bordereau!G' + lr + '="","",ROUND(Bordereau!G' + lr + '*coef_pa,2))' };
     sd.getCell("D" + sr).value = 0;
     sd.getCell("E" + sr).value = { formula: 'IF(F' + sr + '="","",F' + sr + '-N(C' + sr + ')-D' + sr + ')' };
-    sd.getCell("F" + sr).value = { formula: 'Bordereau!H' + lr };
+    sd.getCell("F" + sr).value = { formula: 'Bordereau!L' + lr };
     sd.getCell("G" + sr).value = "pose à compléter";
     ["C", "D", "E", "F"].forEach((c) => { sd.getCell(c + sr).numFmt = "#,##0.00"; });
     sr++;
   }
 
-  /* Synthèse : estimation, notre prix, écart, PA à confirmer — mêmes cellules que le bordereau. */
+  /* Synthèse : estimation, notre prix, écart, statut, PA à confirmer — mêmes cellules que le bordereau. */
   const sy = wb.addWorksheet("Synthèse");
-  sy.columns = [{ width: 40 }, { width: 22 }];
+  sy.columns = [{ width: 44 }, { width: 40 }];
   sy.getCell("A1").value = "Synthèse du bordereau"; sy.getCell("A1").font = { bold: true, size: 13 };
-  sy.getCell("A3").value = "Estimation du maître d'ouvrage (TTC)"; sy.getCell("B3").value = { formula: "Bordereau!B5" };
-  sy.getCell("A4").value = "Notre prix (TTC)"; sy.getCell("B4").value = { formula: "Bordereau!I" + ttc };
-  sy.getCell("A5").value = "Écart avec l'estimation"; sy.getCell("B5").value = { formula: "Bordereau!K" + ttc };
-  sy.getCell("A6").value = "Nombre de PA à confirmer"; sy.getCell("B6").value = { formula: "Bordereau!K" + (ttc + 1) };
-  sy.getCell("B3").numFmt = "#,##0.00"; sy.getCell("B4").numFmt = "#,##0.00"; sy.getCell("B5").numFmt = "+0.00%;-0.00%;0.00%";
+  sy.getCell("A3").value = "Estimation du maître d'ouvrage (TTC)"; sy.getCell("B3").value = { formula: "Bordereau!N" + est };
+  sy.getCell("A4").value = "Notre prix (TTC)"; sy.getCell("B4").value = { formula: "Bordereau!N" + ttc };
+  sy.getCell("A5").value = "Écart avec l'estimation"; sy.getCell("B5").value = { formula: "Bordereau!P" + ttc };
+  sy.getCell("A6").value = "Statut d'admissibilité (± 20 %)"; sy.getCell("B6").value = { formula: "Bordereau!F" + (cmp + 2) };
+  sy.getCell("A7").value = "Nombre de PA à confirmer"; sy.getCell("B7").value = { formula: "Bordereau!P" + (ttc + 1) };
+  sy.getCell("A8").value = "Marge globale (vente HT − achat HT)"; sy.getCell("B8").value = { formula: "Bordereau!D" + tot };
+  sy.getCell("B3").numFmt = "#,##0.00"; sy.getCell("B4").numFmt = "#,##0.00"; sy.getCell("B5").numFmt = "+0.00%;-0.00%;0.00%"; sy.getCell("B8").numFmt = "#,##0.00";
   const buf = await wb.xlsx.writeBuffer();
-  return { buffer: Buffer.from(buf), lignes: { premiere, derniere, ht, tva, ttc } };
+  return { buffer: Buffer.from(buf), lignes: { premiere, derniere, ht, tva: tvaR, ttc, estimation: est, comparaison: cmp + 1, zone, recap: rec + 2, total: tot, notes } };
 }
 
 /* ========================= WORD =========================
@@ -583,6 +651,27 @@ async function etudeWord(ctx) {
   enfants.push(tableau(["Dossier", "Pièce", "Source"], (r.pieces || []).map((x) => [MPEtude.libelleDe(MPEtude.DOSSIERS, x.dossier), x.piece + (x.precision ? " (" + x.precision + ")" : ""), srcTxt(x)]), [2100, 5400, 2200]));
   enfants.push(p("5. Questions au maître d'ouvrage", { bold: true, size: 26 }));
   (r.questions || []).forEach((q, i) => { enfants.push(p((i + 1) + ". " + q.question)); enfants.push(p("Motif : " + q.motif + " — " + srcTxt(q), { size: 18, color: "4A5672" })); });
+  /* Kit AO (DG 04/12/2026) : sections de la méthode Kénitra, seulement sur l'étude complète. */
+  if (ctx.type !== "pre") {
+    const art = (x) => x.article || MPEtude.A_VERIFIER, vide = (titre, quoi) => enfants.push(p(quoi + " : rien de relevé dans le dossier — " + MPEtude.A_VERIFIER + ".", { italic: true }));
+    enfants.push(p("6. Jalons contractuels du CPS (" + (r.jalons || []).length + ")", { bold: true, size: 26 }));
+    if ((r.jalons || []).length) enfants.push(tableau(["Jalon", "Échéance", "Sanction prévue", "Article", "Source"], r.jalons.map((j) => [j.libelle, j.echeance, j.sanction || "aucune mentionnée", art(j), srcTxt(j)]), [2600, 2000, 1900, 1300, 1838])); else vide("jalons", "Jalons");
+    const tot = MPEtude.totalNotation(r.notation);
+    enfants.push(p("7. Notation de l'offre technique" + (tot != null ? " (" + tot + " points)" : ""), { bold: true, size: 26 }));
+    if ((r.notation || []).length) enfants.push(tableau(["Critère", "Points", "Barème", "Article", "Source"], r.notation.map((n) => [n.critere, n.points != null ? String(n.points) : (n.points_texte || "non chiffré"), n.bareme, art(n), srcTxt(n)]), [2600, 800, 3100, 1300, 1838])); else vide("notation", "Notation");
+    enfants.push(p("Seuil éliminatoire : " + (r.seuil ? r.seuil.valeur + " (" + (r.seuil.article || "article non cité") + ", " + srcTxt(r.seuil) + ")" : "aucun seuil relevé — " + MPEtude.A_VERIFIER)));
+    enfants.push(p("8. Critères d'éviction (" + (r.eviction || []).length + ")", { bold: true, size: 26 }));
+    if ((r.eviction || []).length) enfants.push(tableau(["Critère", "Exigence du dossier", "Article", "Source"], r.eviction.map((x) => [x.critere, x.exigence, art(x), srcTxt(x)]), [2600, 3700, 1500, 1838])); else vide("eviction", "Critères d'éviction");
+    enfants.push(p("9. Marques, normes et certifications imposées (" + (r.marques || []).length + ")", { bold: true, size: 26 }));
+    if ((r.marques || []).length) enfants.push(tableau(["Équipement", "Imposé", "Équivalence", "Article", "Source"], r.marques.map((m) => [m.equipement, m.imposee, MPEtude.libelleEquivalent(m), art(m), srcTxt(m)]), [2400, 2400, 1800, 1200, 1838])); else vide("marques", "Marques imposées");
+    enfants.push(p("10. Contenu exigé de l'offre technique et forme du pli (" + (r.exigences || []).length + ")", { bold: true, size: 26 }));
+    if ((r.exigences || []).length) enfants.push(tableau(["Exigence", "Détail", "Article", "Source"], r.exigences.map((x) => [x.document, x.detail, art(x), srcTxt(x)]), [2800, 3500, 1500, 1838])); else vide("exigences", "Exigences de l'offre");
+    enfants.push(p("11. Hypothèses à confirmer avant de chiffrer (" + (r.assomptions || []).length + ")", { bold: true, size: 26 }));
+    (r.assomptions || []).forEach((a, i) => { enfants.push(p((i + 1) + ". " + a.hypothese)); enfants.push(p("Pourquoi : " + a.motif + " (" + art(a) + ", " + srcTxt(a) + ")", { size: 18, color: "4A5672" })); });
+    if (!(r.assomptions || []).length) vide("assomptions", "Hypothèses");
+    enfants.push(p("12. Risques et parades (" + (r.risques || []).length + ")", { bold: true, size: 26 }));
+    if ((r.risques || []).length) enfants.push(tableau(["Type", "Risque", "Parade", "Article", "Source"], r.risques.map((x) => [MPEtude.RISQUE_TYPES[x.type] || x.type, x.risque, x.parade, art(x), srcTxt(x)]), [1200, 3000, 2800, 1000, 1638])); else vide("risques", "Risques");
+  }
   return documentWord("Étude d'AO — brouillon de travail", enfants, ctx, { garde: false });
 }
 

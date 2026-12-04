@@ -47,6 +47,8 @@ const TYPES_FICHIER = { "application/pdf": "pdf", "image/jpeg": "jpg", "image/pn
 
 const PARAMS_DEFAUT = { id: "etude_params", seuil_pre_etude: 50, pre_etude_active: true, plafond_etude_usd: 20, plafond_mois_usd: 40,
   modele: CL.MODELE_DEFAUT, marge_defaut: 0.3, pre_etude_depuis: null,
+  /* Kit AO (DG 04/12/2026) : marges par catégorie et coefficient PA du bordereau v4. */
+  marges: { active: 0.08, passive: 0.15, service: 0.2 }, coef_pa: 0.75,
   coffre_rappel_jours: MPEtude.COFFRE_RAPPEL_JOURS, coffre_analyse_ia: true };
 
 function blobSvc() {
@@ -301,7 +303,7 @@ async function finaliser(db, etude, params) {
   const cat = await catalogueAchats(db);
   articles.forEach((a) => {
     const m = MPEtude.chercherPA(a.designation, cat);
-    a.pa = m ? m.pa : null; a.pa_origine = m ? m.origine + " — « " + m.designation + " » (similarité " + m.score + ")" : null; a.marge = params.marge_defaut;
+    a.pa = m ? m.pa : null; a.pa_origine = m ? m.origine + " — « " + m.designation + " » (similarité " + m.score + ")" : null; a.categorie = MPEtude.categorieArticle(a.designation); a.marge = ((params.marges || MPEtude.MARGES_DEFAUT)[a.categorie] != null ? (params.marges || MPEtude.MARGES_DEFAUT)[a.categorie] : params.marge_defaut); a.coef_pa = params.coef_pa != null ? params.coef_pa : MPEtude.COEF_PA_DEFAUT;
   });
   const conf = MPEtude.construireResultat(lignesDe("conformite"), { clauses: false }).conformite;
   const desig = {}; articles.forEach((a) => { desig[String(a.num)] = a.designation; });
@@ -511,9 +513,18 @@ async function contextePieces(db, etude) {
   let effectif = []; try { effectif = await personnel(db); } catch (e) { effectif = []; }
   const modeles = ((etude.dce && etude.dce.fichiers) || []).filter((f) => f.classe === "modele").map((f) => f.fichier.split("/").pop());
   const sd = (r.sous_detail || []).map((x) => x.num);
+  const params = await lireParams(db), tvaTxt = faits.tva && faits.tva.valeur ? faits.tva.valeur : "";
+  const clause = (k) => (r.clauses || []).find((c) => c.cle === k && !c.absent);
+  const notesBordereau = [
+    tvaTxt ? "Régime de TVA relevé : " + tvaTxt + (faits.tva.article ? " (" + faits.tva.article + ")" : "") : "Régime de TVA non relevé dans le dossier : 20 % appliqué, à vérifier.",
+    clause("penalites") ? "Pénalités de retard : " + clause("penalites").valeur + (clause("penalites").article ? " (" + clause("penalites").article + ")" : "") : null,
+    faits.caution_provisoire ? "Caution provisoire : " + faits.caution_provisoire.valeur + (faits.caution_provisoire.article ? " (" + faits.caution_provisoire.article + ")" : "") : null,
+    clause("revision_prix") ? "Révision des prix : " + clause("revision_prix").valeur : null
+  ].filter(Boolean);
   const lourds = arts.filter((a) => a.pa != null).sort((a, b) => b.pa * b.quantite - a.pa * a.quantite).slice(0, 10).map((a) => a.num);
   return {
-    ref: etude.ref, objet: etude.objet, moa: etude.moa, societe: await societe(db), estimation: MPEtude.nombre(est), tva: 0.2,
+    ref: etude.ref, objet: etude.objet, moa: etude.moa, societe: await societe(db), estimation: MPEtude.nombre(est), tva: /exon/i.test(tvaTxt) ? 0 : 0.2,
+    marges: params.marges || MPEtude.MARGES_DEFAUT, coef_pa: params.coef_pa != null ? params.coef_pa : MPEtude.COEF_PA_DEFAUT, marques: r.marques || [], assomptions: r.assomptions || [], notesBordereau,
     articles: arts, totaux: MPEtude.totauxBordereau(arts, est), memoire: r.memoire || [], conformite: r.conformite || [],
     sousDetail: sd.length ? sd : lourds, sousDetailMotif: sd.length ? "Articles demandés par le RC." : "Le RC ne désigne pas d'articles : les 10 articles les plus lourds (PA × quantité) sont proposés.",
     modeleDce: modeles.join(", "), outillage: await outillage(db), personnel: avecCertifications(valid.moyens_humains ? valid.moyens_humains.choix : [], certs, dateDepot, auj),
@@ -900,6 +911,9 @@ module.exports = async function routesEtude(fn, context, req, outils) {
         if (b.plafond_etude_usd != null) { const n = num(b.plafond_etude_usd, 0, 50); if (n == null) { json(400, { error: "Plafond par étude entre 0 et 50 USD" }); return true; } maj.plafond_etude_usd = n; }
         if (b.plafond_mois_usd != null) { const n = num(b.plafond_mois_usd, 0, 1000); if (n == null) { json(400, { error: "Plafond mensuel entre 0 et 1000 USD" }); return true; } maj.plafond_mois_usd = n; }
         if (typeof b.pre_etude_active === "boolean") maj.pre_etude_active = b.pre_etude_active;
+        /* Kit AO (DG 04/12/2026) : marges par catégorie (0 à 100 %) et coefficient PA (0,3 à 1,5). */
+        if (b.marges && typeof b.marges === "object") { const m = {}; for (const k of ["active", "passive", "service"]) { const n = num(b.marges[k], 0, 1); if (n == null) { json(400, { error: "Marge « " + k + " » entre 0 et 100 %" }); return true; } m[k] = n; } maj.marges = m; }
+        if (b.coef_pa != null && b.coef_pa !== "") { const n = num(b.coef_pa, 0.3, 1.5); if (n == null) { json(400, { error: "Coefficient PA entre 0,3 et 1,5" }); return true; } maj.coef_pa = n; }
         if (b.coffre_rappel_jours != null && b.coffre_rappel_jours !== "") { const n = num(b.coffre_rappel_jours, 1, 365); if (n == null) { json(400, { error: "Rappel de renouvellement entre 1 et 365 jours" }); return true; } maj.coffre_rappel_jours = Math.round(n); }
         if (typeof b.coffre_analyse_ia === "boolean") maj.coffre_analyse_ia = b.coffre_analyse_ia;
         maj.maj_le = maintenantISO(); maj.maj_par = par;

@@ -39,18 +39,28 @@ check('clause absente : marquée absente', abs && abs.absent === true);
 check('clause absente : « Absent du dossier : à vérifier »', /^Absent du dossier : à vérifier/.test(M.etatSource(abs).libelle));
 check('clause jamais mentionnée (assurances) ajoutée comme absente', r.clauses.some(function (c) { return c.cle === 'assurances' && c.absent; }));
 check('8 pièces du RC relevées', r.pieces.length === 8, r.pieces.length);
+console.log('\n=== Kit AO (DG 04/12/2026) : jalons, notation, seuil, éviction, marques, exigences, hypothèses, risques ===');
+check('2 jalons CPS lus : échéance, article, sanction (ABSENT → null ; « retenue de 1 % » gardée), extrait exact cité', r.jalons.length === 2 && r.jalons[0].sanction === null && r.jalons[1].sanction === 'retenue de 1 %' && r.jalons[1].article === 'CPS art. 39' && /trente \(30\) jours/.test(r.jalons[1].sources[0].extrait), JSON.stringify(r.jalons));
+check('notation : 3 critères, 25 + 25 + 50 = 100 points, seuil « 80/100 » cité', r.notation.length === 3 && M.totalNotation(r.notation) === 100 && r.seuil && /80\/100/.test(r.seuil.valeur) && r.seuil.sources.length === 1, JSON.stringify(r.seuil));
+check('éviction : référence depuis 2020, 1 000 000 DH, RC art. 10', r.eviction.length === 1 && /1 000 000 DH/.test(r.eviction[0].exigence) && r.eviction[0].article === 'RC art. 10');
+check('marque imposée TELEVES avec « ou équivalent » admis', r.marques.length === 1 && r.marques[0].imposee === 'TELEVES' && r.marques[0].equivalent === true && /ou équivalent » admis/.test(M.libelleEquivalent(r.marques[0])));
+check('exigence de forme (trois enveloppes, CD), hypothèse, risque typé EVICTION', r.exigences.length === 1 && r.assomptions.length === 1 && r.risques.length === 1 && r.risques[0].type === 'EVICTION' && M.RISQUE_TYPES.EVICTION === 'Éviction');
+check('validité des offres : fait lu avec sa source, clé présente dans FAITS', r.faits.validite_offres && r.faits.validite_offres.sources.length === 1 && M.FAITS.some(function (f) { return f.cle === 'validite_offres'; }) && M.FAITS.some(function (f) { return f.cle === 'tva'; }));
+check('type de risque inconnu ramené à TECHNIQUE, notation non chiffrée gardée en texte', M.construireResultat([{ type: 'RISQUE', champs: ['AUTRE', 'x', 'y', 'z'], sources: [] }, { type: 'NOTATION', champs: ['c', 'selon barème', 'b', 'a'], sources: [] }], { clauses: false }).risques[0].type === 'TECHNIQUE' && M.construireResultat([{ type: 'NOTATION', champs: ['c', 'selon barème', 'b', 'a'], sources: [] }], { clauses: false }).notation[0].points === null);
 
 console.log('\n=== Écran rendu : chaque donnée a son bouton source ===');
 var d = F.reponseApi();
 var out = U.htmlEtude(d, { onglet: 'etude' }, Date.parse('2026-11-01T09:00:00Z'));
 var html = out.html;
 function blocs(attr) { var re = new RegExp('<(div|tr|li)[^>]*' + attr + '="[^"]*"[^>]*>', 'g'), m, res = []; while ((m = re.exec(html))) { var deb = m.index, tag = m[1], prof = 0, i = deb; var reT = new RegExp('<' + tag + '[ >]|</' + tag + '>', 'g'); reT.lastIndex = deb; var t; while ((t = reT.exec(html))) { if (t[0].charAt(1) === '/') { prof--; if (prof === 0) { res.push(html.slice(deb, t.index + t[0].length)); break; } } else prof++; } } return res; }
-['data-fait', 'data-clause', 'data-piece', 'data-item', 'data-question'].forEach(function (a) {
+['data-fait', 'data-clause', 'data-piece', 'data-item', 'data-question', 'data-jalon', 'data-notation', 'data-eviction', 'data-marque', 'data-exigence', 'data-assomption', 'data-risque'].forEach(function (a) {
   var bs = blocs(a);
   check(a + ' : au moins un élément rendu', bs.length > 0, bs.length);
   var sans = bs.filter(function (b) { return b.indexOf('data-src=') < 0; });
   check(a + ' : TOUS portent un bouton source (' + bs.length + ')', sans.length === 0, sans[0] && sans[0].slice(0, 160));
 });
+check('écran : carte « Ce que le dossier impose » avec le total de notation et le seuil cité', /data-section="kit"/.test(html) && /100 points/.test(html) && /data-seuil="1"/.test(html) && /80\/100/.test(html));
+check('écran : pré-étude sans la carte kit', !/data-section="kit"/.test(U.htmlEtude(F.reponseApi({ pre: true }), { onglet: 'etude' }, Date.parse('2026-11-01T09:00:00Z')).html) || F.reponseApi({ pre: true }).courante.type !== 'pre');
 var reg = out.reg.items;
 var faux = reg.filter(function (x) { return x.etat.etat === 'source' && !(x.item.sources && x.item.sources[0] && x.item.sources[0].extrait); });
 check('aucun bouton « source » sans extrait exact derrière', faux.length === 0, faux.length);
