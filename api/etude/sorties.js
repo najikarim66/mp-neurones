@@ -54,7 +54,7 @@ async function bordereauXlsx(ctx) {
   bandeau(7, String(ctx.objet || "").toUpperCase() || "OBJET NON RENSEIGNÉ", { font: { bold: true } });
   bandeau(8, "BORDEREAU DES PRIX – AO N° " + (ctx.ref || "non renseigné") + " – brouillon MP, à relire avant dépôt", { font: { bold: true, size: 13 } });
   const marques = (ctx.marques || []).map((m) => m.imposee + (m.equivalent === true ? " ou équivalent" : (m.equivalent === false ? " (sans équivalence)" : ""))).filter(Boolean);
-  bandeau(9, (marques.length ? "Marques imposées par le CPS : " + marques.join(" · ") : "Aucune marque imposée relevée dans le CPS") + " — PA HT (colonne G) = catalogue d'achats ou à consulter, à remplacer par les devis fermes", { font: { italic: true, color: { argb: "FF9A5B00" } } });
+  bandeau(9, (marques.length ? "Marques imposées par le CPS : " + marques.join(" · ") : "Aucune marque imposée relevée dans le CPS") + " — PA HT (colonne G) : catalogue d'achats, sinon estimation IA ± 25 % (en jaune), à remplacer par les devis fermes avant dépôt", { font: { italic: true, color: { argb: "FF9A5B00" } } });
   /* 10 : en-têtes de colonnes */
   const ent = ws.getRow(10);
   ["N°", "DÉSIGNATION", "Unité", "Qté", "MARQUE", "RÉFÉRENCE 100 % CONFORME (composition)", "PA HT (MAD)", "Cat.", "Marge %", "BPU calculé", "BPU override (facultatif)", "BPU final", "JUSTIFICATION DE CONFORMITÉ — exigence du CPS", "TOTAL HT (MAD)", "Origine du PA", "Source (DCE)"]
@@ -71,6 +71,7 @@ async function bordereauXlsx(ctx) {
     row.getCell(COL.u).value = a.unite;
     row.getCell(COL.q).value = a.quantite;
     row.getCell(COL.marque).value = a.marque || "[à compléter : marque]";
+    if (a.pa_source === "ia") row.getCell(COL.pa).fill = JAUNE; /* estimation IA : à remplacer par un devis */
     row.getCell(COL.refc).value = a.reference || "[à compléter : référence proposée et composition]"; row.getCell(COL.refc).alignment = { wrapText: true, vertical: "top" };
     if (a.pa != null) { row.getCell(COL.pa).value = a.pa; row.getCell(COL.orig).value = a.pa_origine || "non renseignée"; }
     else { row.getCell(COL.orig).value = "à consulter"; row.getCell(COL.pa).fill = JAUNE; row.getCell(COL.orig).font = { color: { argb: "FF9A5B00" }, bold: true }; }
@@ -80,7 +81,7 @@ async function bordereauXlsx(ctx) {
     row.getCell(COL.over).fill = JAUNE;
     row.getCell(COL.bpuf).value = { formula: 'IF(K' + r + '<>"",K' + r + ',J' + r + ')' }; row.getCell(COL.bpuf).font = { bold: true };
     const cx = conf[String(a.num)];
-    row.getCell(COL.just).value = cx ? "Exigence CPS" + (cx.article ? " (" + cx.article + ")" : "") + " : " + cx.exigence + " — [à compléter : conformité point par point]" : "[à compléter : exigence du CPS non relevée pour ce prix]";
+    row.getCell(COL.just).value = a.justification ? a.justification + (cx ? " — exigence CPS" + (cx.article ? " (" + cx.article + ")" : "") + " : " + cx.exigence : "") : (cx ? "Exigence CPS" + (cx.article ? " (" + cx.article + ")" : "") + " : " + cx.exigence + " — [à compléter : conformité point par point]" : "[à compléter : exigence du CPS non relevée pour ce prix]");
     row.getCell(COL.just).alignment = { wrapText: true, vertical: "top" };
     row.getCell(COL.tot).value = { formula: 'IF(L' + r + '="","",ROUND(D' + r + '*L' + r + ',2))' };
     const s0 = (a.sources || [])[0];
@@ -784,19 +785,21 @@ async function moyensHumainsTechniques(ctx) {
   return documentWord("Moyens humains et techniques", enfants, ctx, { sousTitre: G ? "Présentation de l'entreprise, de ses équipes et de ses moyens" : "Note sur les moyens humains et techniques affectés au marché", sommaire: true });
 }
 async function conformiteWord(ctx) {
-  const lignes = (ctx.conformite || []).map((c) => [c.num, c.designation || "", c.exigence, "Conforme", c.fourniture === "option" ? "Option à prévoir" : "Standard", c.article || MPEtude.A_VERIFIER]);
+  const lignes = (ctx.conformite || []).map((c) => [c.num, c.designation || "", c.exigence, [c.marque, c.reference].filter(Boolean).join(" — ") || "[à compléter : produit]", "Conforme", c.fourniture === "option" ? "Option à prévoir" : "Standard", c.article || MPEtude.A_VERIFIER]);
   return documentWord("Tableau de conformité", [
     p("1. Conformité des fournitures aux prescriptions du CPS", { heading: HeadingLevel.HEADING_1 }),
     p("Une ligne par article du bordereau des prix. Réponse « Conforme » pour chaque exigence ; la colonne Fourniture distingue ce que le produit fournit en standard de ce qui demande une option.", {}),
-    lignes.length ? tableau(["N°", "Article", "Exigence du CPS", "Réponse", "Fourniture", "Source"], lignes, [700, 2300, 3600, 1000, 1100, 1100]) : p("Tableau non rendu par l'analyse : relancer l'étude.", { color: C.rouge })
+    lignes.length ? tableau(["N°", "Article", "Exigence du CPS", "Produit proposé", "Réponse", "Fourniture", "Source"], lignes, [600, 1900, 2800, 2000, 900, 1000, 438]) : p("Tableau non rendu par l'analyse : relancer l'étude.", { color: C.rouge })
   ], ctx, { sousTitre: "Réponse point par point aux prescriptions techniques" });
 }
 async function bordereauReferencesWord(ctx) {
-  const lignes = (ctx.articles || []).map((a) => [a.num, a.designation, "[marque]", "[référence]"]);
+  /* Kit AO (DG 04/12/2026) : le bordereau non chiffré porte, pour chaque prix, la marque et la référence du produit conforme à 100 % au CPS et sa justification. */
+  const lignes = (ctx.articles || []).map((a) => [a.num, a.designation, a.marque || "[marque]", a.reference || "[référence]", a.justification || "[à compléter : conformité point par point]"]);
+  const nb = (ctx.articles || []).filter((a) => a.marque && a.reference).length;
   return documentWord("Bordereau des marques et références", [
     p("1. Marques et références proposées", { heading: HeadingLevel.HEADING_1 }),
-    p("Limité aux articles du bordereau des prix : une ligne par prix (" + lignes.length + " lignes).", {}),
-    tableau(["N° prix", "Désignation", "Marque", "Référence"], lignes, [800, 5600, 1600, 1700])
+    p("Bordereau non chiffré : une ligne par prix (" + lignes.length + " lignes) ; " + nb + " produit" + (nb > 1 ? "s" : "") + " proposé" + (nb > 1 ? "s" : "") + " par l'étude, conforme" + (nb > 1 ? "s" : "") + " au descriptif du CPS, à confirmer avec les fiches techniques des fournisseurs avant dépôt.", {}),
+    tableau(["N° prix", "Désignation", "Marque", "Référence et composition", "Justification de conformité"], lignes, [700, 2600, 1300, 2400, 2638])
   ], ctx, { sousTitre: "Une ligne par prix du bordereau" });
 }
 /* Ligne du tableau des références : année, client, objet, marché, montant, attestation ; une fiche à confirmer est nommée telle quelle. */

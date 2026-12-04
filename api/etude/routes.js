@@ -305,10 +305,12 @@ async function finaliser(db, etude, params) {
     const m = MPEtude.chercherPA(a.designation, cat);
     a.pa = m ? m.pa : null; a.pa_origine = m ? m.origine + " — « " + m.designation + " » (similarité " + m.score + ")" : null; a.categorie = MPEtude.categorieArticle(a.designation); a.marge = ((params.marges || MPEtude.MARGES_DEFAUT)[a.categorie] != null ? (params.marges || MPEtude.MARGES_DEFAUT)[a.categorie] : params.marge_defaut); a.coef_pa = params.coef_pa != null ? params.coef_pa : MPEtude.COEF_PA_DEFAUT;
   });
-  const conf = MPEtude.construireResultat(lignesDe("conformite"), { clauses: false }).conformite;
+  const lignesConf = Object.keys(res).filter((k) => /^conformite(_\d+)?$/.test(k)).sort((a, b) => (parseInt(a.split("_")[1] || "1", 10) - parseInt(b.split("_")[1] || "1", 10))).reduce((acc, k) => acc.concat(lignesDe(k)), []);
+  const conf = MPEtude.construireResultat(lignesConf, { clauses: false }).conformite;
   const desig = {}; articles.forEach((a) => { desig[String(a.num)] = a.designation; });
   conf.forEach((c) => { c.designation = desig[String(c.num)] || ""; });
   r.conformite = conf;
+  MPEtude.appliquerConformite(articles, conf); /* marque, référence, justification, PA estimé (kit AO, DG 04/12/2026) */
   r.bordereau = { articles, origine: bord && bord.articles.length ? "tableur" : "analyse", fichier: bord ? bord.fichier : null,
     feuilles: bord ? bord.feuilles : [], exclues: bord ? bord.exclues : [], catalogue: cat.length };
   delete r.articles;

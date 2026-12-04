@@ -144,14 +144,19 @@ function consigneMemoire(typeAo) {
   ].join("\n");
 }
 
+/* Kit AO (DG 04/12/2026) : comme le bordereau « 100 % conforme » du kit, chaque article reçoit un produit du marché (marque, référence,
+ * composition) conforme au descriptif du CPS, un prix d'achat HT estimé pour TOUS les articles et une justification point par point. */
+const CONF_PAR_PAQUET = 40;
 function consigneConformite(articles) {
-  const liste = articles.map((a) => a.num + " — " + a.designation).join("\n");
+  const liste = articles.map((a) => a.num + " — " + a.designation + (a.unite ? " (" + a.unite + ")" : "")).join("\n");
   return [
-    "Pour CHAQUE article du bordereau ci-dessous, donne l'exigence technique du CPS qui le décrit, une ligne par article :",
-    "CONF: numéro du prix | exigence du CPS, résumée fidèlement (caractéristiques, normes, marques imposées) | Conforme | STANDARD ou OPTION | article du CPS",
-    "La réponse est TOUJOURS « Conforme » (jamais « par équivalence »). STANDARD si la caractéristique est fournie en standard",
-    "par les produits du marché, OPTION si elle demande une option ou un module à prévoir. Si le CPS ne décrit pas l'article,",
-    "écris « non décrit dans le CPS » comme exigence et « - » comme article.",
+    "Pour CHAQUE article du bordereau ci-dessous, une ligne CONF avec DIX champs séparés par « | », dans cet ordre :",
+    "CONF: numéro du prix | exigence du CPS résumée fidèlement (caractéristiques, normes, marques imposées) | Conforme | STANDARD ou OPTION | article du CPS | marque proposée | référence précise du produit et composition de la fourniture (modèle, accessoires, logiciels, licences) | prix d'achat HT estimé en dirhams, nombre seul (ex. 12500) | base de l'estimation (tarif distributeur Maroc, prix public moins remise, journées × taux, retour d'expérience) | justification point par point : chaque spécification du CPS suivie de la caractéristique du produit qui y répond, séparées par « ; »",
+    "Règles :",
+    "- Le produit proposé existe sur le marché, est distribué au Maroc et est conforme à 100 % au descriptif du CPS. Si le CPS impose une marque, tu la proposes ; un équivalent n'est proposé que si le CPS écrit « ou équivalent », et tu le dis.",
+    "- Le prix d'achat est celui payé par un intégrateur au Maroc, hors taxes, en dirhams, à la date de l'étude : estimation honnête (précision attendue ± 25 %), donnée pour TOUS les articles, pose, études, mise en service et formation comprises (journées × taux). Jamais de champ vide : si tu ne peux vraiment pas estimer, écris ABSENT et dis pourquoi dans la base.",
+    "- La réponse est TOUJOURS « Conforme » (jamais « par équivalence »). STANDARD si la caractéristique est fournie en standard par le produit, OPTION si elle demande une option ou un module à prévoir.",
+    "- Si le CPS ne décrit pas l'article, écris « non décrit dans le CPS » comme exigence et « - » comme article, et propose quand même un produit courant du métier avec son prix.",
     "",
     "Articles du bordereau :",
     liste
@@ -208,7 +213,7 @@ function requetesEtude(docs, type, ctx) {
     out.push(req("memoire", consigneMemoire(ctx.typeAo), 24000));
     const arts = ctx.articles || [];
     if (!arts.length) out.push(req("bordereau", CONSIGNE_BORDEREAU, 32000));
-    else out.push(req("conformite", consigneConformite(arts), 32000));
+    else for (let i = 0; i < arts.length; i += CONF_PAR_PAQUET) { const k = i / CONF_PAR_PAQUET; out.push(req(k ? "conformite_" + (k + 1) : "conformite", consigneConformite(arts.slice(i, i + CONF_PAR_PAQUET)), 16000)); } /* paquets de 40 articles : la réponse tient dans la sortie */
   }
   return { requetes: out, documents: env };
 }
@@ -279,7 +284,7 @@ async function resultatsLot(id) {
 }
 
 module.exports = {
-  MODELE_DEFAUT, NOM_CLE, client, SYSTEME, consigneAnalyse, consigneMemoire, consigneConformite, CONSIGNE_BORDEREAU, CONSIGNE_OCR,
+  MODELE_DEFAUT, NOM_CLE, client, SYSTEME, consigneAnalyse, consigneMemoire, consigneConformite, CONF_PAR_PAQUET, CONSIGNE_BORDEREAU, CONSIGNE_OCR,
   blocDocument, documentsEtudies, requetesEtude, requeteOcr, caracteresEnvoyes, sortieMax, soumettre, etatLot, resultatsLot,
   JETONS_PAGE_PDF, VERSION_ESTIMATION, sortieOcrMax, pagesEstimees, requetesPourLot
 };

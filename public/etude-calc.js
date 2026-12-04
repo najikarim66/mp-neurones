@@ -260,7 +260,9 @@
         case 'PIECE': r.pieces.push({ dossier: String(c[0] || '').toUpperCase().replace(/[^A-Z]+/g, '_').replace(/^_|_$/g, ''), piece: c[1], article: vide(c[2]) ? null : c[2], precision: c[3] || '', sources: L.sources }); break;
         case 'QUESTION': r.questions.push({ question: c[0], motif: c[1] || '', article: vide(c[2]) ? null : c[2], sources: L.sources }); break;
         case 'ARTICLE': r.articles.push({ num: c[0], designation: c[1], unite: c[2], quantite: nombre(c[3]), sources: L.sources }); break;
-        case 'CONF': r.conformite.push({ num: c[0], exigence: c[1], reponse: 'Conforme', fourniture: /option/i.test(c[3] || '') ? 'option' : 'standard', article: vide(c[4]) ? null : c[4], sources: L.sources }); break;
+        case 'CONF': r.conformite.push({ num: c[0], exigence: c[1], reponse: 'Conforme', fourniture: /option/i.test(c[3] || '') ? 'option' : 'standard', article: vide(c[4]) ? null : c[4],
+          /* Kit AO (DG 04/12/2026) : produit conforme à 100 % et prix d'achat estimé pour chaque article. */
+          marque: vide(c[5]) ? null : c[5], reference: vide(c[6]) ? null : c[6], pa_estime: vide(c[7]) || estAbsent(c[7]) ? null : nombre(c[7]), base_pa: estAbsent(c[7]) ? String(c[7] || '') + (c[8] ? ' — ' + c[8] : '') : (c[8] || ''), justification: c[9] || '', sources: L.sources }); break;
         case 'SOUSDETAIL': r.sous_detail.push({ num: c[0], motif: c[1] || '', sources: L.sources }); break;
         case 'JALON': r.jalons.push({ libelle: c[0], echeance: c[1] || '', article: vide(c[2]) ? null : c[2], sanction: estAbsent(c[3]) || vide(c[3]) ? null : c[3], sources: L.sources }); break;
         case 'NOTATION': r.notation.push({ critere: c[0], points: nombre(c[1]), points_texte: c[1] || '', bareme: c[2] || '', article: vide(c[3]) ? null : c[3], sources: L.sources }); break;
@@ -287,6 +289,18 @@
     return r;
   }
 
+  /* Produit et prix d'achat proposés par l'IA appliqués aux articles : le PA du catalogue d'achats prime, l'estimation IA comble les trous et se nomme. */
+  function appliquerConformite(articles, conformite) {
+    var par = {}; (conformite || []).forEach(function (c) { par[String(c.num)] = c; });
+    (articles || []).forEach(function (a) {
+      var c = par[String(a.num)]; if (!c) return;
+      a.marque = c.marque || null; a.reference = c.reference || null; a.justification = c.justification || null; a.pa_ia = c.pa_estime != null ? c.pa_estime : null;
+      if (a.pa != null) a.pa_source = 'catalogue';
+      else if (c.pa_estime != null) { a.pa = c.pa_estime; a.pa_source = 'ia'; a.pa_origine = 'estimation IA ± 25 % (' + (c.base_pa || 'base non précisée') + ') — à remplacer par un devis'; }
+      else if (c.base_pa) a.pa_origine = 'IA sans estimation : ' + c.base_pa;
+    });
+    return articles;
+  }
   /* Total des points de la grille de notation lue (null si aucun critère chiffré) et libellé de l'équivalence de marque. */
   function totalNotation(notation) { var t = 0, n = 0; (notation || []).forEach(function (x) { if (x.points != null) { t += x.points; n++; } }); return n ? t : null; }
   function libelleEquivalent(m) { return m.equivalent === true ? '« ou équivalent » admis' : (m.equivalent === false ? 'sans équivalence : marque imposée' : 'équivalence non précisée'); }
@@ -1344,7 +1358,7 @@
     annulerFiche: annulerDocCoffre, retablirFiche: retablirDocCoffre, lireTableauImport: lireTableauImport, lireCsv: lireCsv, attestationDe: attestationDe, proposerReferences: proposerReferences,
     lireReponseReference: lireReponseReference, ficheDepuisLecture: ficheDepuisLecture, confirmerFiche: confirmerFiche, A_CONFIRMER_REF: A_CONFIRMER_REF,
     classerPageLot: classerPageLot, fusionnerLecturesLot: fusionnerLecturesLot, grouperPagesLot: grouperPagesLot, libellePages: libellePages,
-    documentPresentation: documentPresentation, RISQUE_TYPES: RISQUE_TYPES, totalNotation: totalNotation, libelleEquivalent: libelleEquivalent, normaliserMarche: normaliserMarche, cleDoublonReference: cleDoublonReference, trouverDoublonReference: trouverDoublonReference, confirmationAutomatique: confirmationAutomatique, complementsDoublon: complementsDoublon, miseAJourDoublon: miseAJourDoublon, dateReference: dateReference, trierReferencesRecentes: trierReferencesRecentes,
+    documentPresentation: documentPresentation, RISQUE_TYPES: RISQUE_TYPES, appliquerConformite: appliquerConformite, totalNotation: totalNotation, libelleEquivalent: libelleEquivalent, normaliserMarche: normaliserMarche, cleDoublonReference: cleDoublonReference, trouverDoublonReference: trouverDoublonReference, confirmationAutomatique: confirmationAutomatique, complementsDoublon: complementsDoublon, miseAJourDoublon: miseAJourDoublon, dateReference: dateReference, trierReferencesRecentes: trierReferencesRecentes,
     etatCertification: etatCertification, libelleCertification: libelleCertification, certificationsDe: certificationsDe, alertesCertifications: alertesCertifications, grouperCertifications: grouperCertifications, personnelActif: personnelActif, CATEGORIES_EFFECTIF: CATEGORIES_EFFECTIF, categorieEffectif: categorieEffectif, effectifParCategorie: effectifParCategorie,
     originePiece: originePiece, ligneDossier: ligneDossier, compteursDossier: compteursDossier,
     lireBordereauFeuilles: lireBordereauFeuilles, choisirFeuilles: choisirFeuilles, chercherPA: chercherPA, prixVente: prixVente, categorieArticle: categorieArticle, MARGES_DEFAUT: MARGES_DEFAUT, COEF_PA_DEFAUT: COEF_PA_DEFAUT, CATEGORIES: CATEGORIES, totauxBordereau: totauxBordereau,

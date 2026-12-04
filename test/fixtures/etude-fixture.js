@@ -112,7 +112,13 @@ function etudeComplete() {
   var lecture = M.choisirFeuilles(M.lireBordereauFeuilles('Fixture/BPDE fictif.xlsx', FEUILLES));
   lecture.articles.forEach(function (a) { var m = M.chercherPA(a.designation, CATALOGUE); a.pa = m ? m.pa : null; a.pa_origine = m ? m.origine : null; a.marge = 0.3; });
   r.bordereau = { articles: lecture.articles, origine: 'tableur', fichier: 'Fixture/BPDE fictif.xlsx', feuilles: lecture.feuilles, exclues: lecture.exclues, catalogue: CATALOGUE.length };
-  r.conformite = []; r.memoire = [];
+  /* Kit AO (DG 04/12/2026) : produit conforme et PA estimé par article ; la baie n'a pas de PA catalogue → PA estimé IA nommé. */
+  r.conformite = [
+    { num: '1', exigence: 'Prise RJ45 catégorie 6A blindée, norme ISO 11801', reponse: 'Conforme', fourniture: 'standard', article: 'CPS art. 12', marque: 'Legrand', reference: 'LCS³ 6A STP, 1 module, avec volet', pa_estime: 95, base_pa: 'tarif distributeur Maroc', justification: 'catégorie 6A → cat. 6A ; blindée → STP ; ISO 11801 → certifiée', sources: [] },
+    { num: '3', exigence: 'Baie 42U 800 × 1000 avec ventilation', reponse: 'Conforme', fourniture: 'option', article: 'CPS art. 14', marque: 'Legrand', reference: 'Linkeo 42U 800×1000 + kit ventilation 4 ventilateurs', pa_estime: 9800, base_pa: 'prix public moins 30 %', justification: '42U → 42U ; 800 × 1000 → 800 × 1000 ; ventilation → kit 4 ventilateurs (option)', sources: [] }
+  ];
+  M.appliquerConformite(lecture.articles, r.conformite);
+  r.memoire = [];
   return r;
 }
 var FICHE = { id: 'ao_fixture', ref: '00/TEST/2026', objet: 'Travaux de précâblage fictifs pour la gate', maitre_ouvrage: "Maître d'ouvrage fictif", type: 'travaux', budget_estime: 3480000, date_limite: '2026-11-12', heure_limite: '10:00' };

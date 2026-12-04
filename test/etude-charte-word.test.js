@@ -68,7 +68,7 @@ SO.memoireWord(ctx).then(function (buf) {
   var rows = tbl.match(/<w:tr[ >][\s\S]*?<\/w:tr>/g) || [];
   check('tableau de conformité : en-tête répétée, fond bleu foncé, texte blanc gras', rows.length === 4 && /<w:tblHeader\/>/.test(rows[0]) && /w:fill="1F4E78"/.test(rows[0]) && /<w:color w:val="FFFFFF"\/>/.test(rows[0]) && /<w:b\/>/.test(rows[0]), rows.length);
   check('lignes alternées : blanc puis gris très clair ; bordures gris clair', /w:fill="FFFFFF"/.test(rows[1]) && /w:fill="F8F9FA"/.test(rows[2]) && /w:fill="FFFFFF"/.test(rows[3]) && /w:color="D9D9D9"/.test(rows[1]));
-  check('largeur pleine page : colonnes ramenées à 9 638 DXA', (function () { var g = (tbl.match(/<w:gridCol w:w="(\d+)"\/>/g) || []).map(function (x) { return +x.match(/\d+/)[0]; }); return g.length === 6 && g.reduce(function (a, b) { return a + b; }, 0) === 9638; })(), (tbl.match(/<w:tblGrid>[\s\S]*?<\/w:tblGrid>/) || [''])[0]);
+  check('largeur pleine page : colonnes ramenées à 9 638 DXA', (function () { var g = (tbl.match(/<w:gridCol w:w="(\d+)"\/>/g) || []).map(function (x) { return +x.match(/\d+/)[0]; }); return g.length === 7 && g.reduce(function (a, b) { return a + b; }, 0) === 9638; })(), (tbl.match(/<w:tblGrid>[\s\S]*?<\/w:tblGrid>/) || [''])[0]);
   check('page de garde « Tableau de conformité » avec son sous-titre', /TABLEAU DE CONFORMITÉ|Tableau de conformité/.test(texte(doc)) && /Réponse point par point/.test(texte(doc)) && /Soumissionnaire/.test(texte(doc)));
   return SO.bordereauReferencesWord(ctx);
 }).then(function (buf) {
