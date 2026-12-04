@@ -697,9 +697,9 @@
 
   /* ---------- Références : lecture d'une attestation de bonne exécution par l'IA (DG 03/12/2026, « scanner et uploader ») ----------
    * Une ligne par donnée, analysée ici. Ce qui n'est pas lu reste null ; la fiche créée est « à confirmer » (a_confirmer) et garde la lecture. */
-  var CHAMPS_LECTURE_REF = { CLIENT: 'client', OBJET: 'objet', MARCHE_REF: 'marche_ref', DATE_DEBUT: 'date_debut', DATE_FIN: 'date_fin', ANNEE: 'annee', DATE_ATTESTATION: 'date_attestation', MONTANT: 'montant', MONTANT_NATURE: 'montant_nature', LIEU: 'lieu', DOMAINE: 'domaine', SIGNATAIRE: 'signataire', APPRECIATION: 'appreciation', CONFIANCE: 'confiance', RESUME: 'resume' };
+  var CHAMPS_LECTURE_REF = { CLIENT: 'client', OBJET: 'objet', MARCHE_REF: 'marche_ref', DATE_DEBUT: 'date_debut', DATE_FIN: 'date_fin', ANNEE: 'annee', DATE_ATTESTATION: 'date_attestation', MONTANT: 'montant', MONTANT_NATURE: 'montant_nature', LIEU: 'lieu', DOMAINE: 'domaine', SIGNATAIRE: 'signataire', APPRECIATION: 'appreciation', CONFIANCE: 'confiance', RESUME: 'resume', PAGE: 'page' };
   function lireReponseReference(texte) {
-    var out = { client: null, objet: null, marche_ref: null, date_debut: null, date_fin: null, annee: null, date_attestation: null, montant: null, montant_nature: null, lieu: null, domaine: null, signataire: null, appreciation: null, confiance: 'basse', resume: null, lignes_ignorees: [] };
+    var out = { client: null, objet: null, marche_ref: null, date_debut: null, date_fin: null, annee: null, date_attestation: null, montant: null, montant_nature: null, lieu: null, domaine: null, signataire: null, appreciation: null, confiance: 'basse', resume: null, page: null, lignes_ignorees: [] };
     var lignes = String(texte || '').split(/\r?\n/);
     for (var i = 0; i < lignes.length; i++) {
       var l = lignes[i].replace(/^\s+|\s+$/g, ''); if (!l) continue;
@@ -712,6 +712,7 @@
       if (cle === 'montant') { out.montant = nombre(val); if (out.montant == null) out.lignes_ignorees.push(l); continue; }
       if (cle === 'montant_nature') { var n = val.toUpperCase(); out.montant_nature = /TTC/.test(n) ? 'TTC' : (/HT/.test(n) ? 'HT' : null); continue; }
       if (cle === 'confiance') { var c = sansAccents(val); out.confiance = /haute/.test(c) ? 'haute' : (/moyenne/.test(c) ? 'moyenne' : 'basse'); continue; }
+      if (cle === 'page') { var pg = sansAccents(val).toLowerCase(); out.page = /^debut/.test(pg) ? 'debut' : (/^suite/.test(pg) ? 'suite' : (/^vierge/.test(pg) ? 'vierge' : null)); if (!out.page) out.lignes_ignorees.push(l); continue; }
       out[cle] = val.slice(0, 500);
     }
     if (out.annee == null && (out.date_fin || out.date_debut || out.date_attestation)) out.annee = parseInt(String(out.date_fin || out.date_debut || out.date_attestation).slice(0, 4), 10);
@@ -738,6 +739,60 @@
     journal(doc, { le: le, par: par, action: 'confirmation' });
     return { ok: true };
   }
+
+  /* ---------- Lot scanné : plusieurs attestations à la suite dans UN PDF (DG 04/12/2026, « toutes les attestations d'un coup dans le chargeur ») ----------
+   * Chaque page est lue séparément par l'IA, qui dit si elle COMMENCE une attestation (debut), la CONTINUE (suite) ou est VIERGE.
+   * Le code regroupe : une attestation = une page « debut » suivie de ses pages « suite ». Sans classement lisible : une page où rien
+   * n'est lu continue la précédente (rien n'est perdu) ; une page qui nomme le même client que la précédente la continue ; sinon elle
+   * commence une attestation. La première page lue commence toujours. Une page NON LUE (échec, plafond) fait une attestation à part,
+   * avec son motif : jamais fusionnée en silence (doctrine §7). */
+  function classerPageLot(lecture, precedente, numero) {
+    if (lecture && lecture.page === 'vierge') return 'vierge';
+    if (numero === 1 || !precedente) return 'debut';
+    if (lecture && (lecture.page === 'debut' || lecture.page === 'suite')) return lecture.page;
+    if (!lecture || (!lecture.client && !lecture.objet && !lecture.marche_ref)) return 'suite';
+    if (lecture.client && precedente.client && sansAccents(lecture.client) === sansAccents(precedente.client)) return 'suite';
+    return 'debut';
+  }
+  var RANG_CONFIANCE = { haute: 3, moyenne: 2, basse: 1 };
+  /* Lecture d'une attestation à partir de ses pages : première valeur lue par champ, confiance la plus basse, lignes ignorées cumulées. */
+  function fusionnerLecturesLot(lectures) {
+    var ls = (lectures || []).filter(function (l) { return l; });
+    if (!ls.length) return null;
+    var out = {}, k;
+    for (k in ls[0]) if (Object.prototype.hasOwnProperty.call(ls[0], k)) out[k] = null;
+    out.lignes_ignorees = []; out.confiance = 'haute'; out.page = 'debut';
+    ls.forEach(function (l) {
+      for (var c in l) {
+        if (!Object.prototype.hasOwnProperty.call(l, c) || c === 'lignes_ignorees' || c === 'confiance' || c === 'page') continue;
+        if (out[c] == null && l[c] != null && l[c] !== '') out[c] = l[c];
+      }
+      if ((RANG_CONFIANCE[l.confiance] || 1) < (RANG_CONFIANCE[out.confiance] || 1)) out.confiance = l.confiance;
+      out.lignes_ignorees = out.lignes_ignorees.concat(l.lignes_ignorees || []);
+    });
+    return out;
+  }
+  /* pages : [{ n, lecture|null, analyse: { etat, motif, cout_usd } }] → { groupes: [{ pages: [n…], lecture|null, etat, motif }], vierges: [{ n, motif }] }. */
+  function grouperPagesLot(pages) {
+    var tri = (pages || []).slice().sort(function (a, b) { return a.n - b.n; });
+    var groupes = [], vierges = [], courant = null, precedente = null, rang = 0;
+    tri.forEach(function (p) {
+      var lue = p.analyse && p.analyse.etat === 'lue' && p.lecture;
+      if (!lue) {
+        groupes.push({ pages: [p.n], lecture: null, etat: p.analyse && p.analyse.etat || 'non_lue', motif: 'page ' + p.n + ' non lue' + (p.analyse && p.analyse.motif ? ' : ' + p.analyse.motif : '') + ' — attestation à saisir à la main', cout_usd: p.analyse && p.analyse.cout_usd || 0 });
+        courant = null; return;
+      }
+      rang++;
+      var classe = classerPageLot(p.lecture, courant ? precedente : null, courant ? rang : 1);
+      if (classe === 'vierge') { vierges.push({ n: p.n, motif: 'page vierge ou sans contenu utile : écartée' }); return; }
+      if (classe === 'suite' && courant) { courant.pages.push(p.n); courant.lectures.push(p.lecture); courant.cout_usd += p.analyse.cout_usd || 0; precedente = p.lecture; return; }
+      courant = { pages: [p.n], lectures: [p.lecture], etat: 'lue', motif: null, cout_usd: p.analyse.cout_usd || 0 };
+      groupes.push(courant); precedente = p.lecture;
+    });
+    groupes.forEach(function (g) { if (g.lectures) { g.lecture = fusionnerLecturesLot(g.lectures); delete g.lectures; } });
+    return { groupes: groupes, vierges: vierges };
+  }
+  function libellePages(pages) { return pages.length === 1 ? 'page ' + pages[0] : 'pages ' + pages[0] + '-' + pages[pages.length - 1]; }
 
   /* ---------- Tableau des références, de la plus récente à la plus ancienne (DG 03/12/2026) ----------
    * Date de référence d'une fiche : fin (réception) > début > année seule. Sans aucune date : en fin de tableau, nommée « date non renseignée ». */
@@ -1200,7 +1255,8 @@
     REFERENCE_CHAMPS: REFERENCE_CHAMPS, CERTIFICATION_CHAMPS: CERTIFICATION_CHAMPS, SCHEMA_REFERENCES: SCHEMA_REFERENCES, SCHEMA_CERTIFICATIONS: SCHEMA_CERTIFICATIONS, libelleChampFiche: libelleChampFiche,
     normaliserChamp: normaliserChamp, normaliserReference: normaliserReference, normaliserCertification: normaliserCertification, creerFiche: creerFiche, modifierFiche: modifierFiche,
     annulerFiche: annulerDocCoffre, retablirFiche: retablirDocCoffre, lireTableauImport: lireTableauImport, lireCsv: lireCsv, attestationDe: attestationDe, proposerReferences: proposerReferences,
-    lireReponseReference: lireReponseReference, ficheDepuisLecture: ficheDepuisLecture, confirmerFiche: confirmerFiche, A_CONFIRMER_REF: A_CONFIRMER_REF, dateReference: dateReference, trierReferencesRecentes: trierReferencesRecentes,
+    lireReponseReference: lireReponseReference, ficheDepuisLecture: ficheDepuisLecture, confirmerFiche: confirmerFiche, A_CONFIRMER_REF: A_CONFIRMER_REF,
+    classerPageLot: classerPageLot, fusionnerLecturesLot: fusionnerLecturesLot, grouperPagesLot: grouperPagesLot, libellePages: libellePages, dateReference: dateReference, trierReferencesRecentes: trierReferencesRecentes,
     etatCertification: etatCertification, libelleCertification: libelleCertification, certificationsDe: certificationsDe, alertesCertifications: alertesCertifications, grouperCertifications: grouperCertifications, personnelActif: personnelActif, CATEGORIES_EFFECTIF: CATEGORIES_EFFECTIF, categorieEffectif: categorieEffectif, effectifParCategorie: effectifParCategorie,
     originePiece: originePiece, ligneDossier: ligneDossier, compteursDossier: compteursDossier,
     lireBordereauFeuilles: lireBordereauFeuilles, choisirFeuilles: choisirFeuilles, chercherPA: chercherPA, prixVente: prixVente, totauxBordereau: totauxBordereau,

@@ -43,6 +43,9 @@ const CONSIGNE = [
   "RESUME: une phrase : qui atteste quoi, pour quel marché et quand"
 ].join("\n");
 
+/* Page d'un LOT (DG 04/12/2026 : toutes les attestations d'un coup dans le chargeur) : l'IA dit d'abord si la page commence une attestation,
+ * continue la précédente ou est vierge ; le regroupement se fait en code (MPEtude.grouperPagesLot). */
+const CONSIGNE_PAGE = "PAGE: debut | suite | vierge (debut = cette page COMMENCE une attestation : en-tête du client, titre, destinataire ; suite = elle CONTINUE l'attestation de la page précédente, par exemple signature, cachet, fin du texte ; vierge = page blanche, verso vide ou sans contenu utile)";
 const SORTIE_MAX = 1024;
 
 function estimation(octets, ext, modele) {
@@ -54,11 +57,17 @@ function requete(octets, mime, ctx, modele) {
   ctx = ctx || {};
   if (!Object.keys(MPEtude.LISIBLE_IA).some((k) => MPEtude.LISIBLE_IA[k] === mime)) throw new Error("format non lisible par l'IA : " + mime);
   const source = { type: "base64", media_type: mime, data: Buffer.from(octets).toString("base64") };
-  const contexte = "Attestation de référence déposée dans MP Manager" + (ctx.nom_fichier ? ", fichier « " + ctx.nom_fichier + " »" : "") + ".";
+  let contexte = "Attestation de référence déposée dans MP Manager" + (ctx.nom_fichier ? ", fichier « " + ctx.nom_fichier + " »" : "") + ".";
+  let consigne = CONSIGNE;
+  if (ctx.lot) {
+    contexte = "Page " + ctx.lot.page + " sur " + ctx.lot.pages + " d'un lot scanné où plusieurs attestations se suivent (MP Manager" + (ctx.nom_fichier ? ", fichier « " + ctx.nom_fichier + " »" : "") + "). " +
+      (ctx.lot.precedente ? "La page précédente appartient à l'attestation : " + ctx.lot.precedente + "." : "C'est la première page lue du lot.") + " Tu relèves ce qui est écrit SUR CETTE PAGE seulement.";
+    consigne = "Réponds avec exactement ces lignes, dans cet ordre :\n" + CONSIGNE_PAGE + "\n" + CONSIGNE.replace(/^Réponds avec exactement ces lignes, dans cet ordre :\n/, "");
+  }
   const bloc = mime === "application/pdf" ? { type: "document", source, title: ctx.nom_fichier || "attestation", context: contexte } : { type: "image", source };
   return {
     model: modele || CL.MODELE_DEFAUT, max_tokens: SORTIE_MAX, system: SYSTEME, output_config: { effort: "low" },
-    messages: [{ role: "user", content: [bloc, { type: "text", text: contexte + "\n" + CONSIGNE }] }]
+    messages: [{ role: "user", content: [bloc, { type: "text", text: contexte + "\n" + consigne }] }]
   };
 }
 
@@ -73,4 +82,4 @@ async function lire(octets, mime, ctx, modele, clientApi) {
   return { texte, lecture: MPEtude.lireReponseReference(texte), usage: r.usage, modele: r.model || modele, stop_reason: r.stop_reason };
 }
 
-module.exports = { SYSTEME, CONSIGNE, SORTIE_MAX, estimation, requete, lire };
+module.exports = { SYSTEME, CONSIGNE, CONSIGNE_PAGE, SORTIE_MAX, estimation, requete, lire };

@@ -298,3 +298,89 @@ var chaine = Promise.all(tests).then(function () { return appeler('references', 
     check('route references-tableau déclarée', /"referencesTableau"/.test(fs.readFileSync(path.join(__dirname, '..', 'api', 'index.js'), 'utf8')) && JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'api', 'referencesTableau', 'function.json'), 'utf8')).bindings[0].route === 'references-tableau');
   }).catch(function (e) { check('tableau des références : sans exception', false, e && e.stack); }));
 })();
+
+/* Lot scanné (DG 04/12/2026, « toutes les attestations d'un coup dans le chargeur ») : un PDF réel de 12 pages, lecture page par page
+ * interceptée, regroupement, assemblage en deux paquets. Enchaîné APRÈS les suites précédentes (elles partagent DEPS). */
+(function () {
+  var LP = require('../api/etude/lot-pdf.js');
+  var PDFDocument = require('../api/node_modules/pdf-lib').PDFDocument;
+  console.log('\n=== Lot scanné : classement des pages, découpage, chemin réel ===');
+  var lp = M.lireReponseReference('PAGE: Suite\nDATE_ATTESTATION: 2022-04-20');
+  check('lecture : PAGE reconnue (suite), insensible à la casse ; valeur inconnue ignorée et nommée', lp.page === 'suite' && M.lireReponseReference('PAGE: milieu').page === null && M.lireReponseReference('PAGE: milieu').lignes_ignorees.length === 1);
+  var p1 = M.lireReponseReference('CLIENT: ONCF\nOBJET: a'), pOcp = M.lireReponseReference('CLIENT: OCP\nOBJET: b'), pVide = M.lireReponseReference('DATE_FIN: 2020-01-01');
+  check('classement : première page toujours début ; vierge prime ; sans PAGE : rien lu → suite, même client → suite, autre client → début', M.classerPageLot(M.lireReponseReference('PAGE: suite\nCLIENT: X'), null, 1) === 'debut' && M.classerPageLot(M.lireReponseReference('PAGE: vierge'), p1, 2) === 'vierge' && M.classerPageLot(pVide, p1, 2) === 'suite' && M.classerPageLot(M.lireReponseReference('CLIENT: oncf'), p1, 2) === 'suite' && M.classerPageLot(pOcp, p1, 2) === 'debut');
+  var fu = M.fusionnerLecturesLot([M.lireReponseReference('CLIENT: ONCF\nOBJET: a\nCONFIANCE: haute'), M.lireReponseReference('MONTANT: 100\nCLIENT: autre\nCONFIANCE: basse')]);
+  check('fusion : première valeur lue par champ, confiance la plus basse', fu.client === 'ONCF' && fu.montant === 100 && fu.confiance === 'basse');
+  check('libellé de pages', M.libellePages([4]) === 'page 4' && M.libellePages([1, 2, 3]) === 'pages 1-3');
+
+  var suitesAvant = (global.__suites || []).slice();
+  (global.__suites = global.__suites || []).push(Promise.all(suitesAvant).then(function () {
+    var CL = require('../api/etude/claude.js'); var clientAvant = CL.client; CL.client = function () { return {}; };
+    var blobs = {}, appels = [];
+    R._interne.DEPS.televerser = function (blob, octets, mime) { blobs[blob] = { octets: Buffer.from(octets), mime: mime }; return Promise.resolve(); };
+    R._interne.DEPS.telecharger = function (blob) { return blobs[blob] ? Promise.resolve(blobs[blob].octets) : Promise.reject(new Error('blob absent ' + blob)); };
+    var REPONSES = { 1: 'PAGE: debut\nCLIENT: ONCF\nOBJET: Câblage de la gare\nMARCHE_REF: 12/2021\nCONFIANCE: haute', 2: 'PAGE: suite\nDATE_ATTESTATION: 2022-04-20\nMONTANT: 1250000\nCONFIANCE: moyenne', 3: 'PAGE: vierge',
+      5: 'PAGE: debut\nCLIENT: OCP\nOBJET: Vidéosurveillance', 6: 'CLIENT: OCP\nOBJET: Vidéosurveillance du site', 7: 'PAGE: debut\nCLIENT: ADM\nOBJET: Fibre', 8: 'CLIENT: ONEE\nOBJET: Téléphonie',
+      9: 'PAGE: debut\nCLIENT: C9\nOBJET: o', 10: 'PAGE: debut\nCLIENT: C10\nOBJET: o', 11: 'PAGE: debut\nCLIENT: C11\nOBJET: o', 12: 'PAGE: debut\nCLIENT: C12\nOBJET: o' };
+    R._interne.DEPS.lireReference = function (octets, mime, ctx, modele) {
+      appels.push({ page: ctx.lot && ctx.lot.page, precedente: ctx.lot && ctx.lot.precedente, nom: ctx.nom_fichier, octets: octets.length });
+      if (ctx.lot.page === 4) return Promise.reject(new Error('délai dépassé'));
+      var t = REPONSES[ctx.lot.page]; return Promise.resolve({ texte: t, lecture: M.lireReponseReference(t), usage: { input_tokens: 3500, output_tokens: 120 }, modele: modele });
+    };
+    var db = fauxDb({ mp_references: [], mp_coffre_docs: [] }), lotId;
+    return PDFDocument.create().then(function (pdf) {
+      for (var i = 1; i <= 12; i++) { var pg = pdf.addPage([595, 842]); pg.drawText('Page ' + i, { x: 50, y: 790, size: 18 }); }
+      return pdf.save({ useObjectStreams: false });
+    }).then(function (oct) {
+      var b64 = Buffer.from(oct).toString('base64');
+      return LP.nombrePages(Buffer.from(oct)).then(function (n) { check('pdf-lib : 12 pages comptées', n === 12); return LP.extrairePages(Buffer.from(oct), [3, 4]); }).then(function (ex) { return LP.nombrePages(ex); }).then(function (n) {
+        check('extraction : les pages 3-4 font un PDF de 2 pages', n === 2);
+        return appeler('references', 'POST', { action: 'lot_ouvrir', nom_fichier: 'scan.jpg', mime: 'image/jpeg', contenu: 'eA==' }, db);
+      }).then(function (res) {
+        check('lot JPEG : refusé 400, motif en clair', res.status === 400 && /PDF/.test(res.body.error));
+        return appeler('references', 'POST', { action: 'lot_ouvrir', nom_fichier: 'chargeur 04-12.pdf', mime: 'application/pdf', contenu: b64 }, db);
+      });
+    }).then(function (res) {
+      lotId = res.body.lot_id;
+      var lots = Object.keys(db.store.mp_lots_scan || {});
+      check('lot_ouvrir : 200, 12 pages, fiche de lot créée, original conservé dans le blob lots/<id>/original.pdf', res.status === 200 && res.body.pages === 12 && lots.length === 1 && blobs['lots/' + lotId + '/original.pdf'] && db.store.mp_lots_scan[lotId].etat === 'ouvert', JSON.stringify(res.body));
+      return appeler('references', 'POST', { action: 'lot_assembler', lot_id: lotId }, db);
+    }).then(function (res) {
+      check('assembler avant lecture : 400, pages restantes nommées', res.status === 400 && /Pages restantes.*1, 2, 3/.test(res.body.error), JSON.stringify(res.body));
+      var p = 0, dernier;
+      var lire = function () { p++; if (p > 12) return dernier; return appeler('references', 'POST', { action: 'lot_page', lot_id: lotId, page: p }, db).then(function (r) { dernier = r; if (p === 2) check('page 2 : 200, 2 lues, 1 attestation repérée, classée suite', r.status === 200 && r.body.lues === 2 && r.body.attestations_detectees === 1 && r.body.classe === 'suite', JSON.stringify(r.body)); if (p === 4) check('page 4 (échec IA) : 200, état echec nommé, la lecture continue', r.status === 200 && r.body.etat_page === 'echec' && /délai dépassé/.test(r.body.motif)); return lire(); }); };
+      return lire();
+    }).then(function (res) {
+      check('page 12 : 12 lues, 9 attestations repérées (ONCF 2 pages, page 4 à part, OCP 2 pages, ADM, ONEE, C9-C12), coût cumulé', res.body.lues === 12 && res.body.attestations_detectees === 9 && res.body.cout_usd > 0, JSON.stringify(res.body));
+      check('chaque page part seule (PDF d\'une page), avec son rang et l\'attestation précédente : p2 ← ONCF, p5 ← ONCF (3 vierge, 4 non lue), p7 ← OCP', appels.length === 12 && appels[1].precedente === 'ONCF — Câblage de la gare' && appels[4].precedente === 'ONCF — Câblage de la gare' && /^OCP — Vidéosurveillance/.test(appels[6].precedente) && appels[0].precedente === null && appels.every(function (a) { return a.octets > 0 && a.octets < 4000; }), JSON.stringify(appels.map(function (a) { return [a.page, a.precedente, a.octets]; })));
+      return appeler('references', 'POST', { action: 'lot_page', lot_id: lotId, page: 1 }, db);
+    }).then(function (res) {
+      check('page déjà lue rejouée : pas de nouvel appel IA', res.status === 200 && appels.length === 12);
+      return appeler('references', 'POST', { action: 'lot_assembler', lot_id: lotId }, db);
+    }).then(function (res) {
+      check('assemblage 1er paquet : 6 attestations sur 9 créées, non terminé', res.status === 200 && res.body.fait === 6 && res.body.total === 9 && res.body.termine === false, JSON.stringify(res.body));
+      return appeler('references', 'POST', { action: 'lot_assembler', lot_id: lotId }, db);
+    }).then(function (res) {
+      var refs = Object.keys(db.store.mp_references).map(function (k) { return db.store.mp_references[k]; }), docs = Object.keys(db.store.mp_coffre_docs).map(function (k) { return db.store.mp_coffre_docs[k]; });
+      check('assemblage 2e paquet : terminé, 9 résultats, page 3 vierge nommée écartée', res.body.termine === true && res.body.fait === 9 && res.body.resultats.length === 9 && res.body.vierges.length === 1 && res.body.vierges[0].n === 3 && /vierge/.test(res.body.vierges[0].motif), JSON.stringify(res.body.vierges));
+      var oncf = refs.filter(function (r) { return r.client === 'ONCF'; })[0], ocp = refs.filter(function (r) { return r.client === 'OCP'; })[0], p4 = refs.filter(function (r) { return r.lecture && r.lecture.lot && r.lecture.lot.pages.join() === '4'; })[0], onee = refs.filter(function (r) { return r.client === 'ONEE'; })[0];
+      check('9 fiches à confirmer, source scan, chacune rattachée au lot et à ses pages', refs.length === 9 && refs.every(function (r) { return r.a_confirmer && r.source === 'scan' && r.lecture.lot.id === lotId && r.attestation_coffre_id; }));
+      check('ONCF : pages 1-2 fusionnées (marché p.1, montant et date p.2), année 2022, confiance la plus basse, pages en remarque', oncf && oncf.lecture.lot.pages.join() === '1,2' && oncf.marche_ref === '12/2021' && oncf.montant === 1250000 && oncf.annee === 2022 && oncf.lecture.confiance === 'moyenne' && /pages 1-2/.test(oncf.remarque), JSON.stringify(oncf));
+      check('OCP : page 6 sans PAGE mais même client → rattachée (pages 5-6) ; ONEE sans PAGE, autre client → attestation à part', ocp && ocp.lecture.lot.pages.join() === '5,6' && onee && onee.lecture.lot.pages.join() === '8');
+      check('page 4 non lue : fiche à part « À CONFIRMER », motif « page 4 non lue : … délai dépassé », état echec', p4 && /^À CONFIRMER/.test(p4.client) && p4.lecture.etat === 'echec' && /page 4 non lue/.test(p4.lecture.motif) && /délai dépassé/.test(p4.lecture.motif), JSON.stringify(p4 && p4.lecture));
+      var dOncf = docs.filter(function (d) { return d.id === oncf.attestation_coffre_id; })[0];
+      check('coffre : 9 documents attestation_reference d\'origine scan_lot, pages portées', docs.length === 9 && docs.every(function (d) { return d.type === 'attestation_reference' && d.origine === 'scan_lot' && d.lot && d.lot.id === lotId; }) && dOncf.lot.pages.join() === '1,2');
+      return LP.nombrePages(blobs[dOncf.versions[0].blob].octets).then(function (n) {
+        check('le PDF ONCF du coffre a 2 pages, nommé avec ses pages', n === 2 && /pages 1-2/.test(dOncf.versions[0].nom_fichier));
+        var dOcp = docs.filter(function (d) { return d.id === ocp.attestation_coffre_id; })[0]; return LP.nombrePages(blobs[dOcp.versions[0].blob].octets);
+      }).then(function (n) { check('le PDF OCP du coffre a 2 pages', n === 2); });
+    }).then(function () {
+      var fs = require('fs'), path = require('path'), ui = fs.readFileSync(path.join(__dirname, '..', 'public', 'etude-ui.js'), 'utf8');
+      check('écran : case « lot » dans le formulaire de scan, enchaînement ouvrir → page → assembler, colonne Pages au bilan', /data-scan-lot/.test(ui) && /lot_ouvrir/.test(ui) && /lot_page/.test(ui) && /lot_assembler/.test(ui) && /<th>Pages<\/th>/.test(ui) && /libellePages/.test(ui));
+      check('plafond : 200 pages par lot, 6 attestations par appel d\'assemblage', R._interne.LOT_MAX_PAGES === 200 && R._interne.LOT_GROUPES_PAR_APPEL === 6);
+      var RIA = require('../api/etude/reference-ia.js'); var rq = RIA.requete(Buffer.from('x'), 'application/pdf', { nom_fichier: 'lot.pdf', lot: { page: 2, pages: 9, precedente: 'ONCF — a' } }, 'm');
+      check('consigne de page : PAGE en première ligne, rang et attestation précédente dans le contexte ; sans lot, consigne inchangée', /^Page 2 sur 9/.test(rq.messages[0].content[1].text) && /ONCF — a/.test(rq.messages[0].content[1].text) && /\nPAGE: debut \| suite \| vierge/.test(rq.messages[0].content[1].text) && !/PAGE:/.test(RIA.requete(Buffer.from('x'), 'application/pdf', { nom_fichier: 'a.pdf' }, 'm').messages[0].content[1].text));
+      CL.client = clientAvant;
+    }).catch(function (e) { check('lot scanné : sans exception', false, e && e.stack); });
+  }));
+})();

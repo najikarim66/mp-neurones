@@ -11,7 +11,9 @@
  *   POST /api/coffre-analyser          { id, v } lecture des dates par l'IA (appel séparé de l'étude, un document à la fois)
  *   GET/POST /api/references           références clients de la société (demande du DG 03/12/2026) : liste ; { action: creer | modifier | annuler | retablir |
  *                                      apercu (tableau Excel ou CSV lu, rien d'écrit) | importer (fiches de l'aperçu) | scanner (UNE attestation PDF/JPEG/PNG :
- *                                      déposée dans le coffre, lue par l'IA, fiche « à confirmer ») | confirmer }
+ *                                      déposée dans le coffre, lue par l'IA, fiche « à confirmer ») | confirmer |
+ *                                      lot_ouvrir { nom_fichier, mime, contenu } | lot_page { lot_id, page } | lot_assembler { lot_id } (DG 04/12/2026 : un PDF
+ *                                      du chargeur contenant plusieurs attestations, découpé en une attestation par fiche) }
  *   GET/POST /api/certifications       certifications techniques des salariés : liste + personnel RH ; mêmes actions, et un scan du certificat (fichier)
  *   GET  /api/certifications-lien?id=  lien de lecture du scan (10 min)
  *   GET  /api/moyens-techniques        note « Moyens humains et techniques » de l'entreprise (Word), pour toute offre, sans étude
@@ -28,6 +30,7 @@ const CL = require("./claude.js");
 const SO = require("./sorties.js");
 const CIA = require("./coffre-ia.js");
 const RIA = require("./reference-ia.js");
+const LP = require("./lot-pdf.js");
 
 const C_ETUDES = "mp_etudes_ao";        // PK /veilleId
 const C_COFFRE = "mp_coffre_docs";      // PK /id
@@ -592,16 +595,10 @@ const DEPS = {
   televerser: async (blob, octets, mime) => (await conteneurBlob(B_COFFRE)).getBlockBlobClient(blob).uploadData(octets, { blobHTTPHeaders: { blobContentType: mime } }),
   lireReference: (octets, mime, ctx, modele) => RIA.lire(octets, mime, ctx, modele)
 };
-/* Scan d'UNE attestation de référence (DG 03/12/2026) : dépôt dans le coffre (type attestation_reference), lecture IA, fiche « à confirmer ».
- * Sans clé ou IA coupée : le document est déposé et la fiche créée vide (à saisir), avec le motif. Plafond : celui d'une étude. */
-async function scannerAttestation(db, f, params, par) {
-  const le = maintenantISO(), ext = TYPES_FICHIER[f.mime];
-  if (!ext) throw Object.assign(new Error("Format refusé (PDF, JPEG ou PNG)"), { status: 400 });
-  const mime = MPEtude.LISIBLE_IA[ext];
-  if (!mime) throw Object.assign(new Error("L'IA ne lit que PDF, JPEG et PNG : fichier « " + (f.nom_fichier || ext) + " » à saisir à la main"), { status: 400 });
-  const oct = Buffer.from(String(f.contenu || ""), "base64");
-  if (!oct.length || oct.length > COFFRE_MAX_OCTETS) throw Object.assign(new Error("Fichier vide ou de plus de 15 Mo"), { status: 400 });
-  const modele = params.modele || CL.MODELE_DEFAUT, est = RIA.estimation(oct.length, ext, modele);
+/* Lecture IA d'une attestation (ou d'UNE page d'un lot) : { lecture, analyse }. Sans clé, IA coupée ou plafond : analyse nommée, lecture null.
+ * `lot` = { page, pages, precedente } ajoute à la consigne le classement de la page (début / suite / vierge). */
+async function lireAttestationIA(oct, ext, nomFichier, params, lot) {
+  const le = maintenantISO(), mime = MPEtude.LISIBLE_IA[ext], modele = params.modele || CL.MODELE_DEFAUT, est = RIA.estimation(oct.length, ext, modele);
   let lecture = null, analyse;
   if (!CL.client()) analyse = { etat: "desactivee", le, motif: "clé de l'API non configurée : fiche à saisir à la main" };
   else if (params.coffre_analyse_ia === false) analyse = { etat: "desactivee", le, motif: "lecture par l'IA désactivée dans Paramètres" };
@@ -610,28 +607,117 @@ async function scannerAttestation(db, f, params, par) {
     if (!ctrl.ok) analyse = { etat: "refusee", le, motif: "lecture non envoyée : " + ctrl.motif, estimation_usd: est };
     else {
       try {
-        const r = await DEPS.lireReference(oct, mime, { nom_fichier: f.nom_fichier }, modele);
+        const r = await DEPS.lireReference(oct, mime, Object.assign({ nom_fichier: nomFichier }, lot ? { lot } : {}), modele);
         const cout = MPEtude.coutUsd(r.usage, r.modele || modele);
         if (r.refus) analyse = { etat: "echec", le, motif: r.motif, cout_usd: cout, modele: r.modele || modele, estimation_usd: est };
         else { lecture = r.lecture; analyse = Object.assign({ etat: "lue", le, modele: r.modele || modele, cout_usd: cout, estimation_usd: est, usage: r.usage, texte: r.texte }, r.lecture); }
       } catch (e) { analyse = { etat: "echec", le, motif: "lecture impossible : " + e.message, estimation_usd: est }; }
     }
   }
-  const champs = MPEtude.ficheDepuisLecture(lecture, f.nom_fichier);
-  // 1) le document du coffre (attestation), 2) la fiche de référence rattachée par son identifiant et par le n° de marché.
-  const docId = "coffre_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 7), blob = docId + "/v1." + ext;
-  await DEPS.televerser(blob, oct, f.mime);
-  const doc = { id: docId, type: "attestation_reference", libelle: ("Attestation de bonne exécution — " + (lecture && lecture.client ? lecture.client : "client à confirmer") + (champs.marche_ref ? " (marché " + champs.marche_ref + ")" : "")).slice(0, 200), marche_ref: champs.marche_ref, cree_le: le, cree_par: par, origine: "scan_references",
-    versions: [{ v: 1, blob, ext, nom_fichier: String(f.nom_fichier || "").slice(0, 200), taille: oct.length, date_emission: lecture && lecture.date_attestation || null, date_validite: null, depose_le: le, depose_par: par, analyse: Object.assign({}, analyse, { type_detecte: "Attestation de bonne exécution" }) }] };
+  return { lecture, analyse };
+}
+/* Dépôt d'une attestation lue : 1) le document du coffre (type attestation_reference), 2) la fiche de référence « à confirmer » rattachée
+ * par l'identifiant du document et par le n° de marché. o = { oct, ext, mime, nom_fichier, lecture, analyse, par, le, lot? }. */
+async function enregistrerAttestation(db, o) {
+  const le = o.le || maintenantISO(), lecture = o.lecture, analyse = o.analyse, champs = MPEtude.ficheDepuisLecture(lecture, o.nom_fichier);
+  const docId = "coffre_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 7), blob = docId + "/v1." + o.ext;
+  await DEPS.televerser(blob, o.oct, o.mime);
+  const doc = { id: docId, type: "attestation_reference", libelle: ("Attestation de bonne exécution — " + (lecture && lecture.client ? lecture.client : "client à confirmer") + (champs.marche_ref ? " (marché " + champs.marche_ref + ")" : "")).slice(0, 200), marche_ref: champs.marche_ref, cree_le: le, cree_par: o.par, origine: o.lot ? "scan_lot" : "scan_references",
+    versions: [{ v: 1, blob, ext: o.ext, nom_fichier: String(o.nom_fichier || "").slice(0, 200), taille: o.oct.length, date_emission: lecture && lecture.date_attestation || null, date_validite: null, depose_le: le, depose_par: o.par, analyse: Object.assign({}, analyse, { type_detecte: "Attestation de bonne exécution" }) }] };
   if (doc.versions[0].date_emission) doc.versions[0].date_emission_source = "ia";
+  if (o.lot) doc.lot = { id: o.lot.id, pages: o.lot.pages };
   await db.container(C_COFFRE).items.upsert(doc);
   const C = await conteneurFiches(db, C_REFERENCES);
-  const r = MPEtude.creerFiche("reference", champs, "ref_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 7), par, le, "scan");
+  const r = MPEtude.creerFiche("reference", champs, "ref_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 7), o.par, le, "scan");
   if (!r.ok) throw new Error("fiche impossible : " + r.erreur);
-  r.fiche.a_confirmer = true; r.fiche.attestation_coffre_id = docId; r.fiche.lecture = Object.assign({ fichier: f.nom_fichier || null, manquants: champs.manquants }, analyse);
-  r.fiche.historique.push({ le, par: par, action: "lecture_ia", etat: analyse.etat, motif: analyse.motif || null, cout_usd: analyse.cout_usd || null, confiance: lecture ? lecture.confiance : null });
+  r.fiche.a_confirmer = true; r.fiche.attestation_coffre_id = docId; r.fiche.lecture = Object.assign({ fichier: o.nom_fichier || null, manquants: champs.manquants }, o.lot ? { lot: { id: o.lot.id, pages: o.lot.pages } } : {}, analyse);
+  r.fiche.historique.push({ le, par: o.par, action: "lecture_ia", etat: analyse.etat, motif: analyse.motif || null, cout_usd: analyse.cout_usd || null, confiance: lecture ? lecture.confiance : null });
   await C.items.create(r.fiche);
   return { fiche: rendu(r.fiche), document: rendu(doc), analyse };
+}
+/* Scan d'UNE attestation de référence (DG 03/12/2026) : dépôt dans le coffre (type attestation_reference), lecture IA, fiche « à confirmer ».
+ * Sans clé ou IA coupée : le document est déposé et la fiche créée vide (à saisir), avec le motif. Plafond : celui d'une étude. */
+function octetsFichier(f) {
+  const ext = TYPES_FICHIER[f.mime];
+  if (!ext) throw Object.assign(new Error("Format refusé (PDF, JPEG ou PNG)"), { status: 400 });
+  if (!MPEtude.LISIBLE_IA[ext]) throw Object.assign(new Error("L'IA ne lit que PDF, JPEG et PNG : fichier « " + (f.nom_fichier || ext) + " » à saisir à la main"), { status: 400 });
+  const oct = Buffer.from(String(f.contenu || ""), "base64");
+  if (!oct.length || oct.length > COFFRE_MAX_OCTETS) throw Object.assign(new Error("Fichier vide ou de plus de 15 Mo"), { status: 400 });
+  return { ext, oct };
+}
+async function scannerAttestation(db, f, params, par) {
+  const { ext, oct } = octetsFichier(f);
+  const l = await lireAttestationIA(oct, ext, f.nom_fichier, params);
+  return enregistrerAttestation(db, { oct, ext, mime: f.mime, nom_fichier: f.nom_fichier, lecture: l.lecture, analyse: l.analyse, par, le: l.analyse.le });
+}
+
+/* ---------- Lot scanné (DG 04/12/2026 : « toutes les attestations d'un coup dans le chargeur ») ----------
+ * Un PDF, plusieurs attestations à la suite. Trois appels COURTS pilotés par l'écran (fonction SWA limitée à 45 s) :
+ *   lot_ouvrir    dépôt de l'original (blob lots/<id>/original.pdf, conservé), nombre de pages, fiche de lot (mp_lots_scan) ;
+ *   lot_page      lecture IA d'UNE page (extraite avec pdf-lib), classée début / suite / vierge, mémorisée dans la fiche de lot (rejouable) ;
+ *   lot_assembler regroupement (MPEtude.grouperPagesLot), puis par paquets : un PDF par attestation dans le coffre + une fiche « à confirmer ».
+ * Une page non lue fait une attestation à part, avec son motif ; une page vierge est écartée et nommée dans le bilan (doctrine §7). */
+const C_LOTS = "mp_lots_scan";          // PK /id
+const LOT_MAX_PAGES = 200, LOT_GROUPES_PAR_APPEL = 6;
+function pagesLues(lot) { return Object.keys(lot.lectures || {}).map((k) => lot.lectures[k]); }
+async function lotOuvrir(db, f, par) {
+  if (TYPES_FICHIER[f.mime] !== "pdf") throw Object.assign(new Error("Un lot est un PDF sorti du chargeur ; une image ne contient qu'une attestation : la déposer sans la case « lot »"), { status: 400 });
+  const { oct } = octetsFichier(f);
+  let pages; try { pages = await LP.nombrePages(oct); } catch (e) { throw Object.assign(new Error("PDF illisible : " + e.message), { status: 400 }); }
+  if (pages > LOT_MAX_PAGES) throw Object.assign(new Error("Lot de " + pages + " pages : " + LOT_MAX_PAGES + " au plus par passage, scanner en plusieurs lots"), { status: 400 });
+  const le = maintenantISO(), id = "lot_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 7), blob = "lots/" + id + "/original.pdf";
+  await DEPS.televerser(blob, oct, "application/pdf");
+  const lot = { id, type_doc: "lot_scan", fichier: String(f.nom_fichier || "").slice(0, 200), taille: oct.length, pages, blob, cree_le: le, cree_par: par, etat: "ouvert", lectures: {}, groupes: null, vierges: [], resultats: [], cout_usd: 0 };
+  await (await conteneurFiches(db, C_LOTS)).items.create(lot);
+  return { lot_id: id, pages, fichier: lot.fichier };
+}
+async function lotCharger(db, id) {
+  const C = await conteneurFiches(db, C_LOTS);
+  const r = await C.item(String(id || ""), String(id || "")).read();
+  if (!r || !r.resource) throw Object.assign(new Error("Lot introuvable"), { status: 404 });
+  return { C, lot: r.resource };
+}
+function bilanPage(lot, n) {
+  const p = lot.lectures[n], g = MPEtude.grouperPagesLot(pagesLues(lot));
+  return { lot_id: lot.id, page: n, pages: lot.pages, lues: Object.keys(lot.lectures).length, etat_page: p.analyse.etat, motif: p.analyse.motif || null, classe: p.lecture ? p.lecture.page : null,
+    client: p.lecture ? p.lecture.client : null, attestations_detectees: g.groupes.length, cout_usd: lot.cout_usd };
+}
+async function lotPage(db, b, params, par) {
+  const { C, lot } = await lotCharger(db, b.lot_id), n = parseInt(b.page, 10);
+  if (!(n >= 1 && n <= lot.pages)) throw Object.assign(new Error("Page hors du lot (1 à " + lot.pages + ")"), { status: 400 });
+  if (lot.lectures[n]) return bilanPage(lot, n);   // rejouable : une page déjà lue n'est pas renvoyée à l'IA
+  const original = await DEPS.telecharger(lot.blob), oct = await LP.extrairePages(original, [n]);
+  const avant = pagesLues(lot).filter((p) => p.n < n && p.lecture && p.lecture.client).sort((a, c) => c.n - a.n)[0];
+  const precedente = avant ? [avant.lecture.client, avant.lecture.objet].filter((x) => x).join(" — ") : null;
+  const l = await lireAttestationIA(oct, "pdf", lot.fichier, params, { page: n, pages: lot.pages, precedente });
+  lot.lectures[n] = { n, lecture: l.lecture, analyse: l.analyse };
+  lot.cout_usd = Math.round(((lot.cout_usd || 0) + (l.analyse.cout_usd || 0)) * 10000) / 10000;
+  lot.etat = Object.keys(lot.lectures).length >= lot.pages ? "lu" : "ouvert";
+  await C.items.upsert(lot);
+  return bilanPage(lot, n);
+}
+function bilanLot(lot) {
+  return { lot_id: lot.id, fichier: lot.fichier, pages: lot.pages, termine: lot.etat === "assemble", fait: (lot.groupes || []).filter((g) => g.fait).length, total: (lot.groupes || []).length, resultats: lot.resultats, vierges: lot.vierges, cout_usd: lot.cout_usd };
+}
+async function lotAssembler(db, b, par) {
+  const { C, lot } = await lotCharger(db, b.lot_id);
+  const manquantes = []; for (let i = 1; i <= lot.pages; i++) if (!lot.lectures[i]) manquantes.push(i);
+  if (manquantes.length) throw Object.assign(new Error("Pages restantes à lire avant l'assemblage : " + manquantes.slice(0, 10).join(", ") + (manquantes.length > 10 ? "…" : "")), { status: 400 });
+  if (!lot.groupes) { const g = MPEtude.grouperPagesLot(pagesLues(lot)); lot.groupes = g.groupes.map((x) => Object.assign({ fait: false }, x)); lot.vierges = g.vierges; }
+  const aFaire = lot.groupes.filter((g) => !g.fait).slice(0, LOT_GROUPES_PAR_APPEL);
+  if (aFaire.length) {
+    const original = await DEPS.telecharger(lot.blob), le = maintenantISO();
+    for (const g of aFaire) {
+      const oct = await LP.extrairePages(original, g.pages), nom = lot.fichier + " (" + MPEtude.libellePages(g.pages) + ")";
+      const analyse = g.lecture ? Object.assign({ etat: "lue", le, cout_usd: g.cout_usd, lot_pages: g.pages }, g.lecture) : { etat: g.etat, le, motif: g.motif, cout_usd: g.cout_usd, lot_pages: g.pages };
+      const r = await enregistrerAttestation(db, { oct, ext: "pdf", mime: "application/pdf", nom_fichier: nom, lecture: g.lecture, analyse, par, le, lot: { id: lot.id, pages: g.pages } });
+      g.fait = true; g.fiche_id = r.fiche.id; g.coffre_id = r.document.id;
+      lot.resultats.push({ pages: g.pages, fiche_id: r.fiche.id, coffre_id: r.document.id, client: r.fiche.client, objet: r.fiche.objet, marche_ref: r.fiche.marche_ref, etat: analyse.etat, motif: analyse.motif || null, confiance: g.lecture ? g.lecture.confiance : null });
+    }
+  }
+  lot.etat = lot.groupes.every((g) => g.fait) ? "assemble" : "assemblage";
+  await C.items.upsert(lot);
+  return bilanLot(lot);
 }
 async function analyserVersionCoffre(db, doc, numV, params, par) {
   const v = (doc.versions || []).find((x) => String(x.v) === String(numV));
@@ -867,6 +953,11 @@ module.exports = async function routesEtude(fn, context, req, outils) {
         json(200, Object.assign({ fichier: b.nom_fichier || null, lignes_lues: lignes.length }, a));
         return true;
       }
+      if (b.action === "lot_ouvrir" || b.action === "lot_page" || b.action === "lot_assembler") {
+        if (!estRef) { json(400, { error: "Le scan ne concerne que les attestations de référence" }); return true; }
+        try { json(200, b.action === "lot_ouvrir" ? await lotOuvrir(db, b, par) : b.action === "lot_page" ? await lotPage(db, b, await lireParams(db), par) : await lotAssembler(db, b, par)); } catch (e) { json(e.status || 500, { error: e.message }); }
+        return true;
+      }
       if (b.action === "scanner") {
         if (!estRef) { json(400, { error: "Le scan ne concerne que les attestations de référence" }); return true; }
         try { json(200, await scannerAttestation(db, b, await lireParams(db), par)); } catch (e) { json(e.status || 500, { error: e.message }); }
@@ -953,4 +1044,4 @@ module.exports = async function routesEtude(fn, context, req, outils) {
   return false;
 };
 module.exports._interne = { preparer, soumettreAnalyse, soumettreOcr, articlesTableur, contextePieces, tick, lancer, finaliser, PIECES, semainesDe, catalogueAchats, PARAMS_DEFAUT, texteOcrEnPages, cleRefusCourante, purgerRefusees, PURGE_LOT, analyserVersionCoffre, DEPS,
-  lignesTableur, celluleTexte, referencesPour, choixReference, avecCertifications, C_REFERENCES, C_CERTIFS, IMPORT_MAX_LIGNES, scannerAttestation };
+  lignesTableur, celluleTexte, referencesPour, choixReference, avecCertifications, C_REFERENCES, C_CERTIFS, C_LOTS, IMPORT_MAX_LIGNES, LOT_MAX_PAGES, LOT_GROUPES_PAR_APPEL, scannerAttestation, lireAttestationIA, enregistrerAttestation, lotOuvrir, lotPage, lotAssembler };

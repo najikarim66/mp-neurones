@@ -861,21 +861,27 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
       rd.readAsDataURL(f);
     });
   }
-  /* Scan d'attestations : plusieurs fichiers, envoyés UN PAR UN (chaque lecture prend quelques secondes), bilan à la fin. */
+  /* Scan d'attestations : plusieurs fichiers, envoyés UN PAR UN (chaque lecture prend quelques secondes), bilan à la fin.
+   * Case « lot » (DG 04/12/2026) : le PDF sort du chargeur de l'imprimante avec toutes les attestations à la suite ; MP lit chaque page,
+   * repère où une attestation commence et finit, puis crée un PDF et une fiche par attestation (appels courts : ouvrir, une page, assembler). */
   function formScanRefs() {
-    var h = '<div style="font-size:14px;margin-bottom:8px">Déposez les attestations de bonne exécution (une attestation par fichier : PDF, JPEG ou PNG, 15 Mo au plus, plusieurs fichiers à la fois). Pour chacune, l\'IA lit le client, l\'objet, le n° de marché, les dates et le montant ; l\'attestation entre dans le coffre et une fiche de référence « à confirmer » est créée. Rien n\'est inventé : ce qui n\'est pas lisible reste à saisir.</div>' +
-      '<div class="fg"><label>Fichiers</label><input class="fc" id="scan-fic" type="file" multiple accept=".pdf,.jpg,.jpeg,.png"></div>';
+    var h = '<div style="font-size:14px;margin-bottom:8px">Déposez les attestations de bonne exécution (PDF, JPEG ou PNG, 15 Mo au plus par fichier, plusieurs fichiers à la fois). Pour chacune, l\'IA lit le client, l\'objet, le n° de marché, les dates et le montant ; l\'attestation entre dans le coffre et une fiche de référence « à confirmer » est créée. Rien n\'est inventé : ce qui n\'est pas lisible reste à saisir.</div>' +
+      '<div class="fg"><label>Fichiers</label><input class="fc" id="scan-fic" type="file" multiple accept=".pdf,.jpg,.jpeg,.png"></div>' +
+      '<div class="fg"><label style="display:flex;gap:8px;align-items:flex-start;cursor:pointer"><input type="checkbox" id="scan-lot" data-scan-lot="1" style="margin-top:3px"><span>Ces PDF sont des <b>lots</b> : plusieurs attestations à la suite dans le même fichier (toutes les attestations passées d\'un coup dans le chargeur de l\'imprimante). MP lit chaque page, repère le début de chaque attestation et crée un PDF et une fiche par attestation. Une page vierge est écartée et nommée dans le bilan ; une page illisible fait une fiche à part, à saisir.</span></label></div>';
     window.openMod('Scanner des attestations de référence', h, function () {
       var fics = Array.prototype.slice.call(document.getElementById('scan-fic').files || []);
       if (!fics.length) { msg('Choisir au moins un fichier'); return; }
       window.closeMod();
+      var lot = !!(document.getElementById('scan-lot') && document.getElementById('scan-lot').checked);
       var bilan = [], i = 0;
       var suivant = function () {
         if (i >= fics.length) { chargerReferences().then(function () { afficherBilanScan(bilan); }); return; }
         var f = fics[i++]; msg('Lecture ' + i + ' sur ' + fics.length + ' : ' + f.name, true);
         var rd = new FileReader();
         rd.onload = function () {
-          api('/api/references', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'scanner', nom_fichier: f.name, mime: f.type, contenu: String(rd.result).split(',')[1] }) })
+          var contenu = String(rd.result).split(',')[1];
+          if (lot && f.type === 'application/pdf') { scannerLot(f.name, contenu, bilan, suivant); return; }
+          api('/api/references', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'scanner', nom_fichier: f.name, mime: f.type, contenu: contenu }) })
             .then(function (r) { bilan.push({ fichier: f.name, ok: true, fiche: r.fiche, analyse: r.analyse }); suivant(); })
             .catch(function (x) { bilan.push({ fichier: f.name, ok: false, motif: x.message }); suivant(); });
         };
@@ -885,11 +891,41 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
       suivant();
     });
   }
+  /* Lot : ouvrir (dépôt, nombre de pages) → une page à la fois → assembler par paquets jusqu'à « terminé ». Chaque appel reste court. */
+  function scannerLot(nom, contenu, bilan, fin) {
+    var post = function (corps) { return api('/api/references', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corps) }); };
+    post({ action: 'lot_ouvrir', nom_fichier: nom, mime: 'application/pdf', contenu: contenu }).then(function (o) {
+      var page = 0;
+      var lirePage = function () {
+        page++;
+        if (page > o.pages) { assembler(); return; }
+        return post({ action: 'lot_page', lot_id: o.lot_id, page: page }).then(function (p) {
+          msg('Lot « ' + nom + ' » : page ' + p.lues + ' sur ' + p.pages + ' lue, ' + p.attestations_detectees + ' attestation' + (p.attestations_detectees > 1 ? 's' : '') + ' repérée' + (p.attestations_detectees > 1 ? 's' : ''), true);
+          lirePage();
+        });
+      };
+      var assembler = function () {
+        msg('Lot « ' + nom + ' » : création des fiches…', true);
+        return post({ action: 'lot_assembler', lot_id: o.lot_id }).then(function (a) {
+          if (!a.termine) { msg('Lot « ' + nom + ' » : ' + a.fait + ' attestation' + (a.fait > 1 ? 's' : '') + ' sur ' + a.total + ' créée' + (a.fait > 1 ? 's' : ''), true); return assembler(); }
+          bilan.push({ fichier: nom, ok: true, lot: a });
+          fin();
+        });
+      };
+      return lirePage();
+    }).catch(function (x) { bilan.push({ fichier: nom, ok: false, motif: x.message }); fin(); });
+  }
   function afficherBilanScan(bilan) {
-    var ok = bilan.filter(function (b) { return b.ok; }), ko = bilan.filter(function (b) { return !b.ok; });
-    var h = '<div style="font-size:14px;margin-bottom:8px">' + ok.length + ' attestation' + (ok.length > 1 ? 's' : '') + ' déposée' + (ok.length > 1 ? 's' : '') + (ko.length ? ', ' + ko.length + ' refusée' + (ko.length > 1 ? 's' : '') : '') + '. Les fiches sont à relire puis à confirmer dans la liste.</div><div class="et-tbl" style="max-height:55vh;overflow:auto"><table><thead><tr><th>Fichier</th><th>Client lu</th><th>Objet lu</th><th>Marché</th><th>Lecture</th></tr></thead><tbody>' +
-      ok.map(function (b) { var f = b.fiche || {}, a = b.analyse || {}; return '<tr><td>' + window.esc(b.fichier) + '</td><td>' + window.esc(f.client || '') + '</td><td>' + window.esc(f.objet || '') + '</td><td>' + window.esc(f.marche_ref || 'non lu') + '</td><td>' + window.esc(a.etat === 'lue' ? 'lue, confiance ' + (a.confiance || 'basse') : (a.motif || a.etat || '')) + '</td></tr>'; }).join('') +
-      ko.map(function (b) { return '<tr><td>' + window.esc(b.fichier) + '</td><td colspan="4">Refusé : ' + window.esc(b.motif) + '</td></tr>'; }).join('') + '</tbody></table></div>';
+    var ok = bilan.filter(function (b) { return b.ok; }), ko = bilan.filter(function (b) { return !b.ok; }), lignes = [], nb = 0, vierges = 0;
+    ok.forEach(function (b) {
+      if (!b.lot) { var f = b.fiche || {}, a = b.analyse || {}; nb++; lignes.push({ fichier: b.fichier, pages: '', client: f.client || '', objet: f.objet || '', marche: f.marche_ref || 'non lu', lecture: a.etat === 'lue' ? 'lue, confiance ' + (a.confiance || 'basse') : (a.motif || a.etat || '') }); return; }
+      (b.lot.resultats || []).forEach(function (r) { nb++; lignes.push({ fichier: b.fichier, pages: M.libellePages(r.pages), client: r.client || '', objet: r.objet || '', marche: r.marche_ref || 'non lu', lecture: r.etat === 'lue' ? 'lue, confiance ' + (r.confiance || 'basse') : (r.motif || r.etat || '') }); });
+      (b.lot.vierges || []).forEach(function (v) { vierges++; lignes.push({ fichier: b.fichier, pages: 'page ' + v.n, client: '', objet: '', marche: '', lecture: v.motif, ecartee: true }); });
+    });
+    var lots = ok.filter(function (b) { return b.lot; });
+    var h = '<div style="font-size:14px;margin-bottom:8px">' + nb + ' attestation' + (nb > 1 ? 's' : '') + ' déposée' + (nb > 1 ? 's' : '') + (lots.length ? ' (' + lots.length + ' lot' + (lots.length > 1 ? 's' : '') + ' découpé' + (lots.length > 1 ? 's' : '') + ', ' + lots.reduce(function (s, b) { return s + (b.lot.pages || 0); }, 0) + ' pages lues' + (vierges ? ', ' + vierges + ' page' + (vierges > 1 ? 's' : '') + ' vierge' + (vierges > 1 ? 's' : '') + ' écartée' + (vierges > 1 ? 's' : '') : '') + ')' : '') + (ko.length ? ', ' + ko.length + ' fichier' + (ko.length > 1 ? 's' : '') + ' refusé' + (ko.length > 1 ? 's' : '') : '') + '. Les fiches sont à relire puis à confirmer dans la liste' + (lots.length ? ' ; l\'original de chaque lot est conservé' : '') + '.</div><div class="et-tbl" style="max-height:55vh;overflow:auto"><table><thead><tr><th>Fichier</th><th>Pages</th><th>Client lu</th><th>Objet lu</th><th>Marché</th><th>Lecture</th></tr></thead><tbody>' +
+      lignes.map(function (l) { return '<tr' + (l.ecartee ? ' style="opacity:.7"' : '') + '><td>' + window.esc(l.fichier) + '</td><td>' + window.esc(l.pages) + '</td><td>' + window.esc(l.client) + '</td><td>' + window.esc(l.objet) + '</td><td>' + window.esc(l.marche) + '</td><td>' + window.esc(l.lecture) + '</td></tr>'; }).join('') +
+      ko.map(function (b) { return '<tr><td>' + window.esc(b.fichier) + '</td><td colspan="5">Refusé : ' + window.esc(b.motif) + '</td></tr>'; }).join('') + '</tbody></table></div>';
     window.openMod('Bilan du scan', h, null);
   }
   function voirCertificat(id) {
