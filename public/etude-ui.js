@@ -353,7 +353,7 @@
       var bilan = dejaAppl ? '<p class="et-note">' + dejaAppl + ' modification(s) appliquée(s)' + ((m.ecartees || []).length ? ' ; écartées : ' + m.ecartees.map(function (x) { return e(x.motif); }).join(' ; ') : '') + '.</p>' : (props.length ? '<div class="et-btns"><button class="et-btn pri" data-appliquer="' + i + '">Appliquer les modifications cochées</button></div>' : '');
       fil += '<div class="et-dlg et-dlg-ia" data-dlg="ia"><div class="et-dlg-meta">IA · ' + e(m.modele || '') + ' · ' + (m.cout_usd != null ? e(String(m.cout_usd.toFixed ? m.cout_usd.toFixed(3) : m.cout_usd)) + ' USD' : 'coût non relevé') + (m.coupe ? ' · <b>réponse coupée par la limite de sortie</b>' : '') + '</div><div>' + e(m.texte || '').replace(/\n/g, '<br>') + '</div>' + (props.length ? '<div class="et-dlg-props" data-props="' + props.length + '">' + lp + '</div>' : '') + bilan + '</div>';
     }
-    var attente = etat.dialogueEnCours ? '<p class="et-note" data-dlg-attente="1">Réponse en cours (jusqu\'à 40 s)…</p>' : '';
+    var attente = etat.dialogueEnCours ? '<p class="et-note" data-dlg-attente="1">' + e(etat.dialogueAttente || 'Réponse en cours (jusqu\'à 40 s)…') + '</p>' : '';
     return '<section class="et-card" data-section="dialogue"><h2>Dialogue avec l\'IA <small>sur cette étude : questions, modifications, ajouts</small></h2>' +
       '<p class="et-note">L\'IA voit la fiche, les faits, les clauses, le bordereau (articles, marques, références, PA) et le mémoire de cette étude, pas le DCE entier. Elle propose ; rien ne change dans l\'étude avant « Appliquer ». Chaque modification appliquée est journalisée. Coût du fil : ' + (D ? e(String((D.cout_usd || 0).toFixed ? (D.cout_usd || 0).toFixed(2) : D.cout_usd)) : '0') + ' USD, compté dans le plafond de l\'étude.</p>' +
       '<div class="et-dlg-fil">' + fil + attente + '</div>' +
@@ -688,7 +688,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
     if (E.erreur) { el.innerHTML = '<div class="info-box info-amber">Étude illisible : ' + window.esc(E.erreur) + '</div>'; return; }
     if (!E.data) { el.innerHTML = '<div style="padding:20px;font-size:14px">Chargement de l\'étude…</div>'; return; }
     try {
-      var out = U.htmlEtude(E.data, { onglet: E.onglet, sel: E.sel, dialogue: E.dialogue, dialogueErreur: E.dialogueErreur, dialogueEnCours: E.dialogueEnCours });
+      var out = U.htmlEtude(E.data, { onglet: E.onglet, sel: E.sel, dialogue: E.dialogue, dialogueErreur: E.dialogueErreur, dialogueEnCours: E.dialogueEnCours, dialogueAttente: E.dialogueAttente });
       E.reg = out.reg; el.innerHTML = out.html;
     } catch (x) {
       el.innerHTML = '<div class="info-box info-amber">Écran Étude : affichage impossible (' + window.esc(x.message) + ').</div>';
@@ -719,10 +719,20 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
   function dialoguer() {
     var c = E.data && E.data.courante, ta = document.getElementById('et-dlg-texte'); if (!c || !ta) return;
     var texte = ta.value.replace(/^\s+|\s+$/g, ''); if (!texte) { msg('Écrire un message'); return; }
-    E.dialogueEnCours = true; dessiner();
+    E.dialogueEnCours = true; E.dialogueAttente = null; dessiner();
     api(urlDialogue(), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ etudeId: c.id, veilleId: E.veilleId, message: texte }) })
       .then(function (r) { E.dialogue = r.dialogue; E.dialogueEnCours = false; dessiner(); })
-      .catch(function (x) { E.dialogueEnCours = false; msg('Envoi impossible : ' + x.message); chargerDialogue(); });
+      .catch(function (x) { attendreReponse(((E.dialogue && E.dialogue.messages) || []).length, 0, x.message); });
+  }
+  /* L'API MP coupe à 45 s mais la fonction va au bout et enregistre la réponse : on relit le fil toutes les 5 s, 90 s au plus. */
+  function attendreReponse(nAvant, essai, erreur) {
+    api(urlDialogue()).then(function (r) {
+      var n = (r.dialogue.messages || []).length;
+      if (n >= nAvant + 2) { E.dialogue = r.dialogue; E.dialogueEnCours = false; dessiner(); return; }
+      if (essai >= 18) { E.dialogue = r.dialogue; E.dialogueEnCours = false; dessiner(); msg('Pas de réponse enregistrée après 90 s (' + erreur + ') : réessayer avec une demande plus courte'); return; }
+      E.dialogueAttente = 'Réponse longue : la coupure de 45 s est passée, relecture du fil (' + (essai + 1) + ')…'; dessiner();
+      setTimeout(function () { attendreReponse(nAvant, essai + 1, erreur); }, 5000);
+    }).catch(function () { setTimeout(function () { attendreReponse(nAvant, essai + 1, erreur); }, 5000); });
   }
   function appliquerDialogue(index) {
     var c = E.data && E.data.courante; if (!c) return;

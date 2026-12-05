@@ -972,7 +972,9 @@ module.exports = async function routesEtude(fn, context, req, outils) {
       if (!message) { json(400, { error: "Message vide" }); return true; }
       if (!CL.client()) { json(503, { error: "Clé de l'étude d'AO non configurée côté API (" + CL.NOM_CLE + ")." }); return true; }
       const params = await lireParams(db), modele = params.modele_dialogue || DLG.MODELE_DIALOGUE_DEFAUT;
-      const extras = { totaux: (await contextePieces(db, e)).totaux };
+      // Totaux comme dans contextePieces (estimation de la fiche, sinon de la veille), sans lire coffre, références ni personnel : le tour doit tenir en 45 s.
+      const veilleD = await lireVeille(db, e.veilleId), ficheD = await lireFiche(db, veilleD), artsD = (e.resultat && e.resultat.bordereau && e.resultat.bordereau.articles) || [];
+      const extras = { totaux: MPEtude.totauxBordereau(artsD, ficheD && ficheD.budget_estime != null ? ficheD.budget_estime : (veilleD && veilleD.estimation_mo)) };
       const ctxTexte = MPEtude.contexteDialogue(e, extras, message);
       const est = MPEtude.estimerCout(ctxTexte.caracteres + message.length + (d.messages || []).slice(-DLG.TOURS_HISTORIQUE * 2).reduce((n, m) => n + (m.texte || "").length, 0), DLG.SORTIE_DIALOGUE, modele, false);
       const pl = MPEtude.controlePlafonds(est + (e.cout_usd || 0), await consoMois(db, moisCourant()) - (e.cout_usd || 0), params);
@@ -980,8 +982,8 @@ module.exports = async function routesEtude(fn, context, req, outils) {
       d.messages.push({ role: "utilisateur", texte: message, par, le });
       let rep;
       try {
-        const t = await DLG.tourDialogue(CL.client(), { modele, contexte: ctxTexte.texte, historique: d.messages.slice(0, -1), message });
-        rep = { role: "ia", texte: t.texte, propositions: t.propositions, modele: t.modele, cout_usd: t.cout_usd, usage: t.usage, arret: t.arret, contexte: { caracteres: ctxTexte.caracteres, articles: ctxTexte.articles, detailles: ctxTexte.detailles }, le: maintenantISO() };
+        const t = await DLG.tourDialogue(CL.client(), { modele, contexte: ctxTexte.texte, details: ctxTexte.details, historique: d.messages.slice(0, -1), message });
+        rep = { role: "ia", texte: t.texte, propositions: t.propositions, modele: t.modele, cout_usd: t.cout_usd, usage: t.usage, arret: t.arret, contexte: { caracteres: ctxTexte.caracteres, articles: ctxTexte.articles, detailles: ctxTexte.detailles, cache_lu: (t.usage || {}).cache_read_input_tokens || 0, cache_ecrit: (t.usage || {}).cache_creation_input_tokens || 0 }, le: maintenantISO() };
         if (t.arret === "max_tokens") rep.coupe = true;
       } catch (x) {
         const delai = /abort|timeout|timed out/i.test(String(x && (x.name + " " + x.message)));

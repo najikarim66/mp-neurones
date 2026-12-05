@@ -1214,16 +1214,18 @@
     for (var k = 0; k < kit.length; k++) { var liste = r[kit[k][0]] || []; if (liste.length) { L.push('\n' + kit[k][1] + ' :'); for (var q = 0; q < liste.length; q++) L.push('- ' + coupe(kit[k][2](liste[q]), 220)); } }
     if (r.seuil) L.push('SEUIL : ' + coupe(r.seuil.valeur, 100));
     L.push('\nBORDEREAU (' + arts.length + ' articles, origine ' + (b.origine || 'inconnue') + ') — une ligne par article : n° | désignation | unité | quantité | marque | référence | PA HT (source) | catégorie | section');
+    /* Le contexte est STABLE d'un tour à l'autre (mis en cache côté API) ; le détail des articles cités part à part, avec le message. */
     var conf = {}; (r.conformite || []).forEach(function (c) { conf[String(c.num)] = c; });
+    var D = [];
     for (var a = 0; a < arts.length; a++) {
       var x = arts[a], c = conf[String(x.num)], cite = !!cites[String(x.num)];
-      L.push(x.num + ' | ' + coupe(x.designation, cite ? 400 : 90) + ' | ' + (x.unite || '') + ' | ' + (x.quantite == null ? '' : x.quantite) + ' | ' + coupe(x.marque || 'à compléter', 60) + ' | ' + coupe(x.reference || 'à compléter', cite ? 400 : 100) + ' | ' + (x.pa != null ? x.pa + ' (' + (x.pa_source || 'inconnue') + ')' : 'à consulter') + ' | ' + (x.categorie || '') + ' | ' + coupe(x.section || '', 60));
-      if (cite) { detail++; L.push('   exigence du CPS : ' + coupe(c && c.exigence, 600) + (c && c.article ? ' [' + coupe(c.article, 40) + ']' : '')); L.push('   justification : ' + coupe(x.justification || (c && c.justification), 800)); L.push('   base du PA : ' + coupe(x.pa_origine || (c && c.base_pa), 300)); }
+      L.push(x.num + ' | ' + coupe(x.designation, 90) + ' | ' + (x.unite || '') + ' | ' + (x.quantite == null ? '' : x.quantite) + ' | ' + coupe(x.marque || 'à compléter', 60) + ' | ' + coupe(x.reference || 'à compléter', 100) + ' | ' + (x.pa != null ? x.pa + ' (' + (x.pa_source || 'inconnue') + ')' : 'à consulter') + ' | ' + (x.categorie || '') + ' | ' + coupe(x.section || '', 60));
+      if (cite) { detail++; D.push('Article ' + x.num + ' — ' + coupe(x.designation, 400)); D.push('   référence : ' + coupe(x.reference || 'à compléter', 400)); D.push('   exigence du CPS : ' + coupe(c && c.exigence, 600) + (c && c.article ? ' [' + coupe(c.article, 40) + ']' : '')); D.push('   justification : ' + coupe(x.justification || (c && c.justification), 800)); D.push('   base du PA : ' + coupe(x.pa_origine || (c && c.base_pa), 300)); }
     }
     var mem = r.memoire || []; if (mem.length) { L.push('\nMÉMOIRE TECHNIQUE (chapitres rédigés par l\'analyse) :'); for (var m = 0; m < mem.length; m++) { var ch = mem[m]; L.push('- chapitre ' + ch.num + ' « ' + coupe(ch.titre, 80) + ' » : ' + (ch.paragraphes || []).map(function (p) { return coupe(p.texte, 300); }).join(' / ')); } }
     if ((etude.coupures || []).length) L.push('\nRéponses de l\'analyse coupées (contenu incomplet) : ' + etude.coupures.join(', '));
-    var texte = L.join('\n');
-    return { texte: texte, caracteres: texte.length, articles: arts.length, detailles: detail };
+    var texte = L.join('\n'), details = D.length ? 'DÉTAIL DES ARTICLES CITÉS :\n' + D.join('\n') : '';
+    return { texte: texte, details: details, caracteres: texte.length + details.length, articles: arts.length, detailles: detail };
   }
   /* Applique les modifications COCHÉES par l'utilisateur. Chaque modification appliquée s'inscrit dans resultat.modifications (par, le,
      motif) ; chaque écartée porte son motif. Un PA saisi ici prime sur l'estimation IA (source « dg »). Rien n'est effacé sans trace. */

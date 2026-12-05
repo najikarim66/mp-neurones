@@ -15,7 +15,8 @@ const MPEtude = require("../etude-calc.js");
 /* Modèle par défaut du dialogue : Sonnet 5.5 (réponse en moins de 40 s sur ~50 000 jetons de contexte ; Opus 5.5 dépasse souvent la
  * coupure des 45 s de l'API MP). Modifiable par le paramètre modele_dialogue. */
 const MODELE_DIALOGUE_DEFAUT = "claude-sonnet-5-5";
-const SORTIE_DIALOGUE = 4000;
+/* 2 500 jetons : une réponse plus longue dépasse la coupure des 45 s (tour réel du 05/12/2026 : tableau de 6 articles rendu après la coupure). */
+const SORTIE_DIALOGUE = 2500;
 const DELAI_MS = 40000;
 const TOURS_HISTORIQUE = 8;
 
@@ -24,7 +25,8 @@ const SYSTEME = [
   "Tu réponds en français, de façon brève et précise, en t'appuyant SEULEMENT sur le contexte de l'étude fourni ; ce que tu ne sais pas, tu le dis (« non présent dans l'étude »), tu n'inventes ni prix, ni article du CPS, ni référence.",
   "Quand l'utilisateur veut modifier ou ajouter quelque chose dans l'étude (produit, référence, prix d'achat, justification, article du bordereau, chapitre du mémoire, fait), tu appelles l'outil proposer_modifications avec des modifications précises et complètes ; tu expliques en une phrase chacune. Elles ne s'appliquent qu'après son accord dans l'écran.",
   "Un prix d'achat que tu proposes est une estimation (± 25 %) et tu le dis dans le motif ; une référence produit doit exister sur le marché marocain et répondre au descriptif cité.",
-  "Pour une question sans modification, réponds simplement, sans appeler l'outil."
+  "Pour une question sans modification, réponds simplement, sans appeler l'outil.",
+  "Sois bref : l'écran coupe au-delà de 40 secondes. Pas de tableau de plus de six lignes ; une liste longue se résume (compte, exemples) et se détaille sur demande. Les modifications détaillées vont dans l'outil, pas dans le texte."
 ].join("\n");
 
 const OUTIL = {
@@ -73,9 +75,13 @@ function requeteTour(o) {
   messages.forEach((m) => { const d = fusion[fusion.length - 1]; if (d && d.role === m.role) d.content += "\n\n" + m.content; else fusion.push(Object.assign({}, m)); });
   if (fusion.length && fusion[0].role === "assistant") fusion.shift();
   const dernier = fusion[fusion.length - 1];
-  const texte = "<contexte_etude>\n" + o.contexte + "\n</contexte_etude>\n\nMessage de l'utilisateur :\n" + o.message;
+  // Le détail des articles cités change à chaque tour : il part avec le message ; le contexte, stable, part en system et se met en cache.
+  const texte = (o.details ? o.details + "\n\n" : "") + "Message de l'utilisateur :\n" + o.message;
   if (dernier && dernier.role === "user") dernier.content += "\n\n" + texte; else fusion.push({ role: "user", content: texte });
-  return { model: o.modele || MODELE_DIALOGUE_DEFAUT, max_tokens: SORTIE_DIALOGUE, system: SYSTEME, tools: [OUTIL], messages: fusion };
+  /* Cache de prompt (doc relue le 05/12/2026) : le bloc du contexte est le même d'un tour à l'autre tant que l'étude ne change pas ;
+   * les tours sont séquentiels, donc relus (contrairement aux lots). Point de cache sur le contexte : system + outils + contexte. */
+  const system = [{ type: "text", text: SYSTEME }, { type: "text", text: "<contexte_etude>\n" + o.contexte + "\n</contexte_etude>", cache_control: { type: "ephemeral" } }];
+  return { model: o.modele || MODELE_DIALOGUE_DEFAUT, max_tokens: SORTIE_DIALOGUE, system, tools: [OUTIL], messages: fusion };
 }
 
 /* Lit la réponse : texte + propositions (une par modification de l'outil), coût hors lot. */
@@ -96,7 +102,7 @@ async function tourDialogue(client, o) {
   const minuteur = ctrl ? setTimeout(() => ctrl.abort(), o.delai_ms || DELAI_MS) : null;
   try {
     const r = await DEPS.appeler(client, requete, ctrl ? { signal: ctrl.signal } : undefined);
-    return Object.assign(lireReponse(r, modele), { modele, caracteres_envoyes: requete.messages.reduce((n, m) => n + m.content.length, 0) });
+    return Object.assign(lireReponse(r, modele), { modele, caracteres_envoyes: requete.messages.reduce((n, m) => n + m.content.length, 0) + requete.system.reduce((n, s) => n + s.text.length, 0) });
   } finally { if (minuteur) clearTimeout(minuteur); }
 }
 
