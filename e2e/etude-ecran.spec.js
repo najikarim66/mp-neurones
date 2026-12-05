@@ -211,3 +211,31 @@ test('Référentiels : références clients et certifications des salariés (DG 
   await expect(page.locator('#mbox')).toContainText('CCNA (Cisco)');
   await page.evaluate(() => window.closeMod());
 });
+
+/* Dialogue avec l'IA (DG 05/12/2026) : onglet sur une étude prête, fil, propositions à cocher, bouton Appliquer, saisie ; lisibilité. */
+test('Étude : onglet Dialogue avec l\'IA (fil, propositions cochées, saisie)', async ({ page }) => {
+  await monter(page);
+  const fil = { dialogue: { id: 'dialogue_x', messages: [
+    { role: 'utilisateur', texte: 'Baisse le PA de la baie et ajoute un chapitre maintenance.', par: 'dg@test', le: '2026-12-05T16:00:00.000Z' },
+    { role: 'ia', texte: 'Je propose deux modifications.', modele: 'claude-sonnet-5-5', cout_usd: 0.086, le: '2026-12-05T16:00:20.000Z', propositions: [
+      { type: 'article', num: '2', champs: { pa: 9000 }, motif: 'estimation ± 25 %' },
+      { type: 'memoire', num: '10', champs: { titre: 'Maintenance', texte: 'Contrat de 2 ans.' }, motif: 'demande' }] },
+    { role: 'ia', etat: 'echec', motif: 'Pas de réponse en 40 s (limite de l\'API MP) : poser une question plus courte', le: '2026-12-05T16:01:00.000Z' }
+  ], cout_usd: 0.086 }, modele: 'claude-sonnet-5-5' };
+  await page.route('**/api/etude-dialogue?**', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(fil) }));
+  await page.evaluate(() => window.etudeOuvrir('veille_fixture'));
+  await expect(page.locator('[data-ecran="etude"]')).toBeVisible();
+  await page.locator('[data-onglet="dialogue"]').click();
+  await expect(page.locator('[data-section="dialogue"]')).toBeVisible();
+  await expect(page.locator('[data-dlg="utilisateur"]')).toHaveCount(1);
+  await expect(page.locator('[data-dlg="ia"] .et-dlg-prop')).toHaveCount(2);
+  await expect(page.locator('[data-dlg="ia"] .et-dlg-prop').first()).toContainText('Article 2 — pa = 9000 (estimation ± 25 %)');
+  await expect(page.locator('[data-dlg="ia"] .et-dlg-ck:checked')).toHaveCount(2);
+  await expect(page.locator('[data-appliquer="1"]')).toBeVisible();
+  await expect(page.locator('[data-dlg="echec"]')).toContainText('Pas de réponse en 40 s');
+  await expect(page.locator('#et-dlg-texte')).toBeVisible();
+  await expect(page.locator('[data-action="dialoguer"]')).toBeEnabled();
+  const l = await controlerLisibilite(page);
+  expect(l.petits).toEqual([]);
+  expect(l.tronques).toEqual([]);
+});

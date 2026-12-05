@@ -40,7 +40,7 @@ const PK_PATH = {
 };
 
 // Routes de l'étude d'AO (dossier api/etude/).
-const ETUDE_FNS = new Set(["etudes", "etudeLancer", "etudeCompleter", "etudesTick", "etudeFichier", "etudeValider", "etudeParams", "etudePurger", "coffre", "coffreLien", "coffreModifier", "coffreAnalyser", "references", "certifications", "certificationsLien", "moyensTechniques", "referencesTableau"]);
+const ETUDE_FNS = new Set(["etudes", "etudeLancer", "etudeCompleter", "etudeDialogue", "etudesTick", "etudeFichier", "etudeValider", "etudeParams", "etudePurger", "coffre", "coffreLien", "coffreModifier", "coffreAnalyser", "references", "certifications", "certificationsLien", "moyensTechniques", "referencesTableau"]);
 
 // Config GitHub workflow_dispatch pour DL DCE on demand
 const GH_OWNER = "najikarim66";

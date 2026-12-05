@@ -1191,6 +1191,106 @@
     }
     return best;
   }
+  /* ---------- Dialogue avec l'IA sur une étude prête (DG 05/12/2026) ---------- */
+  /* Contexte envoyé au modèle : bâti en code, jamais le DCE entier. Articles en lignes compactes ; détail complet (exigence, justification,
+     base du PA) pour les articles dont le numéro figure dans le message. Tout est borné et le compte des articles est annoncé. */
+  function coupe(s, n) { s = String(s == null ? '' : s).replace(/\s+/g, ' ').replace(/^\s|\s$/g, ''); return s.length > n ? s.slice(0, n - 1) + '…' : s; }
+  function numerosCites(message) {
+    var out = {}, m = String(message || '').match(/\b\d+(?:\.\d+)+\b|\b[A-Z]?\d{1,4}\b/g) || [];
+    for (var i = 0; i < m.length; i++) out[m[i]] = 1;
+    return out;
+  }
+  function contexteDialogue(etude, extras, message) {
+    var r = (etude && etude.resultat) || {}, b = r.bordereau || {}, arts = b.articles || [], L = [], cites = numerosCites(message), detail = 0;
+    L.push('AO n° ' + (etude.ref || 'non renseigné') + ' — ' + coupe(etude.objet, 200) + ' — maître d\'ouvrage : ' + coupe(etude.moa, 120) + ' — type : ' + (etude.type_ao || 'non renseigné'));
+    var t = extras && extras.totaux;
+    if (t) L.push('Totaux du bordereau : HT ' + montantFR(t.ht) + ' DH, TTC ' + montantFR(t.ttc) + ' DH ; estimation du maître d\'ouvrage TTC ' + (t.estimation != null ? montantFR(t.estimation) + ' DH' : 'non renseignée') + ' ; écart ' + (t.ecart == null ? 'non calculable' : t.ecart + ' %') + ' ; ' + (t.sans_pa || 0) + ' article(s) sans PA.');
+    var faits = r.faits || {}, kf = Object.keys(faits);
+    if (kf.length) { L.push('\nFAITS (clé : valeur [article]) :'); for (var i = 0; i < kf.length; i++) { var f = faits[kf[i]] || {}; L.push('- ' + kf[i] + ' : ' + coupe(f.valeur, 160) + (f.article ? ' [' + coupe(f.article, 40) + ']' : '')); } }
+    var cl = r.clauses || []; if (cl.length) { L.push('\nCLAUSES :'); for (var j = 0; j < cl.length; j++) L.push('- ' + cl[j].cle + ' : ' + (cl[j].absent ? 'absente' : coupe(cl[j].resume || cl[j].valeur || '', 200)) + (cl[j].article ? ' [' + coupe(cl[j].article, 40) + ']' : '')); }
+    var kit = [['jalons', 'JALONS', function (x) { return x.libelle + ' : ' + x.echeance; }], ['notation', 'NOTATION', function (x) { return x.critere + ' : ' + x.points + ' pt'; }], ['eviction', 'ÉVICTION', function (x) { return x.critere + ' : ' + x.exigence; }],
+      ['marques', 'MARQUES IMPOSÉES', function (x) { return x.equipement + ' : ' + x.imposee + ' (' + libelleEquivalent(x) + ')'; }], ['exigences', 'EXIGENCES DU PLI', function (x) { return x.document + (x.detail ? ' — ' + x.detail : ''); }],
+      ['assomptions', 'HYPOTHÈSES', function (x) { return x.texte || x.libelle || ''; }], ['risques', 'RISQUES', function (x) { return (x.risque || x.libelle || '') + (x.parade ? ' → ' + x.parade : ''); }]];
+    for (var k = 0; k < kit.length; k++) { var liste = r[kit[k][0]] || []; if (liste.length) { L.push('\n' + kit[k][1] + ' :'); for (var q = 0; q < liste.length; q++) L.push('- ' + coupe(kit[k][2](liste[q]), 220)); } }
+    if (r.seuil) L.push('SEUIL : ' + coupe(r.seuil.valeur, 100));
+    L.push('\nBORDEREAU (' + arts.length + ' articles, origine ' + (b.origine || 'inconnue') + ') — une ligne par article : n° | désignation | unité | quantité | marque | référence | PA HT (source) | catégorie | section');
+    var conf = {}; (r.conformite || []).forEach(function (c) { conf[String(c.num)] = c; });
+    for (var a = 0; a < arts.length; a++) {
+      var x = arts[a], c = conf[String(x.num)], cite = !!cites[String(x.num)];
+      L.push(x.num + ' | ' + coupe(x.designation, cite ? 400 : 90) + ' | ' + (x.unite || '') + ' | ' + (x.quantite == null ? '' : x.quantite) + ' | ' + coupe(x.marque || 'à compléter', 60) + ' | ' + coupe(x.reference || 'à compléter', cite ? 400 : 100) + ' | ' + (x.pa != null ? x.pa + ' (' + (x.pa_source || 'inconnue') + ')' : 'à consulter') + ' | ' + (x.categorie || '') + ' | ' + coupe(x.section || '', 60));
+      if (cite) { detail++; L.push('   exigence du CPS : ' + coupe(c && c.exigence, 600) + (c && c.article ? ' [' + coupe(c.article, 40) + ']' : '')); L.push('   justification : ' + coupe(x.justification || (c && c.justification), 800)); L.push('   base du PA : ' + coupe(x.pa_origine || (c && c.base_pa), 300)); }
+    }
+    var mem = r.memoire || []; if (mem.length) { L.push('\nMÉMOIRE TECHNIQUE (chapitres rédigés par l\'analyse) :'); for (var m = 0; m < mem.length; m++) { var ch = mem[m]; L.push('- chapitre ' + ch.num + ' « ' + coupe(ch.titre, 80) + ' » : ' + (ch.paragraphes || []).map(function (p) { return coupe(p.texte, 300); }).join(' / ')); } }
+    if ((etude.coupures || []).length) L.push('\nRéponses de l\'analyse coupées (contenu incomplet) : ' + etude.coupures.join(', '));
+    var texte = L.join('\n');
+    return { texte: texte, caracteres: texte.length, articles: arts.length, detailles: detail };
+  }
+  /* Applique les modifications COCHÉES par l'utilisateur. Chaque modification appliquée s'inscrit dans resultat.modifications (par, le,
+     motif) ; chaque écartée porte son motif. Un PA saisi ici prime sur l'estimation IA (source « dg »). Rien n'est effacé sans trace. */
+  var TYPES_MODIF = { article: 1, nouvel_article: 1, supprimer_article: 1, memoire: 1, fait: 1 };
+  function appliquerModifications(resultat, modifs, par, le) {
+    var r = resultat || {}, b = r.bordereau = r.bordereau || { articles: [] }, arts = b.articles = b.articles || [], out = { appliquees: [], ecartees: [] };
+    r.conformite = r.conformite || []; r.memoire = r.memoire || []; r.faits = r.faits || {}; r.modifications = r.modifications || [];
+    var parNum = {}; for (var i = 0; i < arts.length; i++) parNum[String(arts[i].num)] = arts[i];
+    var confNum = {}; for (var c = 0; c < r.conformite.length; c++) confNum[String(r.conformite[c].num)] = r.conformite[c];
+    function journal(m, detail) { var j = { le: le, par: par, type: m.type, num: m.num || null, cle: m.cle || null, champs: m.champs || {}, motif: m.motif || '', detail: detail || null, origine: 'dialogue' }; r.modifications.push(j); out.appliquees.push(j); }
+    function ecarte(m, motif) { out.ecartees.push({ modification: m, motif: motif }); }
+    function texte(v) { return v == null ? null : String(v).replace(/^\s+|\s+$/g, ''); }
+    for (var k = 0; k < (modifs || []).length; k++) {
+      var m = modifs[k] || {}, ch = m.champs || {};
+      if (!TYPES_MODIF[m.type]) { ecarte(m, 'type inconnu : ' + m.type); continue; }
+      if (m.type === 'article') {
+        var a = parNum[String(m.num)]; if (!a) { ecarte(m, 'article ' + m.num + ' inconnu du bordereau'); continue; }
+        var change = [], co = confNum[String(m.num)];
+        if (texte(ch.marque)) { a.marque = texte(ch.marque); if (co) co.marque = a.marque; change.push('marque'); }
+        if (texte(ch.reference)) { a.reference = texte(ch.reference); if (co) co.reference = a.reference; change.push('référence'); }
+        if (texte(ch.justification)) { a.justification = texte(ch.justification); if (co) co.justification = a.justification; change.push('justification'); }
+        if (texte(ch.designation)) { a.designation = texte(ch.designation); if (co) co.designation = a.designation; change.push('désignation'); }
+        if (texte(ch.unite)) { a.unite = texte(ch.unite); change.push('unité'); }
+        if (ch.quantite != null && nombre(ch.quantite) != null) { a.quantite = nombre(ch.quantite); change.push('quantité'); }
+        if (ch.pa != null) { var pa = nombre(ch.pa); if (pa == null || pa < 0) { ecarte(m, 'PA « ' + ch.pa + ' » n\'est pas un nombre'); continue; } a.pa = pa; a.pa_source = 'dg'; a.pa_origine = 'saisi dans le dialogue par ' + par + ' le ' + dateFR(String(le).slice(0, 10)) + (m.motif ? ' — ' + m.motif : ''); if (co) { co.pa_estime = pa; co.base_pa = a.pa_origine; } change.push('PA'); }
+        if (!change.length) { ecarte(m, 'aucun champ modifiable renseigné'); continue; }
+        journal(m, change.join(', '));
+      } else if (m.type === 'nouvel_article') {
+        if (!texte(ch.designation)) { ecarte(m, 'désignation manquante'); continue; }
+        var num = texte(m.num || ch.num); if (!num || parNum[num]) { var n = 1; while (parNum['D' + n]) n++; num = 'D' + n; }
+        var cat = categorieArticle(ch.designation), ref0 = arts[0] || {};
+        var neuf = { num: num, designation: texte(ch.designation), unite: texte(ch.unite) || '', quantite: nombre(ch.quantite) == null ? 1 : nombre(ch.quantite), section: texte(ch.section) || null, sources: [],
+          marque: texte(ch.marque) || null, reference: texte(ch.reference) || null, justification: texte(ch.justification) || null, categorie: cat, marge: ref0.marge != null ? ref0.marge : MARGES_DEFAUT[cat], coef_pa: ref0.coef_pa != null ? ref0.coef_pa : COEF_PA_DEFAUT,
+          ajoute: { par: par, le: le, motif: m.motif || '' } };
+        if (ch.pa != null && nombre(ch.pa) != null) { neuf.pa = nombre(ch.pa); neuf.pa_source = 'dg'; neuf.pa_origine = 'saisi dans le dialogue par ' + par + ' le ' + dateFR(String(le).slice(0, 10)) + (m.motif ? ' — ' + m.motif : ''); } else { neuf.pa = null; neuf.pa_origine = null; }
+        arts.push(neuf); parNum[num] = neuf;
+        journal(Object.assign({}, m, { num: num }), 'ajouté');
+      } else if (m.type === 'supprimer_article') {
+        var s = parNum[String(m.num)]; if (!s) { ecarte(m, 'article ' + m.num + ' inconnu du bordereau'); continue; }
+        if (!texte(m.motif)) { ecarte(m, 'suppression sans motif'); continue; }
+        arts.splice(arts.indexOf(s), 1); delete parNum[String(m.num)];
+        r.articles_supprimes = (r.articles_supprimes || []).concat([Object.assign({}, s, { supprime: { par: par, le: le, motif: m.motif } })]);
+        journal(m, 'retiré du bordereau (conservé dans articles_supprimes)');
+      } else if (m.type === 'memoire') {
+        if (!texte(ch.texte)) { ecarte(m, 'texte du chapitre manquant'); continue; }
+        var chap = null; for (var x = 0; x < r.memoire.length; x++) if (String(r.memoire[x].num) === String(m.num)) chap = r.memoire[x];
+        if (!chap) { if (!texte(ch.titre)) { ecarte(m, 'chapitre ' + m.num + ' inconnu et sans titre : rien à créer'); continue; } chap = { num: texte(m.num) || String(r.memoire.length + 1), titre: texte(ch.titre), paragraphes: [] }; r.memoire.push(chap); }
+        else if (texte(ch.titre)) chap.titre = texte(ch.titre);
+        var para = { texte: texte(ch.texte), sources: [], saisi: { par: par, le: le } };
+        if (ch.mode === 'remplacer') chap.paragraphes = [para]; else (chap.paragraphes = chap.paragraphes || []).push(para);
+        journal(m, (ch.mode === 'remplacer' ? 'chapitre remplacé' : 'paragraphe ajouté') + ' (' + chap.titre + ')');
+      } else if (m.type === 'fait') {
+        if (!texte(m.cle) || !texte(ch.valeur)) { ecarte(m, 'clé ou valeur du fait manquante'); continue; }
+        var anc = r.faits[m.cle];
+        r.faits[m.cle] = { valeur: texte(ch.valeur), article: texte(ch.article) || (anc && anc.article) || null, sources: [], saisi: { par: par, le: le, motif: m.motif || '' }, ancien: anc ? anc.valeur : null };
+        journal(m, anc ? 'remplace « ' + anc.valeur + ' »' : 'fait ajouté');
+      }
+    }
+    return out;
+  }
+  /* Libellé d'une proposition pour l'écran (jamais un identifiant nu). */
+  function libelleModification(m) {
+    var ch = m.champs || {}, cles = Object.keys(ch).filter(function (k) { return ch[k] != null && String(ch[k]) !== ''; });
+    var quoi = { article: 'Article ' + (m.num || '?'), nouvel_article: 'Nouvel article' + (m.num ? ' ' + m.num : ''), supprimer_article: 'Retirer l\'article ' + (m.num || '?'), memoire: 'Mémoire, chapitre ' + (m.num || '?'), fait: 'Fait « ' + (m.cle || '?') + ' »' }[m.type] || ('Type inconnu : ' + m.type);
+    var det = cles.map(function (k) { return k + ' = ' + coupe(ch[k], 160); }).join(' ; ');
+    return quoi + (det ? ' — ' + det : '') + (m.motif ? ' (' + coupe(m.motif, 200) + ')' : '');
+  }
   /* Cherche un PA connu : catalogue = [{ designation, pa, origine, ref }]. Seuil de similarité 0,5. */
   function chercherPA(designation, catalogue, seuil) {
     seuil = seuil == null ? 0.5 : seuil;
@@ -1377,7 +1477,7 @@
     documentPresentation: documentPresentation, RISQUE_TYPES: RISQUE_TYPES, appliquerConformite: appliquerConformite, totalNotation: totalNotation, libelleEquivalent: libelleEquivalent, normaliserMarche: normaliserMarche, cleDoublonReference: cleDoublonReference, trouverDoublonReference: trouverDoublonReference, confirmationAutomatique: confirmationAutomatique, complementsDoublon: complementsDoublon, miseAJourDoublon: miseAJourDoublon, dateReference: dateReference, trierReferencesRecentes: trierReferencesRecentes,
     etatCertification: etatCertification, libelleCertification: libelleCertification, certificationsDe: certificationsDe, alertesCertifications: alertesCertifications, grouperCertifications: grouperCertifications, personnelActif: personnelActif, CATEGORIES_EFFECTIF: CATEGORIES_EFFECTIF, categorieEffectif: categorieEffectif, effectifParCategorie: effectifParCategorie,
     originePiece: originePiece, ligneDossier: ligneDossier, compteursDossier: compteursDossier,
-    lireBordereauFeuilles: lireBordereauFeuilles, choisirFeuilles: choisirFeuilles, tableurBordereau: tableurBordereau, chercherPA: chercherPA, prixVente: prixVente, categorieArticle: categorieArticle, MARGES_DEFAUT: MARGES_DEFAUT, COEF_PA_DEFAUT: COEF_PA_DEFAUT, CATEGORIES: CATEGORIES, totauxBordereau: totauxBordereau,
+    lireBordereauFeuilles: lireBordereauFeuilles, choisirFeuilles: choisirFeuilles, tableurBordereau: tableurBordereau, contexteDialogue: contexteDialogue, appliquerModifications: appliquerModifications, libelleModification: libelleModification, numerosCites: numerosCites, chercherPA: chercherPA, prixVente: prixVente, categorieArticle: categorieArticle, MARGES_DEFAUT: MARGES_DEFAUT, COEF_PA_DEFAUT: COEF_PA_DEFAUT, CATEGORIES: CATEGORIES, totauxBordereau: totauxBordereau,
     eligiblePreEtude: eligiblePreEtude, cleRefus: cleRefus, motifDejaEtudie: motifDejaEtudie, etudesAPurger: etudesAPurger, etudesAPurgerAuto: etudesAPurgerAuto,
     ETATS_ETUDE: ETATS_ETUDE, libelleEtatEtude: libelleEtatEtude, listeEtudes: listeEtudes, compteursEtudes: compteursEtudes,
     coutUsd: coutUsd, estimerCout: estimerCout, controlePlafonds: controlePlafonds

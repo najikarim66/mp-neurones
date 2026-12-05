@@ -67,6 +67,9 @@
     '.et-bord{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin-bottom:10px}' +
     '.et-bord div{background:#f5f7fa;border-radius:9px;padding:10px 12px}.et-bord .k{font-size:13px;color:#4a5672}.et-bord .v{font-weight:700;font-size:19px}' +
     '.et-bord .v.d{color:#1f6b45}.et-bord .v.r{color:#b3261e}' +
+    '.et-dlg{border-radius:9px;padding:10px 12px;margin:8px 0;max-width:92%}.et-dlg-u{background:var(--charte-fond);margin-left:auto}.et-dlg-ia{background:var(--charte-carte);border:1px solid var(--charte-bord)}' +
+    '.et-dlg-meta{font-size:12px;color:var(--charte-encre2);margin-bottom:4px}.et-dlg-prop{display:block;padding:4px 0;font-size:13px}.et-dlg-props{margin-top:8px;border-top:1px solid var(--charte-bord);padding-top:6px}' +
+    '.et-dlg-saisie{display:flex;gap:8px;align-items:flex-end;margin-top:10px}.et-dlg-saisie textarea{flex:1;min-height:60px;font:inherit;padding:8px;border:1px solid var(--charte-bord);border-radius:8px}' +
     '.et-cov{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-bottom:12px}' +
     '@media (max-width:600px){.et-cov{grid-template-columns:repeat(2,minmax(0,1fr))}}' +
     '.et-cov div{background:#f5f7fa;border-radius:9px;padding:9px 12px;display:flex;flex-direction:column}' +
@@ -118,7 +121,7 @@
     var hl = f.heure_limite || v.heure_limite;
     var j = joursAvant(dl, maintenant);
     var due = dl ? '<div class="et-due"><b>' + (j == null ? '' : (j > 0 ? 'J-' + j : (j === 0 ? "Aujourd'hui" : 'Échu'))) + '</b><span>Dépôt le ' + e(M.dateFR(dl)) + (hl ? ' à ' + e(hl) : ', heure non renseignée') + '</span></div>' : '<div class="et-due"><span>Date de dépôt non renseignée</span></div>';
-    var tabs = [['etude', 'Étude'], ['bordereau', 'Bordereau'], ['dossier', 'Dossier de réponse'], ['dce', 'Fichiers du DCE']];
+    var tabs = [['etude', 'Étude'], ['bordereau', 'Bordereau'], ['dossier', 'Dossier de réponse'], ['dce', 'Fichiers du DCE'], ['dialogue', 'Dialogue avec l\'IA']];
     return '<div class="et-ao"><div class="et-top"><div><div class="et-ref">AO n° ' + e(ref) + (v.type_procedure ? ' · ' + e(v.type_procedure) : '') + '</div>' +
       '<div class="et-h1">' + e(objet) + '</div><div class="et-moa">Maître d\'ouvrage : ' + e(moa) + ' · Estimation : ' + (est != null && est !== '' ? e(M.montantFR(M.nombre(est))) + ' DH' : 'non renseignée') + '</div></div>' + due + '</div>' +
       '<nav class="et-tabs" aria-label="Fiche AO">' + tabs.map(function (t) { return '<button data-onglet="' + t[0] + '"' + (onglet === t[0] ? ' aria-current="page"' : '') + '>' + t[1] + '</button>'; }).join('') +
@@ -333,6 +336,29 @@
       '<div class="et-tbl"><table><thead><tr><th>N°</th><th>Désignation</th><th>Unité</th><th>Quantité</th><th>PA HT</th><th>Origine du PA</th><th>Marge</th><th>PU vente HT</th><th>Source</th></tr></thead><tbody>' + rows + tot + '</tbody></table></div>' +
       '<p class="et-note">La marge se modifie article par article dans l\'Excel, où les formules restent vivantes.</p><div class="et-btns"><button class="et-btn pri" data-fichier="bordereau">Ouvrir le bordereau dans Excel</button></div></section>';
   }
+  /* Dialogue avec l'IA (DG 05/12/2026) : fil des échanges, propositions à cocher, zone de saisie. Rien ne s'écrit sans « Appliquer ». */
+  function ongletDialogue(d, etat) {
+    var et = d.courante;
+    if (!et || et.statut !== 'prete') return '<section class="et-card" data-section="dialogue"><h2>Dialogue avec l\'IA</h2><p class="et-note">Le dialogue s\'ouvre quand l\'étude est prête.</p></section>';
+    var D = etat.dialogue, msgs = (D && D.messages) || [], fil = '';
+    if (!D && !etat.dialogueErreur) fil = '<p class="et-note">Chargement du fil…</p>';
+    if (etat.dialogueErreur) fil = '<p class="et-info">Fil non chargé : ' + e(etat.dialogueErreur) + '</p>';
+    if (D && !msgs.length) fil = '<p class="et-note">Aucun échange pour l\'instant. Exemples : « Remplace la marque de l\'article 1.1.5.1 par Schneider et justifie », « Ajoute un paragraphe sur la maintenance au chapitre 8 », « Quels articles n\'ont pas de prix d\'achat ? ».</p>';
+    for (var i = 0; i < msgs.length; i++) {
+      var m = msgs[i];
+      if (m.role === 'utilisateur') { fil += '<div class="et-dlg et-dlg-u" data-dlg="utilisateur"><div class="et-dlg-meta">' + e(m.par || 'vous') + ' · ' + e(M.dateFR(String(m.le || '').slice(0, 10))) + ' ' + e(String(m.le || '').slice(11, 16)) + '</div><div>' + e(m.texte).replace(/\n/g, '<br>') + '</div></div>'; continue; }
+      if (m.etat === 'echec') { fil += '<div class="et-dlg et-dlg-ia" data-dlg="echec"><div class="et-dlg-meta">IA · échec</div><div class="et-info">' + e(m.motif || 'échec sans motif') + '</div></div>'; continue; }
+      var props = m.propositions || [], dejaAppl = (m.appliquees || []).length, lp = '';
+      for (var p = 0; p < props.length; p++) lp += '<label class="et-dlg-prop"><input type="checkbox" class="et-dlg-ck" data-i="' + p + '"' + (dejaAppl ? ' disabled' : ' checked') + '> ' + e(M.libelleModification(props[p])) + '</label>';
+      var bilan = dejaAppl ? '<p class="et-note">' + dejaAppl + ' modification(s) appliquée(s)' + ((m.ecartees || []).length ? ' ; écartées : ' + m.ecartees.map(function (x) { return e(x.motif); }).join(' ; ') : '') + '.</p>' : (props.length ? '<div class="et-btns"><button class="et-btn pri" data-appliquer="' + i + '">Appliquer les modifications cochées</button></div>' : '');
+      fil += '<div class="et-dlg et-dlg-ia" data-dlg="ia"><div class="et-dlg-meta">IA · ' + e(m.modele || '') + ' · ' + (m.cout_usd != null ? e(String(m.cout_usd.toFixed ? m.cout_usd.toFixed(3) : m.cout_usd)) + ' USD' : 'coût non relevé') + (m.coupe ? ' · <b>réponse coupée par la limite de sortie</b>' : '') + '</div><div>' + e(m.texte || '').replace(/\n/g, '<br>') + '</div>' + (props.length ? '<div class="et-dlg-props" data-props="' + props.length + '">' + lp + '</div>' : '') + bilan + '</div>';
+    }
+    var attente = etat.dialogueEnCours ? '<p class="et-note" data-dlg-attente="1">Réponse en cours (jusqu\'à 40 s)…</p>' : '';
+    return '<section class="et-card" data-section="dialogue"><h2>Dialogue avec l\'IA <small>sur cette étude : questions, modifications, ajouts</small></h2>' +
+      '<p class="et-note">L\'IA voit la fiche, les faits, les clauses, le bordereau (articles, marques, références, PA) et le mémoire de cette étude, pas le DCE entier. Elle propose ; rien ne change dans l\'étude avant « Appliquer ». Chaque modification appliquée est journalisée. Coût du fil : ' + (D ? e(String((D.cout_usd || 0).toFixed ? (D.cout_usd || 0).toFixed(2) : D.cout_usd)) : '0') + ' USD, compté dans le plafond de l\'étude.</p>' +
+      '<div class="et-dlg-fil">' + fil + attente + '</div>' +
+      '<div class="et-dlg-saisie"><textarea id="et-dlg-texte" rows="3" maxlength="4000" placeholder="Que faut-il modifier, ajouter ou vérifier ?"' + (etat.dialogueEnCours ? ' disabled' : '') + '></textarea><button class="et-btn pri" data-action="dialoguer"' + (etat.dialogueEnCours ? ' disabled' : '') + '>Envoyer</button></div></section>';
+  }
   function ongletDce(d) {
     var et = d.courante, fs = (et && et.dce && et.dce.fichiers) || [], ex = (et && et.dce && et.dce.ecartes) || [];
     if (!et || !et.dce) return '<section class="et-card"><h2>Fichiers du DCE</h2><p class="et-note">Le DCE n\'a pas encore été déplié par une étude.</p></section>';
@@ -358,6 +384,7 @@
     } else if (onglet === 'bordereau') corps = pret ? ongletBordereau(d, reg) : '';
     else if (onglet === 'dossier') corps = pret && et.type !== 'pre' ? tableDossier(d, reg, maintenant) : (pret ? '<section class="et-card"><p class="et-note">Pré-étude : le dossier de réponse se prépare avec l\'étude complète.</p></section>' : '');
     else if (onglet === 'dce') corps = ongletDce(d);
+    else if (onglet === 'dialogue') corps = ongletDialogue(d, etat);
     var html = cssTag() + '<div class="et-wrap" data-ecran="etude">' + enTete(d, onglet, maintenant) + barreEtat(d, maintenant) +
       (corps ? '<div class="et-grid"><div class="et-col">' + corps + '</div>' + panneauSource(d, reg, etat.sel) + '</div>' : '') + '</div>';
     return { html: html, reg: reg };
@@ -661,7 +688,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
     if (E.erreur) { el.innerHTML = '<div class="info-box info-amber">Étude illisible : ' + window.esc(E.erreur) + '</div>'; return; }
     if (!E.data) { el.innerHTML = '<div style="padding:20px;font-size:14px">Chargement de l\'étude…</div>'; return; }
     try {
-      var out = U.htmlEtude(E.data, { onglet: E.onglet, sel: E.sel });
+      var out = U.htmlEtude(E.data, { onglet: E.onglet, sel: E.sel, dialogue: E.dialogue, dialogueErreur: E.dialogueErreur, dialogueEnCours: E.dialogueEnCours });
       E.reg = out.reg; el.innerHTML = out.html;
     } catch (x) {
       el.innerHTML = '<div class="info-box info-amber">Écran Étude : affichage impossible (' + window.esc(x.message) + ').</div>';
@@ -683,6 +710,27 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
     api('/api/etude-lancer', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ veilleId: E.veilleId, type: type }) })
       .then(function () { msg('Étude lancée : quelques minutes.', true); charger(); })
       .catch(function (x) { msg('Lancement impossible : ' + x.message); charger(); });
+  }
+  function urlDialogue() { var c = E.data && E.data.courante; return '/api/etude-dialogue?etudeId=' + encodeURIComponent(c.id) + '&veilleId=' + encodeURIComponent(E.veilleId); }
+  function chargerDialogue() {
+    var c = E.data && E.data.courante; if (!c || c.statut !== 'prete') return;
+    api(urlDialogue()).then(function (r) { E.dialogue = r.dialogue; E.dialogueErreur = null; dessiner(); }).catch(function (x) { E.dialogueErreur = x.message; dessiner(); });
+  }
+  function dialoguer() {
+    var c = E.data && E.data.courante, ta = document.getElementById('et-dlg-texte'); if (!c || !ta) return;
+    var texte = ta.value.replace(/^\s+|\s+$/g, ''); if (!texte) { msg('Écrire un message'); return; }
+    E.dialogueEnCours = true; dessiner();
+    api(urlDialogue(), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ etudeId: c.id, veilleId: E.veilleId, message: texte }) })
+      .then(function (r) { E.dialogue = r.dialogue; E.dialogueEnCours = false; dessiner(); })
+      .catch(function (x) { E.dialogueEnCours = false; msg('Envoi impossible : ' + x.message); chargerDialogue(); });
+  }
+  function appliquerDialogue(index) {
+    var c = E.data && E.data.courante; if (!c) return;
+    var choix = []; document.querySelectorAll('.et-dlg-ck').forEach(function (k) { if (k.checked && k.closest('.et-dlg') && k.closest('.et-dlg').querySelector('[data-appliquer="' + index + '"]')) choix.push(+k.getAttribute('data-i')); });
+    if (!choix.length) { msg('Cocher au moins une modification'); return; }
+    api(urlDialogue(), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ etudeId: c.id, veilleId: E.veilleId, action: 'appliquer', index: index, choix: choix }) })
+      .then(function (r) { E.dialogue = r.dialogue; msg(r.appliquees.length + ' modification(s) appliquée(s)' + (r.ecartees.length ? ', ' + r.ecartees.length + ' écartée(s)' : ''), true); charger(); })
+      .catch(function (x) { msg('Application impossible : ' + x.message); chargerDialogue(); });
   }
   function completer() {
     var c = E.data && E.data.courante; if (!c) return;
@@ -1005,7 +1053,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
     if (t.hasAttribute('data-ouvrir')) { window.etudeOuvrir(t.getAttribute('data-ouvrir')); return; }
     if (t.hasAttribute('data-veille')) { window.etudeOuvrir(t.getAttribute('data-veille')); return; }
     if (t.hasAttribute('data-src')) { E.sel = +t.getAttribute('data-src'); dessiner(); var a = document.querySelector('[data-panneau-source]'); if (a && a.scrollIntoView && window.innerWidth < 980) a.scrollIntoView({ behavior: 'smooth' }); return; }
-    if (t.hasAttribute('data-onglet')) { E.onglet = t.getAttribute('data-onglet'); E.sel = null; dessiner(); return; }
+    if (t.hasAttribute('data-onglet')) { E.onglet = t.getAttribute('data-onglet'); E.sel = null; dessiner(); if (E.onglet === 'dialogue' && !E.dialogue) chargerDialogue(); return; }
+    if (t.hasAttribute('data-appliquer')) { appliquerDialogue(+t.getAttribute('data-appliquer')); return; }
     if (t.hasAttribute('data-fichier')) { telecharger(t.getAttribute('data-fichier')); return; }
     if (t.hasAttribute('data-valider')) { valider(t.getAttribute('data-valider')); return; }
     if (t.hasAttribute('data-coffre')) { K.filtre = t.getAttribute('data-coffre'); window.nav('coffre'); msg('Déposer la nouvelle pièce ici : elle remplacera l\'ancienne dans le dossier.'); return; }
@@ -1038,6 +1087,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
     var act = t.getAttribute('data-action');
     if (act === 'lancer') lancer();
     else if (act === 'completer') completer();
+    else if (act === 'dialoguer') dialoguer();
     else if (act === 'copier-questions') copierQuestions();
     else if (act === 'fiche') { var f = E.data && E.data.fiche; if (f && window.editAO) { var ok = (window.S.aos || []).some(function (x) { return x.id === f.id; }); if (ok) window.editAO(f.id); else msg('Fiche AO non chargée : rafraîchir'); } }
   });

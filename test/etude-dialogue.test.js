@@ -1,0 +1,144 @@
+/* =========================================================================
+ * GATE — Dialogue avec l'IA sur une étude prête (DG 05/12/2026 : « interagir avec Claude comme je le faisais dans le chat
+ * pour modifier ou ajouter quelque chose »).
+ *
+ * Exécute la logique pure (etude-calc.js) ET la route réelle (routes.js → etudeDialogue) avec une base factice et un appel
+ * à l'API remplacé (dialogue.DEPS.appeler) : aucun réseau.
+ *  - le contexte envoyé est bâti en code : fiche, faits, clauses, sections du kit, UNE ligne par article, détail complet des
+ *    seuls articles cités dans le message, mémoire ; jamais le DCE ;
+ *  - l'IA PROPOSE (outil proposer_modifications) ; rien ne s'écrit avant « appliquer » ; chaque modification appliquée est
+ *    journalisée (par, le, motif), chaque écartée porte son motif ; un PA saisi prime (source « dg ») ;
+ *  - plafonds : un tour refusé au-dessus du plafond ne part pas ; le coût du tour s'ajoute à l'étude ;
+ *  - un appel qui échoue (délai 40 s) laisse un message d'échec VISIBLE avec son motif, jamais une exception ;
+ *  - étude non prête : refus nommé.
+ * Lancer : node test/etude-dialogue.test.js (dépendances de l'API : cd api && npm ci)
+ * ========================================================================= */
+'use strict';
+var fails = [], count = 0;
+function check(name, cond, detail) { count++; if (cond) console.log('  OK   ' + name); else { console.log('  FAIL ' + name + (detail ? '  -> ' + detail : '')); fails.push(name); } }
+function fin() { console.log('\n---------------------------------------------------------------'); if (fails.length) { console.log('ROUGE : ' + fails.length + ' / ' + count + ' echecs -> ' + fails.join(' | ')); process.exit(1); } console.log('VERT : ' + count + ' / ' + count + ' assertions OK'); process.exit(0); }
+
+var M, R, DLG, CL;
+try { M = require('../public/etude-calc.js'); R = require('../api/etude/routes.js'); DLG = require('../api/etude/dialogue.js'); CL = require('../api/etude/claude.js'); }
+catch (e) { check('modules présents (etude-calc, routes, dialogue, claude)', false, e.message); fin(); }
+
+function clone(o) { return JSON.parse(JSON.stringify(o)); }
+function etudeFixture() {
+  return {
+    id: 'etude_v1', veilleId: 'veille_1', type_doc: 'etude', type: 'complete', version: 1, statut: 'prete', ref: '40/SKAD/2026', objet: 'Gare routière de Kénitra — lot électricité', moa: 'SDL Kénitra', type_ao: 'travaux',
+    cout_usd: 11.42, soumise_le: '2026-12-05T14:21:34.448Z', cree_le: '2026-12-05T14:00:00.000Z', journal: [],
+    resultat: {
+      faits: { estimation: { valeur: '23 173 304,40 DH', article: 'Avis' }, delai_execution: { valeur: '12 mois', article: 'CPS art. 9' } },
+      clauses: [{ cle: 'penalites', valeur: '1/1000 par jour', article: 'CPS art. 42' }],
+      jalons: [{ libelle: 'Mémoire d\'exécution', echeance: '7 jours après l\'OS' }], notation: [], eviction: [], marques: [], exigences: [], assomptions: [], risques: [], seuil: null,
+      conformite: [
+        { num: '1.1.5.1', exigence: 'TGBT normal, forme 2b, IP31, jeu de barres 2 500 A', marque: 'Schneider Electric', reference: 'Prisma P 2 500 A', pa_estime: 180000, base_pa: 'tarif distributeur Maroc', justification: 'forme 2b : Prisma P forme 2b ; IP31 : enveloppe IP31', article: 'CPS art. 12' },
+        { num: '1.1.5.2', exigence: 'TGBT secouru', marque: 'Schneider Electric', reference: 'Prisma P 1 600 A', pa_estime: 120000, base_pa: 'tarif distributeur Maroc', justification: 'idem', article: 'CPS art. 12' }
+      ],
+      memoire: [{ num: '1', titre: 'Présentation de l\'entreprise', paragraphes: [{ texte: 'Neurones présente son offre.', sources: [] }] }, { num: '8', titre: 'Plan d\'assurance qualité', paragraphes: [{ texte: 'Le PAQ couvre les contrôles.', sources: [] }] }],
+      bordereau: { origine: 'tableur', articles: [
+        { num: '1.1.5.1', designation: 'Tableau Général Basse Tension Normal (TGBT.N)', unite: 'u', quantite: 1, section: 'TGBT', marque: 'Schneider Electric', reference: 'Prisma P 2 500 A', pa: 180000, pa_source: 'ia', pa_origine: 'estimation IA ± 25 % (tarif distributeur Maroc) — à remplacer par un devis', justification: 'forme 2b : Prisma P forme 2b ; IP31 : enveloppe IP31', categorie: 'passive', marge: 0.15, coef_pa: 0.75, sources: [] },
+        { num: '1.1.5.2', designation: 'Tableau Général Basse Tension Secouru (TGBT.N/S)', unite: 'u', quantite: 1, section: 'TGBT', marque: 'Schneider Electric', reference: 'Prisma P 1 600 A', pa: 120000, pa_source: 'ia', pa_origine: 'estimation IA', justification: 'idem', categorie: 'passive', marge: 0.15, coef_pa: 0.75, sources: [] },
+        { num: '1.2.2.1.6', designation: 'Réseau de conduit', unite: 'ens', quantite: 1, section: 'VDI', marque: 'INES', reference: 'Conduits ICTA', pa: null, pa_source: null, pa_origine: 'IA sans estimation : ABSENT — linéaire non fourni', justification: null, categorie: 'passive', marge: 0.15, coef_pa: 0.75, sources: [] }
+      ] }
+    }
+  };
+}
+
+console.log('\n=== Contexte envoyé au modèle : bâti en code, borné, articles cités détaillés ===');
+var E = etudeFixture();
+var ctx = M.contexteDialogue(E, { totaux: { ht: 300000, tva: 60000, ttc: 360000, estimation: 23173304.4, ecart: -98.4, sans_pa: 1 } }, 'Le PA de l\'article 1.1.5.1 me semble haut, et que vaut la 1.2.2.1.6 ?');
+check('fiche, totaux, faits, clauses, jalons présents', /AO n° 40\/SKAD\/2026/.test(ctx.texte) && /HT 300[\s  ]000,00 DH/.test(ctx.texte) && /delai_execution : 12 mois \[CPS art\. 9\]/.test(ctx.texte) && /penalites : 1\/1000 par jour/.test(ctx.texte) && /JALONS :\n- Mémoire d'exécution : 7 jours après l'OS/.test(ctx.texte), ctx.texte.slice(0, 400));
+check('une ligne par article : n° | désignation | unité | qté | marque | référence | PA (source) | catégorie | section ; 3 articles annoncés', ctx.articles === 3 && /BORDEREAU \(3 articles, origine tableur\)/.test(ctx.texte) && /1\.1\.5\.2 \| Tableau Général Basse Tension Secouru \(TGBT\.N\/S\) \| u \| 1 \| Schneider Electric \| Prisma P 1 600 A \| 120000 \(ia\) \| passive \| TGBT/.test(ctx.texte), ctx.texte.split('\n').filter(function (l) { return /^1\.1\.5\.2/.test(l); })[0]);
+check('les 2 articles cités dans le message portent leur détail (exigence du CPS, justification, base du PA) ; le troisième non', ctx.detailles === 2 && /exigence du CPS : TGBT normal, forme 2b/.test(ctx.texte) && /base du PA : IA sans estimation : ABSENT — linéaire non fourni/.test(ctx.texte) && (ctx.texte.match(/exigence du CPS/g) || []).length === 2, String(ctx.detailles));
+check('article sans PA écrit « à consulter », article sans marque « à compléter » ; mémoire résumé par chapitre', /\| à consulter \|/.test(ctx.texte) && /chapitre 8 « Plan d'assurance qualité » : Le PAQ couvre les contrôles\./.test(ctx.texte));
+check('numéros cités : décimaux et simples, rien d\'autre', Object.keys(M.numerosCites('articles 1.1.5.1, 12 et D3 ; pas le mot TGBT')).sort().join(',') === '1.1.5.1,12,D3', JSON.stringify(Object.keys(M.numerosCites('articles 1.1.5.1, 12 et D3 ; pas le mot TGBT'))));
+var gros = etudeFixture(); for (var i = 0; i < 400; i++) gros.resultat.bordereau.articles.push({ num: 'X' + i, designation: 'Article très long '.repeat(20), unite: 'u', quantite: 1, marque: 'M', reference: 'R'.repeat(400), pa: 1, pa_source: 'ia', categorie: 'passive' });
+var cg = M.contexteDialogue(gros, null, 'bonjour');
+check('403 articles : désignation coupée à 90, référence à 100 caractères → contexte sous 120 000 caractères (≈ 70 000 jetons), rien de muet : compte annoncé', cg.caracteres < 120000 && /BORDEREAU \(403 articles/.test(cg.texte), String(cg.caracteres));
+
+console.log('\n=== Application des modifications cochées : journal, écarts motivés, PA saisi prime ===');
+var r = etudeFixture().resultat;
+var res = M.appliquerModifications(r, [
+  { type: 'article', num: '1.1.5.1', champs: { pa: 150000, marque: 'Schneider Electric', reference: 'Prisma P 2 500 A forme 2b IP31' }, motif: 'devis distributeur du 03/12' },
+  { type: 'article', num: '9.9.9', champs: { marque: 'X' }, motif: 'test' },
+  { type: 'article', num: '1.1.5.2', champs: { pa: 'abc' }, motif: 'test' },
+  { type: 'article', num: '1.1.5.2', champs: {}, motif: 'rien' },
+  { type: 'nouvel_article', champs: { designation: 'Formation des exploitants (3 jours)', unite: 'ens', quantite: 1, section: 'SERVICES', pa: 9000 }, motif: 'exigé par le CPS art. 50' },
+  { type: 'supprimer_article', num: '1.2.2.1.6', motif: 'hors lot : conduits dans le lot gros œuvre' },
+  { type: 'supprimer_article', num: '1.1.5.2' },
+  { type: 'memoire', num: '8', champs: { texte: 'Les contrôles sont tracés dans un registre.', mode: 'ajouter' }, motif: 'demande DG' },
+  { type: 'memoire', num: '10', champs: { titre: 'Maintenance', texte: 'Contrat de maintenance de 2 ans.' }, motif: 'demande DG' },
+  { type: 'memoire', num: '11', champs: { texte: 'sans titre' }, motif: 'x' },
+  { type: 'fait', cle: 'delai_execution', champs: { valeur: '10 mois', article: 'CPS art. 9 (rectificatif)' }, motif: 'rectificatif n° 1' },
+  { type: 'inconnu', motif: 'x' }
+], 'dg@neurones.ma', '2026-12-05T16:00:00.000Z');
+var a1 = r.bordereau.articles.filter(function (x) { return x.num === '1.1.5.1'; })[0], c1 = r.conformite.filter(function (x) { return x.num === '1.1.5.1'; })[0];
+check('article 1.1.5.1 : PA 150 000 source « dg », origine nomme l\'auteur, la date et le motif ; référence mise à jour ; ligne de conformité synchronisée', a1.pa === 150000 && a1.pa_source === 'dg' && /saisi dans le dialogue par dg@neurones\.ma le 05\/12\/2026 — devis distributeur du 03\/12/.test(a1.pa_origine) && a1.reference === 'Prisma P 2 500 A forme 2b IP31' && c1.pa_estime === 150000 && c1.reference === a1.reference, JSON.stringify([a1.pa, a1.pa_source, a1.pa_origine]));
+check('7 appliquées, 5 écartées avec motif (article inconnu, PA non numérique, aucun champ, suppression sans motif, chapitre inconnu sans titre, type inconnu → 6 ?)', res.appliquees.length === 6 && res.ecartees.length === 6, res.appliquees.length + ' / ' + res.ecartees.length + ' : ' + res.ecartees.map(function (x) { return x.motif; }).join(' | '));
+check('motifs des écartées nommés', res.ecartees.map(function (x) { return x.motif; }).join(' | ') === 'article 9.9.9 inconnu du bordereau | PA « abc » n\'est pas un nombre | aucun champ modifiable renseigné | suppression sans motif | chapitre 11 inconnu et sans titre : rien à créer | type inconnu : inconnu', res.ecartees.map(function (x) { return x.motif; }).join(' | '));
+var neuf = r.bordereau.articles.filter(function (x) { return x.ajoute; })[0];
+check('nouvel article : numéro D1, catégorie service (formation), marge service 0,15 héritée du bordereau ou défaut, PA « dg », trace d\'ajout', neuf && neuf.num === 'D1' && neuf.categorie === 'service' && neuf.pa === 9000 && neuf.pa_source === 'dg' && neuf.ajoute.par === 'dg@neurones.ma' && neuf.sources.length === 0, JSON.stringify(neuf && { num: neuf.num, cat: neuf.categorie, pa: neuf.pa }));
+check('article 1.2.2.1.6 retiré du bordereau et conservé dans articles_supprimes avec le motif ; 1.1.5.2 toujours là (suppression sans motif écartée)', !r.bordereau.articles.some(function (x) { return x.num === '1.2.2.1.6'; }) && r.articles_supprimes.length === 1 && r.articles_supprimes[0].supprime.motif === 'hors lot : conduits dans le lot gros œuvre' && r.bordereau.articles.some(function (x) { return x.num === '1.1.5.2'; }));
+var ch8 = r.memoire.filter(function (x) { return x.num === '8'; })[0], ch10 = r.memoire.filter(function (x) { return x.num === '10'; })[0];
+check('mémoire : paragraphe ajouté au chapitre 8 (2 paragraphes, le second sans source, saisi par le DG) ; chapitre 10 « Maintenance » créé', ch8.paragraphes.length === 2 && ch8.paragraphes[1].saisi.par === 'dg@neurones.ma' && ch10 && ch10.titre === 'Maintenance' && ch10.paragraphes[0].texte === 'Contrat de maintenance de 2 ans.');
+check('fait delai_execution remplacé : 10 mois, ancien « 12 mois » conservé, article du rectificatif', r.faits.delai_execution.valeur === '10 mois' && r.faits.delai_execution.ancien === '12 mois' && r.faits.delai_execution.article === 'CPS art. 9 (rectificatif)');
+check('journal resultat.modifications : 6 entrées, chacune avec par, le, type, motif, origine dialogue', r.modifications.length === 6 && r.modifications.every(function (j) { return j.par === 'dg@neurones.ma' && j.le && j.type && j.origine === 'dialogue'; }));
+check('libellé d\'une proposition pour l\'écran : jamais un identifiant nu', M.libelleModification({ type: 'article', num: '1.1.5.1', champs: { pa: 150000 }, motif: 'devis' }) === 'Article 1.1.5.1 — pa = 150000 (devis)' && /^Nouvel article — designation = Formation/.test(M.libelleModification({ type: 'nouvel_article', champs: { designation: 'Formation' }, motif: '' })), M.libelleModification({ type: 'article', num: '1.1.5.1', champs: { pa: 150000 }, motif: 'devis' }));
+
+console.log('\n=== Requête d\'un tour : historique fusionné, contexte dans le dernier message, outil déclaré ===');
+var rq = DLG.requeteTour({ modele: 'claude-sonnet-5-5', contexte: 'CTX', historique: [{ role: 'utilisateur', texte: 'Q1' }, { role: 'ia', texte: 'R1' }, { role: 'ia', etat: 'echec', motif: 'délai' }, { role: 'utilisateur', texte: 'Q2' }], message: 'Q3' });
+check('messages : user Q1, assistant R1, user Q2+Q3 (échec ignoré, rôles alternés), contexte balisé dans le dernier message', rq.messages.length === 3 && rq.messages[0].content === 'Q1' && rq.messages[1].role === 'assistant' && rq.messages[2].role === 'user' && /^Q2\n\n<contexte_etude>\nCTX\n<\/contexte_etude>/.test(rq.messages[2].content) && /Message de l'utilisateur :\nQ3$/.test(rq.messages[2].content), JSON.stringify(rq.messages.map(function (m) { return m.role; })));
+check('outil proposer_modifications déclaré, sortie 4 000 jetons, modèle Sonnet 5.5 par défaut', rq.tools[0].name === 'proposer_modifications' && rq.max_tokens === 4000 && DLG.MODELE_DIALOGUE_DEFAUT === 'claude-sonnet-5-5' && rq.model === 'claude-sonnet-5-5');
+var lu = DLG.lireReponse({ stop_reason: 'end_turn', usage: { input_tokens: 50000, output_tokens: 800 }, content: [{ type: 'text', text: 'Je propose de baisser le PA.' }, { type: 'tool_use', name: 'proposer_modifications', input: { resume: 'PA ajusté', modifications: [{ type: 'article', num: '1.1.5.1', champs: { pa: 150000 }, motif: 'estimation ± 25 %' }] } }] }, 'claude-sonnet-5-5');
+check('réponse lue : texte, 1 proposition typée, coût hors lot = 50 000 × 2 + 800 × 10 par million = 0,108 USD', lu.texte === 'Je propose de baisser le PA.' && lu.propositions.length === 1 && lu.propositions[0].num === '1.1.5.1' && lu.propositions[0].resume === 'PA ajusté' && Math.abs(lu.cout_usd - 0.108) < 1e-6, String(lu.cout_usd));
+
+console.log('\n=== Route réelle : tour, plafond, échec visible, application, étude non prête ===');
+function fauxDb(docs, conso) {
+  var store = {}; docs.forEach(function (d) { store[d.id] = clone(d); });
+  return { store: store, container: function () { return {
+    item: function (id) { return { read: function () { return Promise.resolve({ resource: store[id] ? clone(store[id]) : null }); } }; },
+    items: { upsert: function (d) { store[d.id] = clone(d); return Promise.resolve({ resource: d }); }, query: function (q) { return { fetchAll: function () { if (/SUM\(c\.cout_usd\)/.test(q.query || q)) return Promise.resolve({ resources: [conso] }); return Promise.resolve({ resources: [] }); } }; } }
+  }; }, client: { database: function () { return { container: function () { return { items: { query: function () { return { fetchAll: function () { return Promise.reject(new Error('ERP fixture')); } }; } } }; } }; } } };
+}
+function appeler(db, method, q, body) {
+  var context = { res: null, log: { error: function () {}, info: function () {}, warn: function () {} } };
+  return R('etudeDialogue', context, { method: method, body: body || {}, query: q || {}, headers: {} }, { getDb: function () { return db; }, getAuthenticatedUser: function () { return { userDetails: 'dg@neurones.ma' }; }, getRoleFromDb: function () { return Promise.resolve('dg'); } }).then(function () { return context.res; });
+}
+process.env[CL.NOM_CLE] = process.env[CL.NOM_CLE] || 'cle-fixture-jamais-envoyee';
+var appels = [];
+DLG.DEPS.appeler = function (client, requete) {
+  appels.push(requete);
+  if (/ECHEC/.test(requete.messages[requete.messages.length - 1].content)) { var e = new Error('Request was aborted.'); e.name = 'APIUserAbortError'; return Promise.reject(e); }
+  return Promise.resolve({ stop_reason: 'end_turn', usage: { input_tokens: 40000, output_tokens: 600 }, content: [{ type: 'text', text: 'Je propose un PA de 150 000 DH (estimation ± 25 %) et un chapitre Maintenance.' }, { type: 'tool_use', name: 'proposer_modifications', input: { resume: 'PA et mémoire', modifications: [{ type: 'article', num: '1.1.5.1', champs: { pa: 150000 }, motif: 'estimation ± 25 %, tarif distributeur' }, { type: 'memoire', num: '10', champs: { titre: 'Maintenance', texte: 'Contrat de 2 ans.' }, motif: 'demande' }, { type: 'article', num: '9.9.9', champs: { marque: 'X' }, motif: 'erreur volontaire' }] } }] });
+};
+var db = fauxDb([etudeFixture()], 11.42);
+appeler(db, 'GET', { etudeId: 'etude_v1', veilleId: 'veille_1' }).then(function (res) {
+  check('GET : fil vide, modèle annoncé', res.status === 200 && res.body.dialogue.messages.length === 0 && res.body.modele === 'claude-sonnet-5-5', JSON.stringify(res.body).slice(0, 200));
+  return appeler(db, 'POST', {}, { etudeId: 'etude_v1', veilleId: 'veille_1', message: 'Baisse le PA du TGBT 1.1.5.1 et ajoute un chapitre maintenance.' });
+}).then(function (res) {
+  var d = res.body.dialogue, ia = d.messages[1];
+  check('tour : 2 messages (utilisateur, IA), 3 propositions, coût 0,086 USD relevé, contexte annoncé (3 articles, 1 détaillé)', res.status === 200 && d.messages.length === 2 && ia.role === 'ia' && ia.propositions.length === 3 && Math.abs(ia.cout_usd - 0.086) < 1e-6 && ia.contexte.articles === 3 && ia.contexte.detailles === 1, JSON.stringify(ia && { n: d.messages.length, p: ia.propositions && ia.propositions.length, c: ia.cout_usd, ctx: ia.contexte }));
+  check('le contexte envoyé contient le bordereau et JAMAIS un document du DCE ; le DCE n\'est pas lu', appels.length === 1 && /BORDEREAU \(3 articles/.test(appels[0].messages[0].content) && !/<document|=== Page/.test(appels[0].messages[0].content));
+  check('coût du tour ajouté à l\'étude (11,42 → 11,506) et au fil ; rien d\'écrit dans le résultat avant « appliquer »', Math.abs(db.store.etude_v1.cout_usd - 11.506) < 1e-6 && db.store.etude_v1.cout_dialogue_usd === 0.086 && Math.abs(db.store['dialogue_etude_v1'].cout_usd - 0.086) < 1e-6 && db.store.etude_v1.resultat.bordereau.articles[0].pa === 180000, String(db.store.etude_v1.cout_usd));
+  return appeler(db, 'POST', {}, { etudeId: 'etude_v1', veilleId: 'veille_1', action: 'appliquer', index: 1, choix: [0, 2] });
+}).then(function (res) {
+  var et = db.store.etude_v1, ia = res.body.dialogue.messages[1];
+  check('appliquer [0, 2] : PA 150 000 posé (source dg), proposition 2 (article inconnu) écartée avec motif, chapitre non créé (non coché), journal de l\'étude', res.status === 200 && res.body.appliquees.length === 1 && res.body.ecartees.length === 1 && et.resultat.bordereau.articles[0].pa === 150000 && et.resultat.bordereau.articles[0].pa_source === 'dg' && et.resultat.memoire.length === 2 && et.resultat.modifications.length === 1 && /1 modification\(s\) appliquée\(s\) par dg@neurones\.ma depuis le dialogue, 1 écartée\(s\)/.test(et.journal[et.journal.length - 1].libelle) && ia.appliquees.length === 1 && ia.ecartees.length === 1, JSON.stringify(res.body.ecartees));
+  return appeler(db, 'POST', {}, { etudeId: 'etude_v1', veilleId: 'veille_1', message: 'ECHEC volontaire' });
+}).then(function (res) {
+  var d = res.body.dialogue, last = d.messages[d.messages.length - 1];
+  check('appel coupé (délai) : message d\'échec VISIBLE avec motif « Pas de réponse en 40 s », aucun coût, aucune exception', res.status === 200 && last.role === 'ia' && last.etat === 'echec' && /Pas de réponse en 40 s/.test(last.motif) && last.cout_usd === 0, JSON.stringify(last));
+  var dbPlafond = fauxDb([etudeFixture()], 39.99);
+  return appeler(dbPlafond, 'POST', {}, { etudeId: 'etude_v1', veilleId: 'veille_1', message: 'bonjour' }).then(function (r2) {
+    check('plafond du mois atteint : tour refusé AVANT envoi (409, motif nommé), aucun appel', r2.status === 409 && /plafond du mois/.test(r2.body.error) && appels.length === 2, JSON.stringify(r2.body));
+    var enCours = etudeFixture(); enCours.statut = 'analyse_en_cours';
+    return appeler(fauxDb([enCours], 0), 'POST', {}, { etudeId: 'etude_v1', veilleId: 'veille_1', message: 'bonjour' });
+  });
+}).then(function (res) {
+  check('étude non prête : 409 nommant le statut', res.status === 409 && /n'est pas prête \(analyse_en_cours\)/.test(res.body.error), JSON.stringify(res.body));
+  return appeler(db, 'POST', {}, { etudeId: 'etude_v1', veilleId: 'veille_1', action: 'appliquer', index: 1, choix: [] });
+}).then(function (res) {
+  check('appliquer sans coche : 400', res.status === 400);
+  fin();
+}).catch(function (e) { check('chemin de la route exécuté', false, e.stack); fin(); });

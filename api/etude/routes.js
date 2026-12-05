@@ -25,6 +25,7 @@
 "use strict";
 const { BlobServiceClient, BlobSASPermissions } = require("@azure/storage-blob");
 const MPEtude = require("../etude-calc.js");
+const DLG = require("./dialogue.js");
 const DCE = require("./dce.js");
 const CL = require("./claude.js");
 const SO = require("./sorties.js");
@@ -938,6 +939,58 @@ module.exports = async function routesEtude(fn, context, req, outils) {
       await C.items.upsert(e);
       if (!ok) { json(409, { error: "Non envoyé : " + e.conformite.refus }); return true; }
       json(200, { etude: rendu(e) });
+      return true;
+    }
+    /* Dialogue avec l'IA sur une étude prête (DG 05/12/2026). GET : fil ; POST { message } : un tour (appel synchrone, 40 s) ;
+     * POST { action: "appliquer", index, choix } : applique les propositions cochées, journalisées dans resultat.modifications. */
+    if (fn === "etudeDialogue") {
+      const q = Object.assign({}, req.query || {}, req.body || {});
+      const C = db.container(C_ETUDES);
+      const e = (await C.item(q.etudeId, q.veilleId).read()).resource;
+      if (!e) { json(404, { error: "Étude introuvable" }); return true; }
+      const idD = "dialogue_" + e.id;
+      let d = null; try { d = (await C.item(idD, e.veilleId).read()).resource; } catch (x) { d = null; }
+      d = d || { id: idD, veilleId: e.veilleId, type_doc: "dialogue", etudeId: e.id, messages: [], cout_usd: 0, cree_le: maintenantISO() };
+      if ((req.method || "GET").toUpperCase() === "GET") { json(200, { dialogue: rendu(d), modele: (await lireParams(db)).modele_dialogue || DLG.MODELE_DIALOGUE_DEFAUT }); return true; }
+      if (e.statut !== "prete") { json(409, { error: "L'étude n'est pas prête (" + e.statut + ") : le dialogue s'ouvre sur une étude prête." }); return true; }
+      const le = maintenantISO();
+      if (q.action === "appliquer") {
+        const msg = (d.messages || [])[q.index];
+        if (!msg || msg.role !== "ia" || !(msg.propositions || []).length) { json(400, { error: "Aucune proposition à cet index" }); return true; }
+        const choix = Array.isArray(q.choix) ? q.choix.map(Number) : [];
+        const retenues = msg.propositions.filter((p, i) => choix.indexOf(i) >= 0);
+        if (!retenues.length) { json(400, { error: "Aucune modification cochée" }); return true; }
+        const res = MPEtude.appliquerModifications(e.resultat, retenues, par, le);
+        msg.appliquees = (msg.appliquees || []).concat(res.appliquees.map((a) => ({ le, par, type: a.type, num: a.num, cle: a.cle, detail: a.detail })));
+        msg.ecartees = (msg.ecartees || []).concat(res.ecartees);
+        e.maj_le = le; e.journal = (e.journal || []).concat([{ le, statut: e.statut, libelle: res.appliquees.length + " modification(s) appliquée(s) par " + par + " depuis le dialogue" + (res.ecartees.length ? ", " + res.ecartees.length + " écartée(s)" : "") }]).slice(-40);
+        await C.items.upsert(e); await C.items.upsert(d);
+        json(200, { dialogue: rendu(d), appliquees: res.appliquees, ecartees: res.ecartees });
+        return true;
+      }
+      const message = String(q.message || "").replace(/^\s+|\s+$/g, "").slice(0, 4000);
+      if (!message) { json(400, { error: "Message vide" }); return true; }
+      if (!CL.client()) { json(503, { error: "Clé de l'étude d'AO non configurée côté API (" + CL.NOM_CLE + ")." }); return true; }
+      const params = await lireParams(db), modele = params.modele_dialogue || DLG.MODELE_DIALOGUE_DEFAUT;
+      const extras = { totaux: (await contextePieces(db, e)).totaux };
+      const ctxTexte = MPEtude.contexteDialogue(e, extras, message);
+      const est = MPEtude.estimerCout(ctxTexte.caracteres + message.length + (d.messages || []).slice(-DLG.TOURS_HISTORIQUE * 2).reduce((n, m) => n + (m.texte || "").length, 0), DLG.SORTIE_DIALOGUE, modele, false);
+      const pl = MPEtude.controlePlafonds(est + (e.cout_usd || 0), await consoMois(db, moisCourant()) - (e.cout_usd || 0), params);
+      if (!pl.ok) { json(409, { error: "Tour non envoyé : " + pl.motif }); return true; }
+      d.messages.push({ role: "utilisateur", texte: message, par, le });
+      let rep;
+      try {
+        const t = await DLG.tourDialogue(CL.client(), { modele, contexte: ctxTexte.texte, historique: d.messages.slice(0, -1), message });
+        rep = { role: "ia", texte: t.texte, propositions: t.propositions, modele: t.modele, cout_usd: t.cout_usd, usage: t.usage, arret: t.arret, contexte: { caracteres: ctxTexte.caracteres, articles: ctxTexte.articles, detailles: ctxTexte.detailles }, le: maintenantISO() };
+        if (t.arret === "max_tokens") rep.coupe = true;
+      } catch (x) {
+        const delai = /abort|timeout|timed out/i.test(String(x && (x.name + " " + x.message)));
+        rep = { role: "ia", etat: "echec", texte: null, motif: delai ? "Pas de réponse en 40 s (limite de l'API MP) : poser une question plus courte ou viser moins d'articles" : "Appel impossible : " + (x && x.message), modele, cout_usd: 0, le: maintenantISO() };
+      }
+      d.messages.push(rep); d.cout_usd = Math.round(((d.cout_usd || 0) + (rep.cout_usd || 0)) * 10000) / 10000; d.maj_le = rep.le;
+      if (rep.cout_usd) { e.cout_usd = Math.round(((e.cout_usd || 0) + rep.cout_usd) * 10000) / 10000; e.cout_dialogue_usd = Math.round(((e.cout_dialogue_usd || 0) + rep.cout_usd) * 10000) / 10000; await C.items.upsert(e); }
+      await C.items.upsert(d);
+      json(200, { dialogue: rendu(d) });
       return true;
     }
     if (fn === "etudeValider") {

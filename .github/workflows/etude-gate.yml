@@ -60,6 +60,8 @@ jobs:
         run: node test/etude-charte-word.test.js
       - name: Plafonds de coût bloquent l'envoi
         run: node test/etude-plafonds.test.js
+      - name: Dialogue avec l'IA sur une étude (contexte en code, propositions appliquées par l'utilisateur, journal)
+        run: node test/etude-dialogue.test.js
       - name: Page Études (une ligne par AO, rien de tronqué, aucun identifiant visible)
         run: node test/etude-liste.test.js
       - name: Front ES5 (contrôle syntaxique)

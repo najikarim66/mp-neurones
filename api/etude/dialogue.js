@@ -1,0 +1,103 @@
+/* Étude d'AO — dialogue avec l'IA sur une étude prête (DG 05/12/2026 : « interagir avec Claude comme je le faisais dans le chat
+ * pour modifier ou ajouter quelque chose »).
+ *
+ * Un tour = un appel synchrone à l'API Messages (pas un lot : l'utilisateur attend la réponse), borné à 40 s parce que l'API MP
+ * (Static Web Apps) coupe à 45 s. Le modèle reçoit un CONTEXTE texte bâti en code (etude-calc.js, contexteDialogue : fiche, faits,
+ * clauses, sections du kit, articles compacts, mémoire) — jamais le DCE entier, trop long pour un tour — et un outil
+ * « proposer_modifications » : il PROPOSE des modifications structurées, l'utilisateur les coche, le code les applique
+ * (appliquerModifications) avec un journal. Rien ne s'écrit dans l'étude sans ce clic.
+ *
+ * Doc relue le 05/12/2026 : tool use (input_schema JSON Schema), réponse = blocs text + tool_use ; usage facturé hors lot (plein tarif). */
+"use strict";
+
+const MPEtude = require("../etude-calc.js");
+
+/* Modèle par défaut du dialogue : Sonnet 5.5 (réponse en moins de 40 s sur ~50 000 jetons de contexte ; Opus 5.5 dépasse souvent la
+ * coupure des 45 s de l'API MP). Modifiable par le paramètre modele_dialogue. */
+const MODELE_DIALOGUE_DEFAUT = "claude-sonnet-5-5";
+const SORTIE_DIALOGUE = 4000;
+const DELAI_MS = 40000;
+const TOURS_HISTORIQUE = 8;
+
+const SYSTEME = [
+  "Tu assistes le directeur général de Neurones Technologies (Casablanca) sur l'étude d'un appel d'offres marocain, dans l'application MP.",
+  "Tu réponds en français, de façon brève et précise, en t'appuyant SEULEMENT sur le contexte de l'étude fourni ; ce que tu ne sais pas, tu le dis (« non présent dans l'étude »), tu n'inventes ni prix, ni article du CPS, ni référence.",
+  "Quand l'utilisateur veut modifier ou ajouter quelque chose dans l'étude (produit, référence, prix d'achat, justification, article du bordereau, chapitre du mémoire, fait), tu appelles l'outil proposer_modifications avec des modifications précises et complètes ; tu expliques en une phrase chacune. Elles ne s'appliquent qu'après son accord dans l'écran.",
+  "Un prix d'achat que tu proposes est une estimation (± 25 %) et tu le dis dans le motif ; une référence produit doit exister sur le marché marocain et répondre au descriptif cité.",
+  "Pour une question sans modification, réponds simplement, sans appeler l'outil."
+].join("\n");
+
+const OUTIL = {
+  name: "proposer_modifications",
+  description: "Propose des modifications structurées de l'étude (appliquées seulement après accord de l'utilisateur dans l'écran).",
+  input_schema: {
+    type: "object",
+    properties: {
+      resume: { type: "string", description: "Une phrase : ce que ces modifications changent." },
+      modifications: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            type: { type: "string", enum: ["article", "nouvel_article", "supprimer_article", "memoire", "fait"] },
+            num: { type: "string", description: "Numéro du prix (article, supprimer_article, nouvel_article facultatif) ou numéro du chapitre (memoire)." },
+            cle: { type: "string", description: "fait : clé du fait (ex. delai_execution, caution_provisoire)." },
+            champs: {
+              type: "object",
+              description: "article : marque, reference, justification, pa (nombre, DH HT), designation, unite, quantite ; nouvel_article : designation, unite, quantite, section, marque, reference, pa, justification ; memoire : titre, texte, mode (remplacer | ajouter) ; fait : valeur, article.",
+              additionalProperties: true
+            },
+            motif: { type: "string", description: "Pourquoi, en une phrase (source dans l'étude, estimation ± 25 %, demande de l'utilisateur)." }
+          },
+          required: ["type", "motif"]
+        }
+      }
+    },
+    required: ["modifications"]
+  }
+};
+
+/* Remplaçable par la gate (etude-dialogue.test.js) : aucun réseau dans les tests. */
+const DEPS = {
+  appeler: async function (client, requete) { return client.messages.create(requete); }
+};
+
+function requeteTour(o) {
+  const messages = [];
+  (o.historique || []).slice(-TOURS_HISTORIQUE * 2).forEach((m) => {
+    if (m.role === "utilisateur" && m.texte) messages.push({ role: "user", content: m.texte });
+    else if (m.role === "ia" && m.texte && m.etat !== "echec") messages.push({ role: "assistant", content: m.texte });
+  });
+  // Deux messages consécutifs de même rôle sont refusés par l'API : on fusionne.
+  const fusion = [];
+  messages.forEach((m) => { const d = fusion[fusion.length - 1]; if (d && d.role === m.role) d.content += "\n\n" + m.content; else fusion.push(Object.assign({}, m)); });
+  if (fusion.length && fusion[0].role === "assistant") fusion.shift();
+  const dernier = fusion[fusion.length - 1];
+  const texte = "<contexte_etude>\n" + o.contexte + "\n</contexte_etude>\n\nMessage de l'utilisateur :\n" + o.message;
+  if (dernier && dernier.role === "user") dernier.content += "\n\n" + texte; else fusion.push({ role: "user", content: texte });
+  return { model: o.modele || MODELE_DIALOGUE_DEFAUT, max_tokens: SORTIE_DIALOGUE, system: SYSTEME, tools: [OUTIL], messages: fusion };
+}
+
+/* Lit la réponse : texte + propositions (une par modification de l'outil), coût hors lot. */
+function lireReponse(r, modele) {
+  const texte = (r.content || []).filter((b) => b.type === "text").map((b) => b.text).join("\n").trim();
+  const propositions = [];
+  (r.content || []).filter((b) => b.type === "tool_use" && b.name === OUTIL.name).forEach((b) => {
+    const inp = b.input || {};
+    (inp.modifications || []).forEach((m) => propositions.push({ type: m.type, num: m.num != null ? String(m.num) : null, cle: m.cle || null, champs: m.champs || {}, motif: m.motif || "", resume: inp.resume || null }));
+  });
+  return { texte: texte || (propositions.length ? "Modifications proposées ci-dessous." : "(réponse vide)"), propositions, usage: r.usage || {}, cout_usd: MPEtude.coutUsd(r.usage || {}, modele, false) || 0, arret: r.stop_reason || null };
+}
+
+async function tourDialogue(client, o) {
+  const modele = o.modele || MODELE_DIALOGUE_DEFAUT;
+  const requete = requeteTour(Object.assign({}, o, { modele }));
+  const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+  const minuteur = ctrl ? setTimeout(() => ctrl.abort(), o.delai_ms || DELAI_MS) : null;
+  try {
+    const r = await DEPS.appeler(client, requete, ctrl ? { signal: ctrl.signal } : undefined);
+    return Object.assign(lireReponse(r, modele), { modele, caracteres_envoyes: requete.messages.reduce((n, m) => n + m.content.length, 0) });
+  } finally { if (minuteur) clearTimeout(minuteur); }
+}
+
+module.exports = { MODELE_DIALOGUE_DEFAUT, SORTIE_DIALOGUE, DELAI_MS, TOURS_HISTORIQUE, SYSTEME, OUTIL, DEPS, requeteTour, lireReponse, tourDialogue };
