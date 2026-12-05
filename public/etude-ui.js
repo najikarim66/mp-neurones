@@ -323,8 +323,11 @@
     }
     var tot = t ? '<tr><td colspan="8" class="n"><b>Total HT</b></td><td class="n"><b>' + e(M.montantFR(t.ht)) + '</b></td><td></td></tr><tr><td colspan="8" class="n">TVA 20 %</td><td class="n">' + e(M.montantFR(t.tva)) + '</td><td></td></tr>' +
       '<tr data-ttc="1"><td colspan="8" class="n"><b>Total TTC</b></td><td class="n"><b>' + e(M.montantFR(t.ttc)) + '</b></td><td data-ecart-ttc="1"><b>Écart avec l\'estimation : ' + (t.ecart == null ? 'estimation absente' : (t.ecart > 0 ? '+' : '') + String(t.ecart).replace('.', ',') + ' %') + '</b></td></tr>' : '';
+    /* Kit AO (DG 05/12/2026) : étude prête sans marques ni références (antérieure au kit, ou second lot refusé) → complément à la demande. */
+    var c0 = d.courante || {}, confc = c0.conformite || {}, sansProduits = c0.statut === 'prete' && c0.type !== 'pre' && !(r.conformite || []).length;
+    var compl = sansProduits ? '<p class="et-info" data-completer="1">Marques, références et prix d\'achat non renseignés' + (confc.refus ? ' — non demandés : ' + e(confc.refus) : '') + '. <button class="et-btn" data-action="completer">Compléter par l\'IA (marques, références, PA de tous les articles)</button></p>' : '';
     var excl = (b.exclues || []).length ? '<p class="et-note">Feuilles non retenues : ' + b.exclues.map(function (x) { return e(x.feuille) + ' (' + e(x.motif) + ')'; }).join(' ; ') + '.</p>' : '';
-    return '<section class="et-card" data-section="bordereau-detail"><h2>Bordereau des prix <small>' + arts.length + ' articles · ' + (b.origine === 'tableur' ? 'lu dans le tableur du DCE' : 'relevé par l\'analyse') + '</small></h2>' + excl +
+    return '<section class="et-card" data-section="bordereau-detail"><h2>Bordereau des prix <small>' + arts.length + ' articles · ' + (b.origine === 'tableur' ? 'lu dans le tableur du DCE' : 'relevé par l\'analyse') + '</small></h2>' + compl + excl +
       '<div class="et-tbl"><table><thead><tr><th>N°</th><th>Désignation</th><th>Unité</th><th>Quantité</th><th>PA HT</th><th>Origine du PA</th><th>Marge</th><th>PU vente HT</th><th>Source</th></tr></thead><tbody>' + rows + tot + '</tbody></table></div>' +
       '<p class="et-note">La marge se modifie article par article dans l\'Excel, où les formules restent vivantes.</p><div class="et-btns"><button class="et-btn pri" data-fichier="bordereau">Ouvrir le bordereau dans Excel</button></div></section>';
   }
@@ -679,6 +682,12 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
       .then(function () { msg('Étude lancée : quelques minutes.', true); charger(); })
       .catch(function (x) { msg('Lancement impossible : ' + x.message); charger(); });
   }
+  function completer() {
+    var c = E.data && E.data.courante; if (!c) return;
+    api('/api/etude-completer', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ etudeId: c.id, veilleId: E.veilleId }) })
+      .then(function () { msg('Marques, références et PA demandés : quelques minutes.', true); charger(); })
+      .catch(function (x) { msg('Complément impossible : ' + x.message); charger(); });
+  }
   function valider(quoi) {
     var c = E.data && E.data.courante; if (!c) return;
     if (quoi === 'references') {
@@ -1026,6 +1035,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
     if (t.hasAttribute('data-garder-saisie')) { modifierCoffre({ id: t.getAttribute('data-garder-saisie'), action: 'garder_saisie', v: +t.getAttribute('data-v') }, 'Date saisie conservée'); return; }
     var act = t.getAttribute('data-action');
     if (act === 'lancer') lancer();
+    else if (act === 'completer') completer();
     else if (act === 'copier-questions') copierQuestions();
     else if (act === 'fiche') { var f = E.data && E.data.fiche; if (f && window.editAO) { var ok = (window.S.aos || []).some(function (x) { return x.id === f.id; }); if (ok) window.editAO(f.id); else msg('Fiche AO non chargée : rafraîchir'); } }
   });

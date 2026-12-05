@@ -171,15 +171,8 @@ async function ecrireTextes(etude, textes) {
   const cont = blobSvc().getContainerClient(B_ETUDES);
   await cont.getBlockBlobClient(etude.id + "/textes.json").uploadData(Buffer.from(JSON.stringify(textes)), { blobHTTPHeaders: { blobContentType: "application/json" } });
 }
-function articlesTableur(textes) {
-  let best = null;
-  for (const t of textes) {
-    if (t.classe !== "bordereau" || !t.feuilles) continue;
-    const l = MPEtude.choisirFeuilles(MPEtude.lireBordereauFeuilles(t.fichier, t.feuilles));
-    if (!best || l.articles.length > best.articles.length) best = Object.assign({ fichier: t.fichier }, l);
-  }
-  return best;
-}
+/* Bordereau tableur : par le nom du fichier, sinon par le contenu (DG 05/12/2026, « BR de PR.xlsx » de l'AO Kénitra classé « autres »). */
+function articlesTableur(textes) { return MPEtude.tableurBordereau(textes); }
 function majStatut(etude, statut, libelle) {
   etude.statut = statut; etude.statut_libelle = libelle; etude.maj_le = maintenantISO();
   etude.journal = (etude.journal || []).concat([{ le: etude.maj_le, statut, libelle }]).slice(-40);
@@ -189,7 +182,7 @@ function majStatut(etude, statut, libelle) {
 async function soumettreAnalyse(db, etude, textes, params) {
   const docsEnv = textes.map((t) => Object.assign({ origine: "dce" }, t));
   const bord = articlesTableur(textes);
-  etude.bordereau_tableur = bord ? { fichier: bord.fichier, feuilles: bord.feuilles, exclues: bord.exclues, articles: bord.articles.length } : null;
+  etude.bordereau_tableur = bord ? { fichier: bord.fichier, feuilles: bord.feuilles, exclues: bord.exclues, articles: bord.articles.length, motif: bord.motif } : null;
   const { requetes, documents } = CL.requetesEtude(docsEnv, etude.type, { modele: params.modele, typeAo: etude.type_ao, articles: bord ? bord.articles : [] });
   const est = MPEtude.estimerCout(CL.caracteresEnvoyes(requetes), CL.sortieMax(requetes), params.modele, true);
   const pl = MPEtude.controlePlafonds(est + (etude.cout_usd || 0), await consoMois(db, moisCourant()) - (etude.cout_usd || 0), params);
@@ -200,6 +193,45 @@ async function soumettreAnalyse(db, etude, textes, params) {
   etude.lots = (etude.lots || []).concat([{ phase: "analyse", id: lot.id, soumis_le: maintenantISO(), requetes: requetes.map((r) => r.custom_id) }]);
   if (!etude.soumise_le) etude.soumise_le = maintenantISO();
   majStatut(etude, "analyse_en_cours", "Analyse envoyée (" + requetes.length + " requête(s), " + pl.motif + ") : en file chez Anthropic");
+}
+/* Second lot (kit AO, DG 05/12/2026) : marques, références et PA de TOUS les articles quand ils viennent de l'analyse et non d'un tableur.
+ * Même contrôle des plafonds que l'analyse (coût déjà engagé compris) ; refusé → l'étude est prête sans produits, le motif est écrit. */
+async function soumettreConformite(db, etude, textes, articles, params) {
+  const docsEnv = textes.map((t) => Object.assign({ origine: "dce" }, t));
+  const { requetes, documents } = CL.requetesConformite(docsEnv, { modele: params.modele, articles });
+  const est = MPEtude.estimerCout(CL.caracteresEnvoyes(requetes), CL.sortieMax(requetes), params.modele, true);
+  const pl = MPEtude.controlePlafonds(est + (etude.cout_usd || 0), await consoMois(db, moisCourant()) - (etude.cout_usd || 0), params);
+  etude.conformite = { articles: articles.length, paquets: requetes.length, estimation_usd: est, documents: documents.map((d) => d.fichier), le: maintenantISO() };
+  if (!pl.ok) { etude.conformite.refus = pl.motif; return false; }
+  const lot = await CL.soumettre(requetes);
+  etude.lots = (etude.lots || []).concat([{ phase: "conformite", id: lot.id, soumis_le: maintenantISO(), requetes: requetes.map((r) => r.custom_id) }]);
+  majStatut(etude, "analyse_en_cours", "Marques, références et prix d'achat : " + articles.length + " article(s) en " + requetes.length + " paquet(s) (" + pl.motif + ") : en file chez Anthropic");
+  return true;
+}
+function terminer(etude, erreurs, analyseOk) {
+  if (erreurs.length) etude.erreurs = (etude.erreurs || []).concat(erreurs);
+  etude.terminee_le = maintenantISO();
+  etude.duree_s = Math.round((Date.parse(etude.terminee_le) - Date.parse(etude.cree_le)) / 1000);
+  const toutes = etude.erreurs || [];
+  const refusConf = etude.conformite && etude.conformite.refus ? " — marques, références et PA non demandés : " + etude.conformite.refus : "";
+  majStatut(etude, toutes.length && !analyseOk ? "echec" : "prete",
+    (toutes.length ? "Terminée avec " + toutes.length + " requête(s) en échec : " + toutes.join(" ; ") : "Étude prête") + refusConf + " — coût " + (etude.cout_usd || 0).toFixed(2) + " USD");
+}
+/* Relevé du lot de conformité : produits et PA posés sur les articles déjà relevés ; le résultat de l'analyse est conservé tel quel. */
+async function finaliserConformite(etude, res, erreurs, textes) {
+  const r = etude.resultat || {}, articles = (r.bordereau && r.bordereau.articles) || [];
+  const env = CL.documentsConformite(textes.map((t) => Object.assign({ origine: "dce" }, t)));
+  const docsMeta = env.map((d) => ({ fichier: d.fichier, titre: d.fichier, classe: d.classe, pages: d.pages, texte: d.texte }));
+  const lignes = Object.keys(res).filter((k) => /^conformite(_\d+)?$/.test(k)).sort((a, b) => (parseInt(a.split("_")[1] || "1", 10) - parseInt(b.split("_")[1] || "1", 10)))
+    .reduce((acc, k) => acc.concat(res[k].type === "succeeded" ? MPEtude.lireLignes(res[k].message.content, docsMeta) : []), []);
+  const conf = MPEtude.construireResultat(lignes, { clauses: false }).conformite;
+  const desig = {}; articles.forEach((a) => { desig[String(a.num)] = a.designation; });
+  conf.forEach((c) => { c.designation = desig[String(c.num)] || ""; });
+  r.conformite = conf;
+  MPEtude.appliquerConformite(articles, conf);
+  etude.conformite = Object.assign(etude.conformite || {}, { fini_le: maintenantISO(), lignes: conf.length, produits: articles.filter((a) => a.marque || a.reference).length, pa_ia: articles.filter((a) => a.pa_source === "ia").length });
+  etude.resultat = r;
+  terminer(etude, erreurs, true);
 }
 async function soumettreOcr(db, etude, docs, params) {
   const aOcr = docs.map((d, i) => ({ d, i })).filter((x) => x.d.lecture === "ocr");
@@ -270,7 +302,7 @@ async function finaliser(db, etude, params) {
   const lot = etude.lots[etude.lots.length - 1];
   const res = await CL.resultatsLot(lot.id);
   lot.fini_le = maintenantISO();
-  const textes = await lireTextes(etude);
+  const textes = await DEPS.lireTextes(etude);
   const erreurs = [];
   Object.keys(res).forEach((k) => { const r = res[k]; if (r.type === "succeeded") cumulerUsage(etude, r.message.usage || {}); else erreurs.push(k + " : " + r.type + (r.error && r.error.error ? " (" + r.error.error.message + ")" : "")); });
   if (lot.phase === "ocr") {
@@ -288,6 +320,7 @@ async function finaliser(db, etude, params) {
     await soumettreAnalyse(db, etude, textes, params);
     return;
   }
+  if (lot.phase === "conformite") { await finaliserConformite(etude, res, erreurs, textes); return; }
   // Documents tels qu'envoyés (même ordre) : les citations renvoient à leur index.
   const env = CL.documentsEtudies(textes.map((t) => Object.assign({ origine: "dce" }, t)), etude.type === "pre");
   const docsMeta = env.map((d) => ({ fichier: d.fichier, titre: d.fichier, classe: d.classe, pages: d.pages, texte: d.texte }));
@@ -315,11 +348,13 @@ async function finaliser(db, etude, params) {
     feuilles: bord ? bord.feuilles : [], exclues: bord ? bord.exclues : [], catalogue: cat.length };
   delete r.articles;
   etude.resultat = r;
-  if (erreurs.length) etude.erreurs = erreurs;
-  etude.terminee_le = maintenantISO();
-  etude.duree_s = Math.round((Date.parse(etude.terminee_le) - Date.parse(etude.cree_le)) / 1000);
-  majStatut(etude, erreurs.length && !res.analyse ? "echec" : "prete",
-    (erreurs.length ? "Terminée avec " + erreurs.length + " requête(s) en échec : " + erreurs.join(" ; ") : "Étude prête") + " — coût " + etude.cout_usd.toFixed(2) + " USD");
+  // Kit AO (DG 05/12/2026) : articles relevés par l'analyse → marques, références et PA en second lot (le premier ne les connaissait pas).
+  if (etude.type !== "pre" && articles.length && !lignesConf.length && res.analyse && res.analyse.type === "succeeded") {
+    if (erreurs.length) etude.erreurs = erreurs;
+    if (await soumettreConformite(db, etude, textes, articles, params)) return;
+    erreurs.length = 0;
+  }
+  terminer(etude, erreurs, !!res.analyse);
 }
 
 async function avancer(db, etude, params) {
@@ -329,7 +364,7 @@ async function avancer(db, etude, params) {
   lot.compte = e.compte;
   if (e.statut !== "ended") {
     const min = Math.round((Date.now() - Date.parse(lot.soumis_le)) / 60000);
-    etude.statut_libelle = (lot.phase === "ocr" ? "Lecture OCR" : "Analyse") + " en file chez Anthropic depuis " + min + " min (" + (e.compte ? e.compte.succeeded + " sur " + (e.compte.processing + e.compte.succeeded + e.compte.errored + e.compte.canceled + e.compte.expired) + " terminée(s)" : "") + ")";
+    etude.statut_libelle = (lot.phase === "ocr" ? "Lecture OCR" : (lot.phase === "conformite" ? "Marques, références et prix d'achat" : "Analyse")) + " en file chez Anthropic depuis " + min + " min (" + (e.compte ? e.compte.succeeded + " sur " + (e.compte.processing + e.compte.succeeded + e.compte.errored + e.compte.canceled + e.compte.expired) + " terminée(s)" : "") + ")";
     etude.maj_le = maintenantISO();
     return true;
   }
@@ -613,6 +648,7 @@ async function dossierComplet(db, etude, c) {
  * remplit une date VIDE (source « ia ») et signale un écart sur une date saisie, sans jamais la remplacer. Plafond : celui d'une étude.
  * DEPS est remplaçable par la gate (etude-coffre-ia) pour exécuter ce chemin sans réseau. */
 const DEPS = {
+  lireTextes,
   telecharger: (blob) => blobSvc().getContainerClient(B_COFFRE).getBlobClient(blob).downloadToBuffer(),
   lire: (octets, mime, ctx, modele) => CIA.lire(octets, mime, ctx, modele),
   televerser: async (blob, octets, mime) => (await conteneurBlob(B_COFFRE)).getBlockBlobClient(blob).uploadData(octets, { blobHTTPHeaders: { blobContentType: mime } }),
@@ -866,6 +902,23 @@ module.exports = async function routesEtude(fn, context, req, outils) {
       json(200, { etude: rendu(e) });
       return true;
     }
+    if (fn === "etudeCompleter") {
+      const b = req.body || {};
+      const C = db.container(C_ETUDES);
+      const e = (await C.item(b.etudeId, b.veilleId).read()).resource;
+      if (!e || e.statut !== "prete" || e.type === "pre") { json(409, { error: "Étude introuvable ou pas prête : seule une étude complète prête se complète." }); return true; }
+      const arts = (e.resultat && e.resultat.bordereau && e.resultat.bordereau.articles) || [];
+      if (!arts.length) { json(409, { error: "Aucun article relevé : rien à compléter." }); return true; }
+      if ((e.resultat.conformite || []).length) { json(409, { error: "Marques, références et PA déjà renseignés (" + e.resultat.conformite.length + " lignes) : relancer l'étude pour les refaire." }); return true; }
+      if (!CL.client()) { json(503, { error: "Clé de l'étude d'AO non configurée côté API (" + CL.NOM_CLE + ")." }); return true; }
+      const textes = await DEPS.lireTextes(e);
+      const ok = await soumettreConformite(db, e, textes, arts, await lireParams(db));
+      e.journal = (e.journal || []).concat([{ le: maintenantISO(), statut: e.statut, libelle: (ok ? "Complément demandé par " : "Complément refusé pour ") + par + (ok ? "" : " : " + e.conformite.refus) }]).slice(-40);
+      await C.items.upsert(e);
+      if (!ok) { json(409, { error: "Non envoyé : " + e.conformite.refus }); return true; }
+      json(200, { etude: rendu(e) });
+      return true;
+    }
     if (fn === "etudeValider") {
       const b = req.body || {};
       if (["moyens_humains", "references"].indexOf(b.quoi) < 0 || !Array.isArray(b.choix)) { json(400, { error: "quoi / choix invalides" }); return true; }
@@ -1115,5 +1168,5 @@ module.exports = async function routesEtude(fn, context, req, outils) {
   }
   return false;
 };
-module.exports._interne = { preparer, soumettreAnalyse, soumettreOcr, articlesTableur, contextePieces, tick, lancer, finaliser, PIECES, semainesDe, catalogueAchats, PARAMS_DEFAUT, texteOcrEnPages, cleRefusCourante, purgerRefusees, PURGE_LOT, analyserVersionCoffre, DEPS,
+module.exports._interne = { preparer, soumettreAnalyse, soumettreOcr, soumettreConformite, finaliserConformite, terminer, articlesTableur, contextePieces, tick, lancer, finaliser, PIECES, semainesDe, catalogueAchats, PARAMS_DEFAUT, texteOcrEnPages, cleRefusCourante, purgerRefusees, PURGE_LOT, analyserVersionCoffre, DEPS,
   lignesTableur, celluleTexte, referencesPour, choixReference, avecCertifications, C_REFERENCES, C_CERTIFS, C_LOTS, IMPORT_MAX_LIGNES, LOT_MAX_PAGES, LOT_GROUPES_PAR_APPEL, scannerAttestation, lireAttestationIA, enregistrerAttestation, rattacherDoublon, lotOuvrir, lotPage, lotAssembler };

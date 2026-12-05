@@ -101,12 +101,65 @@ R._interne.soumettreAnalyse(base(params.plafond_mois_usd), eRefus, textes, param
         check('plafond à 1 USD : refusée, rien soumis, motif « OCR non envoyé »', soumis === 2 && eRef.statut === 'refusee' && /^OCR non envoyé : coût estimé/.test(eRef.statut_libelle), eRef.statut_libelle);
         check('le refus porte sa clé (celle du tick) et le tick ne relance pas cette étude', eRef.refus && eRef.refus.cle === R._interne.cleRefusCourante(serre) && M.motifDejaEtudie([Object.assign({ version: 4, dce: { blob: DCE1 } }, eRef)], DCE1, R._interne.cleRefusCourante(serre)) !== null, JSON.stringify(eRef.refus));
         check('plafond relevé à 3 USD : la clé change, le tick relance', M.motifDejaEtudie([Object.assign({ version: 4, dce: { blob: DCE1 } }, eRef)], DCE1, R._interne.cleRefusCourante(params)) === null);
-        return purge();
+        return conformiteKit().then(purge);
       });
     });
   });
 }).catch(function (e) { check("chemin d'envoi exécuté", false, e.stack); fin(); });
 
+/* Kit AO (DG 05/12/2026, étude Kénitra v3 partie en 3 requêtes sans conformité) : quand les articles viennent de l'analyse, marques,
+ * références et PA sont demandés en SECOND lot, sur le CPS seul, sous le même plafond ; refusé → étude prête, motif écrit. */
+function conformiteKit() {
+  console.log('\n=== Kit AO : second lot de conformité (articles relevés par l\'analyse) ===');
+  var gros = function (n) { var s = ''; while (s.length < n) s += 'Article 3.2 — Le transformateur sec enrobé 630 kVA 20 kV/400 V répond à la norme IEC 60076-11, classe F1 E2 C2. '; return s.slice(0, n); };
+  var textesK = [
+    { fichier: 'A/Reglement de consultation.pdf', classe: 'rc', lecture: 'texte', texte: '=== Page 1 ===\n' + gros(21000), pages: [{ num: 1, debut: 14 }], feuilles: null },
+    { fichier: 'A/CCAP.pdf', classe: 'cps', lecture: 'texte', texte: '=== Page 1 ===\n' + gros(61000), pages: [{ num: 1, debut: 14 }], feuilles: null },
+    { fichier: 'A/CCTP.pdf', classe: 'cps', lecture: 'texte', texte: '=== Page 1 ===\n' + gros(489000), pages: [{ num: 1, debut: 14 }], feuilles: null },
+    { fichier: 'A/DDO.pdf', classe: 'autres', lecture: 'texte', texte: '=== Page 1 ===\n' + gros(614000), pages: [{ num: 1, debut: 14 }], feuilles: null },
+    { fichier: 'A/Unifilaire.pdf', classe: 'autres', lecture: 'texte', texte: '=== Page 1 ===\n' + gros(198000), pages: [{ num: 1, debut: 14 }], feuilles: null }
+  ];
+  var arts391 = []; for (var i = 1; i <= 391; i++) arts391.push({ num: String(i), designation: 'Article ' + i, unite: 'u', quantite: 1 });
+  var rq = CL.requetesConformite(textesK.map(function (t) { return Object.assign({ origine: 'dce' }, t); }), { modele: params.modele, articles: arts391 });
+  check('391 articles → 10 paquets de 40 (conformite, conformite_2 … conformite_10)', rq.requetes.length === 10 && rq.requetes[0].custom_id === 'conformite' && rq.requetes[9].custom_id === 'conformite_10', rq.requetes.map(function (r) { return r.custom_id; }).join(','));
+  check('le second lot n\'envoie que le CPS (CCAP + CCTP), pas le DDO ni le RC', rq.documents.map(function (d) { return d.classe; }).join(',') === 'cps,cps' && rq.documents.length === 2, JSON.stringify(rq.documents.map(function (d) { return d.fichier; })));
+  var estK = M.estimerCout(CL.caracteresEnvoyes(rq.requetes), CL.sortieMax(rq.requetes), params.modele, true);
+  check('Kénitra : analyse 6,17 USD + conformité estimée tiennent sous le plafond de 20 USD par étude', estK > 0 && estK + 6.17 <= 20, 'conformité ' + estK.toFixed(2) + ' USD');
+  var sansCps = CL.requetesConformite([textesK[0], textesK[3]].map(function (t) { return Object.assign({ origine: 'dce' }, t); }), { articles: arts391.slice(0, 3) });
+  check('sans CPS lisible : tout le dossier part (RC + autres), 1 paquet pour 3 articles', sansCps.documents.length === 2 && sansCps.requetes.length === 1);
+  var dbK = base(0); dbK.client = { database: function () { return { container: function () { return { items: { query: function () { return { fetchAll: function () { return Promise.reject(new Error('ERP indisponible (fixture)')); } }; } } }; } }; } };
+  var avantSoumis = soumis, lots = {};
+  CL.soumettre = function (reqs) { soumis++; var id = 'msgbatch_c6_' + soumis; lots[id] = reqs.map(function (r) { return r.custom_id; }); return Promise.resolve({ id: id }); };
+  var textesE = [textesK[0], { fichier: 'A/CPS.pdf', classe: 'cps', lecture: 'texte', texte: '=== Page 1 ===\nArticle 3 : switch 24 ports PoE+ 370 W, 4 SFP+.', pages: [{ num: 1, debut: 14 }], feuilles: null }];
+  R._interne.DEPS.lireTextes = function () { return Promise.resolve(textesE); };
+  var msg = function (txt) { return { type: 'succeeded', message: { usage: { input_tokens: 10000, output_tokens: 500 }, content: [{ type: 'text', text: txt }] } }; };
+  CL.resultatsLot = function (id) {
+    if (lots[id] && lots[id][0] === 'conformite') return Promise.resolve({ conformite: msg('CONF: 1 | switch 24 ports PoE+ 370 W, 4 SFP+ | Conforme | STANDARD | Article 3 | Cisco | Catalyst C1300-24P-4X, 24 PoE+ 370 W, 4 SFP+ | 12500 | tarif distributeur Maroc moins remise | 24 ports PoE+ : 24 × 802.3at 370 W ; 4 SFP+ : 4 × 10G\nCONF: 2 | câble cat 6A | Conforme | STANDARD | Article 4 | Nexans | LANmark-6A U/FTP LSZH | 9.5 | prix public distributeur | cat 6A : 500 MHz') });
+    return Promise.resolve({ analyse: msg('FAIT: caution_provisoire | 35 000,00 DH | Article 5'), memoire: msg('MEMOIRE: 1 | Présentation | Neurones présente son offre.'), bordereau: msg('ARTICLE: 1 | Switch 24 ports PoE+ | u | 2\nARTICLE: 2 | Câble U/FTP cat 6A | ml | 500') });
+  };
+  var eK = { id: 'etude_c6_v1', veilleId: 'v', type: 'complete', type_ao: 'travaux', cout_usd: 6.17, journal: [], cree_le: new Date().toISOString(), modele: params.modele, lots: [{ phase: 'analyse', id: 'msgbatch_c6_analyse', soumis_le: new Date().toISOString() }], dce: { fichiers: [] } };
+  return R._interne.finaliser(dbK, eK, params).then(function () {
+    check('fin de l\'analyse : 2 articles relevés par l\'analyse (pas de tableur) → l\'étude N\'EST PAS prête, un second lot « conformite » est soumis', eK.statut === 'analyse_en_cours' && soumis === avantSoumis + 1 && eK.lots.length === 2 && eK.lots[1].phase === 'conformite' && eK.lots[1].requetes.join(',') === 'conformite', eK.statut + ' | ' + JSON.stringify(eK.lots.map(function (l) { return l.phase; })));
+    check('libellé : « Marques, références et prix d\'achat : 2 article(s) en 1 paquet(s) » ; résultat de l\'analyse déjà conservé (bordereau, mémoire)', /^Marques, références et prix d'achat : 2 article\(s\) en 1 paquet\(s\)/.test(eK.statut_libelle) && eK.resultat.bordereau.articles.length === 2 && eK.resultat.bordereau.origine === 'analyse' && Array.isArray(eK.resultat.memoire), eK.statut_libelle);
+    check('le second lot ne porte que le CPS, estimation posée, coût de l\'analyse compté dans le plafond', eK.conformite.documents.join(',') === 'A/CPS.pdf' && eK.conformite.estimation_usd > 0 && eK.conformite.paquets === 1 && eK.cout_usd > 6.17, JSON.stringify(eK.conformite));
+    return R._interne.finaliser(dbK, eK, params);
+  }).then(function () {
+    var a = eK.resultat.bordereau.articles;
+    check('fin du second lot : étude PRÊTE, marques et références posées sur les 2 articles, PA estimé IA (12 500 et 9,50) en source « ia », justification, 2 lignes de conformité', eK.statut === 'prete' && a[0].marque === 'Cisco' && /C1300-24P-4X/.test(a[0].reference) && a[0].pa === 12500 && a[0].pa_source === 'ia' && /24 ports PoE\+/.test(a[0].justification) && a[1].marque === 'Nexans' && a[1].pa === 9.5 && eK.resultat.conformite.length === 2 && eK.resultat.conformite[0].designation === 'Switch 24 ports PoE+', eK.statut + ' ' + JSON.stringify(a[0]));
+    check('bilan écrit sur l\'étude : 2 produits, 2 PA IA ; libellé « Étude prête — coût »', eK.conformite.produits === 2 && eK.conformite.pa_ia === 2 && /^Étude prête — coût \d+\.\d\d USD$/.test(eK.statut_libelle), eK.statut_libelle);
+    // Plafond atteint par l'analyse elle-même : le second lot est refusé, l'étude est prête SANS produits et le dit.
+    var serreK = Object.assign({}, params, { plafond_etude_usd: 6.2 });
+    var eR = { id: 'etude_c6_v2', veilleId: 'v', type: 'complete', type_ao: 'travaux', cout_usd: 6.17, journal: [], cree_le: new Date().toISOString(), modele: params.modele, lots: [{ phase: 'analyse', id: 'msgbatch_c6_analyse2', soumis_le: new Date().toISOString() }], dce: { fichiers: [] } };
+    var s0 = soumis;
+    return R._interne.finaliser(dbK, eR, serreK).then(function () {
+      check('plafond par étude déjà atteint : aucun second lot, étude PRÊTE, libellé « marques, références et PA non demandés : plafond … »', soumis === s0 && eR.statut === 'prete' && eR.lots.length === 1 && /marques, références et PA non demandés : .*plafond par étude/.test(eR.statut_libelle) && eR.conformite.refus, eR.statut_libelle);
+      check('les articles restent « à compléter » (aucune marque inventée), conformité vide', eR.resultat.bordereau.articles.length === 2 && !eR.resultat.bordereau.articles[0].marque && eR.resultat.conformite.length === 0);
+      // Pré-étude : jamais de second lot.
+      var eP = { id: 'etude_c6_v3', veilleId: 'v', type: 'pre', type_ao: 'travaux', cout_usd: 0.5, journal: [], cree_le: new Date().toISOString(), modele: params.modele, lots: [{ phase: 'analyse', id: 'msgbatch_c6_pre', soumis_le: new Date().toISOString() }], dce: { fichiers: [] } };
+      return R._interne.finaliser(dbK, eP, params).then(function () { check('pré-étude : prête directement, aucun second lot', eP.statut === 'prete' && soumis === s0 && eP.lots.length === 1, eP.statut); });
+    });
+  });
+}
 function purge() {
   console.log("\n=== Purge des versions refusées : sélection pure ===");
   var V = 'veille_1';

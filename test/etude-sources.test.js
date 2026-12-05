@@ -93,4 +93,15 @@ check('paramètres : consommation dite « de MP seule »', /Consommation de MP s
 check('paramètres : jetons du mois totalisés (entrée, sortie)', hp.indexOf('692 340 jetons en entrée') >= 0 && hp.indexOf('93 200 en sortie') >= 0, (hp.match(/Consommation[^<]*<\/b>[^<]*/) || [''])[0]);
 check('paramètres : jetons par étude dans la liste', hp.indexOf('<td class="n">512 340</td><td class="n">61 200</td>') >= 0);
 check('paramètres : étude sans relevé de jetons dite « non relevé », pas un tiret', U.htmlParams({ params: {}, etudes_mois: [{ ref: 'X', version: 1, statut: 'prete' }] }, false).indexOf('<td class="n">non relevé</td>') >= 0);
+/* Kit AO (DG 05/12/2026, étude Kénitra v3) : « BR de PR.xlsx » classé « autres » par son nom → l'étude partait sans marques ni PA. */
+console.log('\n=== Bordereau tableur : par le nom, sinon par le contenu ===');
+check('« BR de PR.xlsx » et « BR.xlsx » : bordereau par le nom ; « ANNEXE.xlsx » : autres ; bordereau des marques : autres', M.classerFichier('A.O.O N°40-2026/BR de PR.xlsx').classe === 'bordereau' && M.classerFichier('X/BR.xlsx').classe === 'bordereau' && M.classerFichier('A.O.O N°40-2026/ANNEXE.xlsx').classe === 'autres' && M.classerFichier('X/Bordereau des marques.xlsx').classe === 'autres', M.classerFichier('A.O.O N°40-2026/BR de PR.xlsx').classe);
+var feuilleBR = [{ nom: 'Bordereau des Prix', lignes: [['ROYAUME DU MAROC'], ['APPEL D\'OFFRES N° 40/2026'], ['N°', 'Désignation', 'Unité', 'Quantité', 'PU', 'Total'], ['', 'A — COURANTS FORTS'], ['1', 'Transformateur 630 kVA', 'u', 2], ['2', 'Câble U1000 R2V 4x35', 'ml', 500], ['3', 'Baie 42U', 'u', 1], ['', 'TOTAL HT', '', '', '', 0]] }];
+var feuilleAnnexe = [{ nom: 'Feuil1', lignes: [['Pièce', 'Désignation', 'Quantité'], ['1', 'Plan RDC', 1], ['2', 'Plan MEZZ', 1]] }];
+var tb = M.tableurBordereau([{ fichier: 'A/ANNEXE.xlsx', classe: 'autres', feuilles: feuilleAnnexe }, { fichier: 'A/Fichier.xlsx', classe: 'autres', feuilles: feuilleBR }, { fichier: 'A/RC.pdf', classe: 'rc', feuilles: null }]);
+check('tableur non reconnu par son nom mais à en-tête Désignation / Quantité et 3 articles : retenu PAR LE CONTENU, motif écrit ; annexe à 2 lignes écartée', tb && tb.fichier === 'A/Fichier.xlsx' && tb.articles.length === 3 && tb.par_nom === false && /reconnu par son contenu : 3 articles/.test(tb.motif) && tb.articles[0].section === 'A — COURANTS FORTS', JSON.stringify(tb && { f: tb.fichier, n: tb.articles.length, m: tb.motif }));
+var tb2 = M.tableurBordereau([{ fichier: 'A/Fichier.xlsx', classe: 'autres', feuilles: feuilleBR }, { fichier: 'A/BPDE.xlsx', classe: 'bordereau', feuilles: [{ nom: 'BPDE', lignes: [['N°', 'Désignation', 'U', 'Qté'], ['1', 'Switch', 'u', 2]] }] }]);
+check('un fichier classé bordereau PAR SON NOM gagne sur un tableur reconnu par le contenu, même avec moins d\'articles', tb2.fichier === 'A/BPDE.xlsx' && tb2.par_nom === true && tb2.articles.length === 1, JSON.stringify(tb2 && tb2.fichier));
+check('aucun tableur à articles : null (les articles viendront de l\'analyse)', M.tableurBordereau([{ fichier: 'A/ANNEXE.xlsx', classe: 'autres', feuilles: feuilleAnnexe }]) === null && M.tableurBordereau([]) === null);
+
 fin();

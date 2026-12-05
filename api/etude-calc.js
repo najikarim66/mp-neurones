@@ -137,7 +137,8 @@
     if (PLANS[ext] || /(^|[^a-z])plans?([^a-z]|$)/.test(base)) return { classe: 'plans', motif: 'plan ou image : non étudié' };
     if (!LISIBLES[ext]) return { classe: 'ignore', motif: 'format .' + (ext || 'sans extension') + ' non lu' };
     var marques = /(^|[^a-z])bpa([^a-z]|$)|marques?/.test(base);
-    if (/(^|[^a-z])(bpde|bpu|dqe|bp|brd|bordereau|devis estimatif)([^a-z]|$)|details? estimatif/.test(base) && !marques) {
+    /* « BR », « BR de PR » (bordereau des prix, AO Kénitra 40/2026, DG 05/12/2026) comptent comme bordereau. */
+    if (/(^|[^a-z])(bpde|bpu|dqe|bp|br|brd|bordereau|devis estimatif)([^a-z]|$)|details? estimatif/.test(base) && !marques) {
       return { classe: 'bordereau', motif: 'nom du fichier : bordereau des prix' };
     }
     if (marques) return { classe: 'autres', motif: 'bordereau des marques ou références' };
@@ -1175,6 +1176,21 @@
     for (var a = 0; a < lecture.articles.length; a++) if (garde[lecture.articles[a].feuille]) out.articles.push(lecture.articles[a]);
     return out;
   }
+  /* Bordereau tableur du DCE (DG 05/12/2026, étude Kénitra : « BR de PR.xlsx » classé « autres » par son nom, l'étude était partie
+     sans marques ni PA) : d'abord un fichier classé « bordereau » par son nom ; sinon TOUT tableur dont une feuille porte un en-tête
+     Désignation / Quantité et au moins trois articles est reconnu par son contenu. Le choix porte son motif ; rien n'est deviné. */
+  function tableurBordereau(textes) {
+    var best = null;
+    for (var i = 0; i < (textes || []).length; i++) {
+      var t = textes[i]; if (!t || !t.feuilles || !t.feuilles.length) continue;
+      var l = choisirFeuilles(lireBordereauFeuilles(t.fichier, t.feuilles)), parNom = t.classe === 'bordereau';
+      if (!l.articles.length || (!parNom && l.articles.length < 3)) continue;
+      var cand = { fichier: t.fichier, articles: l.articles, feuilles: l.feuilles, exclues: l.exclues, par_nom: parNom,
+        motif: parNom ? 'fichier classé bordereau par son nom' : 'reconnu par son contenu : ' + l.articles.length + ' articles avec désignation et quantité (nom du fichier non reconnu)' };
+      if (!best || (cand.par_nom && !best.par_nom) || (cand.par_nom === best.par_nom && cand.articles.length > best.articles.length)) best = cand;
+    }
+    return best;
+  }
   /* Cherche un PA connu : catalogue = [{ designation, pa, origine, ref }]. Seuil de similarité 0,5. */
   function chercherPA(designation, catalogue, seuil) {
     seuil = seuil == null ? 0.5 : seuil;
@@ -1361,7 +1377,7 @@
     documentPresentation: documentPresentation, RISQUE_TYPES: RISQUE_TYPES, appliquerConformite: appliquerConformite, totalNotation: totalNotation, libelleEquivalent: libelleEquivalent, normaliserMarche: normaliserMarche, cleDoublonReference: cleDoublonReference, trouverDoublonReference: trouverDoublonReference, confirmationAutomatique: confirmationAutomatique, complementsDoublon: complementsDoublon, miseAJourDoublon: miseAJourDoublon, dateReference: dateReference, trierReferencesRecentes: trierReferencesRecentes,
     etatCertification: etatCertification, libelleCertification: libelleCertification, certificationsDe: certificationsDe, alertesCertifications: alertesCertifications, grouperCertifications: grouperCertifications, personnelActif: personnelActif, CATEGORIES_EFFECTIF: CATEGORIES_EFFECTIF, categorieEffectif: categorieEffectif, effectifParCategorie: effectifParCategorie,
     originePiece: originePiece, ligneDossier: ligneDossier, compteursDossier: compteursDossier,
-    lireBordereauFeuilles: lireBordereauFeuilles, choisirFeuilles: choisirFeuilles, chercherPA: chercherPA, prixVente: prixVente, categorieArticle: categorieArticle, MARGES_DEFAUT: MARGES_DEFAUT, COEF_PA_DEFAUT: COEF_PA_DEFAUT, CATEGORIES: CATEGORIES, totauxBordereau: totauxBordereau,
+    lireBordereauFeuilles: lireBordereauFeuilles, choisirFeuilles: choisirFeuilles, tableurBordereau: tableurBordereau, chercherPA: chercherPA, prixVente: prixVente, categorieArticle: categorieArticle, MARGES_DEFAUT: MARGES_DEFAUT, COEF_PA_DEFAUT: COEF_PA_DEFAUT, CATEGORIES: CATEGORIES, totauxBordereau: totauxBordereau,
     eligiblePreEtude: eligiblePreEtude, cleRefus: cleRefus, motifDejaEtudie: motifDejaEtudie, etudesAPurger: etudesAPurger, etudesAPurgerAuto: etudesAPurgerAuto,
     ETATS_ETUDE: ETATS_ETUDE, libelleEtatEtude: libelleEtatEtude, listeEtudes: listeEtudes, compteursEtudes: compteursEtudes,
     coutUsd: coutUsd, estimerCout: estimerCout, controlePlafonds: controlePlafonds

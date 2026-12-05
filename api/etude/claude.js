@@ -213,9 +213,30 @@ function requetesEtude(docs, type, ctx) {
     out.push(req("memoire", consigneMemoire(ctx.typeAo), 24000));
     const arts = ctx.articles || [];
     if (!arts.length) out.push(req("bordereau", CONSIGNE_BORDEREAU, 32000));
-    else for (let i = 0; i < arts.length; i += CONF_PAR_PAQUET) { const k = i / CONF_PAR_PAQUET; out.push(req(k ? "conformite_" + (k + 1) : "conformite", consigneConformite(arts.slice(i, i + CONF_PAR_PAQUET)), 16000)); } /* paquets de 40 articles : la réponse tient dans la sortie */
+    else paquetsConformite(arts, req).forEach((q) => out.push(q));
   }
   return { requetes: out, documents: env };
+}
+/* Paquets de 40 articles : la réponse tient dans la sortie (custom_id conformite, conformite_2, …). */
+function paquetsConformite(arts, req) {
+  const out = [];
+  for (let i = 0; i < arts.length; i += CONF_PAR_PAQUET) { const k = i / CONF_PAR_PAQUET; out.push(req(k ? "conformite_" + (k + 1) : "conformite", consigneConformite(arts.slice(i, i + CONF_PAR_PAQUET)), 16000)); }
+  return out;
+}
+/* Second lot « conformité » (kit AO, DG 05/12/2026) : quand les articles viennent de l'analyse (pas de tableur), marques, références et PA
+ * sont demandés APRÈS, sur le CPS seul (et le bordereau s'il existe) : c'est le descriptif qui fonde le choix du produit, les autres pièces
+ * n'y ajoutent rien et coûtent (DCE Kénitra : 1,5 M de caractères, CPS 0,55 M). Sans CPS lisible, tout le dossier part. */
+function documentsConformite(docs) {
+  const env = documentsEtudies(docs, false), cps = env.filter((d) => d.classe === "cps" || d.classe === "bordereau");
+  return cps.length ? cps : env;
+}
+function requetesConformite(docs, ctx) {
+  ctx = ctx || {};
+  const modele = ctx.modele || MODELE_DEFAUT, env = documentsConformite(docs);
+  if (!env.length) throw new Error("Aucun document lisible (CPS) pour la conformité des articles.");
+  const blocs = env.map((d, i) => blocDocument(d, i, i === env.length - 1));
+  const req = (id, consigne, max) => ({ custom_id: id, params: { model: modele, max_tokens: max, system: SYSTEME, messages: [{ role: "user", content: blocs.concat([{ type: "text", text: consigne }]) }] } });
+  return { requetes: paquetsConformite(ctx.articles || [], req), documents: env };
 }
 
 /* Estimation d'un PDF envoyé en document (docs.claude.com, relues le 01/12/2026) : chaque page coûte 1 500 à 3 000 jetons
@@ -285,6 +306,6 @@ async function resultatsLot(id) {
 
 module.exports = {
   MODELE_DEFAUT, NOM_CLE, client, SYSTEME, consigneAnalyse, consigneMemoire, consigneConformite, CONF_PAR_PAQUET, CONSIGNE_BORDEREAU, CONSIGNE_OCR,
-  blocDocument, documentsEtudies, requetesEtude, requeteOcr, caracteresEnvoyes, sortieMax, soumettre, etatLot, resultatsLot,
+  blocDocument, documentsEtudies, documentsConformite, requetesEtude, requetesConformite, paquetsConformite, requeteOcr, caracteresEnvoyes, sortieMax, soumettre, etatLot, resultatsLot,
   JETONS_PAGE_PDF, VERSION_ESTIMATION, sortieOcrMax, pagesEstimees, requetesPourLot
 };
