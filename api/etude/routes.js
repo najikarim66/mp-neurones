@@ -201,8 +201,11 @@ async function soumettreConformite(db, etude, textes, articles, params) {
   const { requetes, documents } = CL.requetesConformite(docsEnv, { modele: params.modele, articles });
   const est = MPEtude.estimerCout(CL.caracteresEnvoyes(requetes), CL.sortieMax(requetes), params.modele, true);
   const pl = MPEtude.controlePlafonds(est + (etude.cout_usd || 0), await consoMois(db, moisCourant()) - (etude.cout_usd || 0), params);
-  etude.conformite = { articles: articles.length, paquets: requetes.length, estimation_usd: est, documents: documents.map((d) => d.fichier), le: maintenantISO() };
+  /* Bilan conservé d'un envoi à l'autre (complément) ; les coupures des réponses de conformité refaites ne sont plus citées. */
+  etude.conformite = Object.assign({}, etude.conformite || {}, { articles: articles.length, paquets: requetes.length, estimation_usd: est, documents: documents.map((d) => d.fichier), le: maintenantISO() });
+  delete etude.conformite.refus;
   if (!pl.ok) { etude.conformite.refus = pl.motif; return false; }
+  if (etude.coupures) etude.coupures = etude.coupures.filter((c) => !/^conformite/.test(c));
   const lot = await CL.soumettre(requetes);
   etude.lots = (etude.lots || []).concat([{ phase: "conformite", id: lot.id, soumis_le: maintenantISO(), requetes: requetes.map((r) => r.custom_id) }]);
   majStatut(etude, "analyse_en_cours", "Marques, références et prix d'achat : " + articles.length + " article(s) en " + requetes.length + " paquet(s) (" + pl.motif + ") : en file chez Anthropic");
@@ -212,10 +215,12 @@ function terminer(etude, erreurs, analyseOk) {
   if (erreurs.length) etude.erreurs = (etude.erreurs || []).concat(erreurs);
   etude.terminee_le = maintenantISO();
   etude.duree_s = Math.round((Date.parse(etude.terminee_le) - Date.parse(etude.cree_le)) / 1000);
-  const toutes = etude.erreurs || [];
+  const toutes = etude.erreurs || [], coupures = etude.coupures || [];
   const refusConf = etude.conformite && etude.conformite.refus ? " — marques, références et PA non demandés : " + etude.conformite.refus : "";
+  const manq = etude.conformite && etude.conformite.manquants ? " — " + etude.conformite.manquants + " article(s) sans produit ni PA : bouton « Compléter par l'IA » du bordereau" : "";
+  const coupe = coupures.length ? " — " + coupures.length + " réponse(s) coupée(s) par la limite de sortie (" + coupures.join(", ") + ") : contenu incomplet" : "";
   majStatut(etude, toutes.length && !analyseOk ? "echec" : "prete",
-    (toutes.length ? "Terminée avec " + toutes.length + " requête(s) en échec : " + toutes.join(" ; ") : "Étude prête") + refusConf + " — coût " + (etude.cout_usd || 0).toFixed(2) + " USD");
+    (toutes.length ? "Terminée avec " + toutes.length + " requête(s) en échec : " + toutes.join(" ; ") : "Étude prête") + coupe + refusConf + manq + " — coût " + (etude.cout_usd || 0).toFixed(2) + " USD");
 }
 /* Relevé du lot de conformité : produits et PA posés sur les articles déjà relevés ; le résultat de l'analyse est conservé tel quel. */
 async function finaliserConformite(etude, res, erreurs, textes) {
@@ -227,9 +232,10 @@ async function finaliserConformite(etude, res, erreurs, textes) {
   const conf = MPEtude.construireResultat(lignes, { clauses: false }).conformite;
   const desig = {}; articles.forEach((a) => { desig[String(a.num)] = a.designation; });
   conf.forEach((c) => { c.designation = desig[String(c.num)] || ""; });
-  r.conformite = conf;
+  const nouveaux = {}; conf.forEach((c) => { nouveaux[String(c.num)] = 1; });
+  r.conformite = (r.conformite || []).filter((c) => !nouveaux[String(c.num)]).concat(conf);
   MPEtude.appliquerConformite(articles, conf);
-  etude.conformite = Object.assign(etude.conformite || {}, { fini_le: maintenantISO(), lignes: conf.length, produits: articles.filter((a) => a.marque || a.reference).length, pa_ia: articles.filter((a) => a.pa_source === "ia").length });
+  etude.conformite = Object.assign(etude.conformite || {}, { fini_le: maintenantISO(), lignes: r.conformite.length, produits: articles.filter((a) => a.marque || a.reference).length, pa_ia: articles.filter((a) => a.pa_source === "ia").length, manquants: articles.filter((a) => !a.marque && !a.reference).length });
   etude.resultat = r;
   terminer(etude, erreurs, true);
 }
@@ -304,7 +310,16 @@ async function finaliser(db, etude, params) {
   lot.fini_le = maintenantISO();
   const textes = await DEPS.lireTextes(etude);
   const erreurs = [];
-  Object.keys(res).forEach((k) => { const r = res[k]; if (r.type === "succeeded") cumulerUsage(etude, r.message.usage || {}); else erreurs.push(k + " : " + r.type + (r.error && r.error.error ? " (" + r.error.error.message + ")" : "")); });
+  lot.resultats = [];
+  Object.keys(res).forEach((k) => {
+    const r = res[k];
+    if (r.type === "succeeded") {
+      cumulerUsage(etude, r.message.usage || {});
+      lot.resultats.push({ requete: k, arret: r.message.stop_reason || null, jetons_sortie: (r.message.usage || {}).output_tokens || null });
+      if (r.message.stop_reason === "max_tokens") (etude.coupures = etude.coupures || []).push(k + " (" + ((r.message.usage || {}).output_tokens || "?") + " jetons)");
+    } else { lot.resultats.push({ requete: k, arret: r.type }); erreurs.push(k + " : " + r.type + (r.error && r.error.error ? " (" + r.error.error.message + ")" : "")); }
+  });
+  await DEPS.archiverLot(etude, lot, res);
   if (lot.phase === "ocr") {
     Object.keys(res).forEach((k) => {
       const r = res[k]; if (r.type !== "succeeded") return;
@@ -649,6 +664,10 @@ async function dossierComplet(db, etude, c) {
  * DEPS est remplaçable par la gate (etude-coffre-ia) pour exécuter ce chemin sans réseau. */
 const DEPS = {
   lireTextes,
+  archiverLot: async function (etude, lot, res) {
+    try { const cont = await conteneurBlob(B_ETUDES); await cont.getBlockBlobClient(etude.id + "/lots/" + lot.id + ".json").uploadData(Buffer.from(JSON.stringify(res)), { blobHTTPHeaders: { blobContentType: "application/json" } }); }
+    catch (e) { lot.archive_erreur = e.message; }
+  },
   telecharger: (blob) => blobSvc().getContainerClient(B_COFFRE).getBlobClient(blob).downloadToBuffer(),
   lire: (octets, mime, ctx, modele) => CIA.lire(octets, mime, ctx, modele),
   televerser: async (blob, octets, mime) => (await conteneurBlob(B_COFFRE)).getBlockBlobClient(blob).uploadData(octets, { blobHTTPHeaders: { blobContentType: mime } }),
@@ -909,10 +928,12 @@ module.exports = async function routesEtude(fn, context, req, outils) {
       if (!e || e.statut !== "prete" || e.type === "pre") { json(409, { error: "Étude introuvable ou pas prête : seule une étude complète prête se complète." }); return true; }
       const arts = (e.resultat && e.resultat.bordereau && e.resultat.bordereau.articles) || [];
       if (!arts.length) { json(409, { error: "Aucun article relevé : rien à compléter." }); return true; }
-      if ((e.resultat.conformite || []).length) { json(409, { error: "Marques, références et PA déjà renseignés (" + e.resultat.conformite.length + " lignes) : relancer l'étude pour les refaire." }); return true; }
+      /* Seuls les articles sans produit repartent (réponses coupées, ou étude antérieure au kit) ; les lignes déjà rendues sont gardées. */
+      const manquants = arts.filter((a) => !a.marque && !a.reference);
+      if (!manquants.length) { json(409, { error: "Tous les articles ont déjà une marque ou une référence (" + arts.length + ") : relancer l'étude pour les refaire." }); return true; }
       if (!CL.client()) { json(503, { error: "Clé de l'étude d'AO non configurée côté API (" + CL.NOM_CLE + ")." }); return true; }
       const textes = await DEPS.lireTextes(e);
-      const ok = await soumettreConformite(db, e, textes, arts, await lireParams(db));
+      const ok = await soumettreConformite(db, e, textes, manquants, await lireParams(db));
       e.journal = (e.journal || []).concat([{ le: maintenantISO(), statut: e.statut, libelle: (ok ? "Complément demandé par " : "Complément refusé pour ") + par + (ok ? "" : " : " + e.conformite.refus) }]).slice(-40);
       await C.items.upsert(e);
       if (!ok) { json(409, { error: "Non envoyé : " + e.conformite.refus }); return true; }

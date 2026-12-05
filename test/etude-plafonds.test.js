@@ -121,7 +121,7 @@ function conformiteKit() {
   ];
   var arts391 = []; for (var i = 1; i <= 391; i++) arts391.push({ num: String(i), designation: 'Article ' + i, unite: 'u', quantite: 1 });
   var rq = CL.requetesConformite(textesK.map(function (t) { return Object.assign({ origine: 'dce' }, t); }), { modele: params.modele, articles: arts391 });
-  check('391 articles → 10 paquets de 40 (conformite, conformite_2 … conformite_10)', rq.requetes.length === 10 && rq.requetes[0].custom_id === 'conformite' && rq.requetes[9].custom_id === 'conformite_10', rq.requetes.map(function (r) { return r.custom_id; }).join(','));
+  check('391 articles → 10 paquets de 40 (conformite, conformite_2 … conformite_10), sortie 32 000 jetons par paquet (16 000 coupait Kénitra v3)', rq.requetes.length === 10 && rq.requetes[0].custom_id === 'conformite' && rq.requetes[9].custom_id === 'conformite_10' && rq.requetes[0].params.max_tokens === 32000 && CL.SORTIE_ANALYSE === 32000, rq.requetes.map(function (r) { return r.custom_id; }).join(','));
   check('le second lot n\'envoie que le CPS (CCAP + CCTP), pas le DDO ni le RC', rq.documents.map(function (d) { return d.classe; }).join(',') === 'cps,cps' && rq.documents.length === 2, JSON.stringify(rq.documents.map(function (d) { return d.fichier; })));
   var estK = M.estimerCout(CL.caracteresEnvoyes(rq.requetes), CL.sortieMax(rq.requetes), params.modele, true);
   check('Kénitra : analyse 6,17 USD + conformité estimée tiennent sous le plafond de 20 USD par étude', estK > 0 && estK + 6.17 <= 20, 'conformité ' + estK.toFixed(2) + ' USD');
@@ -132,7 +132,8 @@ function conformiteKit() {
   CL.soumettre = function (reqs) { soumis++; var id = 'msgbatch_c6_' + soumis; lots[id] = reqs.map(function (r) { return r.custom_id; }); return Promise.resolve({ id: id }); };
   var textesE = [textesK[0], { fichier: 'A/CPS.pdf', classe: 'cps', lecture: 'texte', texte: '=== Page 1 ===\nArticle 3 : switch 24 ports PoE+ 370 W, 4 SFP+.', pages: [{ num: 1, debut: 14 }], feuilles: null }];
   R._interne.DEPS.lireTextes = function () { return Promise.resolve(textesE); };
-  var msg = function (txt) { return { type: 'succeeded', message: { usage: { input_tokens: 10000, output_tokens: 500 }, content: [{ type: 'text', text: txt }] } }; };
+  var msg = function (txt, arret) { return { type: 'succeeded', message: { stop_reason: arret || 'end_turn', usage: { input_tokens: 10000, output_tokens: arret ? 32000 : 500 }, content: [{ type: 'text', text: txt }] } }; };
+  var archives = []; R._interne.DEPS.archiverLot = function (et, lot, res) { archives.push(lot.id); return Promise.resolve(); };
   CL.resultatsLot = function (id) {
     if (lots[id] && lots[id][0] === 'conformite') return Promise.resolve({ conformite: msg('CONF: 1 | switch 24 ports PoE+ 370 W, 4 SFP+ | Conforme | STANDARD | Article 3 | Cisco | Catalyst C1300-24P-4X, 24 PoE+ 370 W, 4 SFP+ | 12500 | tarif distributeur Maroc moins remise | 24 ports PoE+ : 24 × 802.3at 370 W ; 4 SFP+ : 4 × 10G\nCONF: 2 | câble cat 6A | Conforme | STANDARD | Article 4 | Nexans | LANmark-6A U/FTP LSZH | 9.5 | prix public distributeur | cat 6A : 500 MHz') });
     return Promise.resolve({ analyse: msg('FAIT: caution_provisoire | 35 000,00 DH | Article 5'), memoire: msg('MEMOIRE: 1 | Présentation | Neurones présente son offre.'), bordereau: msg('ARTICLE: 1 | Switch 24 ports PoE+ | u | 2\nARTICLE: 2 | Câble U/FTP cat 6A | ml | 500') });
@@ -146,7 +147,29 @@ function conformiteKit() {
   }).then(function () {
     var a = eK.resultat.bordereau.articles;
     check('fin du second lot : étude PRÊTE, marques et références posées sur les 2 articles, PA estimé IA (12 500 et 9,50) en source « ia », justification, 2 lignes de conformité', eK.statut === 'prete' && a[0].marque === 'Cisco' && /C1300-24P-4X/.test(a[0].reference) && a[0].pa === 12500 && a[0].pa_source === 'ia' && /24 ports PoE\+/.test(a[0].justification) && a[1].marque === 'Nexans' && a[1].pa === 9.5 && eK.resultat.conformite.length === 2 && eK.resultat.conformite[0].designation === 'Switch 24 ports PoE+', eK.statut + ' ' + JSON.stringify(a[0]));
-    check('bilan écrit sur l\'étude : 2 produits, 2 PA IA ; libellé « Étude prête — coût »', eK.conformite.produits === 2 && eK.conformite.pa_ia === 2 && /^Étude prête — coût \d+\.\d\d USD$/.test(eK.statut_libelle), eK.statut_libelle);
+    check('bilan écrit sur l\'étude : 2 produits, 2 PA IA, 0 manquant ; libellé « Étude prête — coût »', eK.conformite.produits === 2 && eK.conformite.pa_ia === 2 && eK.conformite.manquants === 0 && /^Étude prête — coût \d+\.\d\d USD$/.test(eK.statut_libelle), eK.statut_libelle);
+    check('chaque requête porte son arrêt et ses jetons de sortie ; les deux lots sont archivés en Blob', eK.lots[1].resultats.length === 1 && eK.lots[1].resultats[0].arret === 'end_turn' && eK.lots[1].resultats[0].jetons_sortie === 500 && archives.length === 2, JSON.stringify(eK.lots[1].resultats));
+    // Kénitra v3 : réponse de conformité COUPÉE (max_tokens) → article manquant compté, coupure nommée, puis complément des seuls manquants.
+    var lotsC = lots; CL.resultatsLot = function (id) {
+      if (lotsC[id] && lotsC[id][0] === 'conformite' && !eC.conformite.fini_le) return Promise.resolve({ conformite: msg('CONF: 1 | switch | Conforme | STANDARD | Article 3 | Cisco | C1300-24P-4X | 12500 | tarif | ok', 'max_tokens') });
+      if (lotsC[id] && lotsC[id][0] === 'conformite') return Promise.resolve({ conformite: msg('CONF: 2 | câble | Conforme | STANDARD | Article 4 | Nexans | LANmark-6A | 9.5 | prix public | ok') });
+      return Promise.resolve({ analyse: msg('FAIT: caution_provisoire | 35 000,00 DH | Article 5', 'max_tokens'), memoire: msg('MEMOIRE: 1 | Présentation | x'), bordereau: msg('ARTICLE: 1 | Switch 24 ports PoE+ | u | 2\nARTICLE: 2 | Câble U/FTP cat 6A | ml | 500') });
+    };
+    var eC = { id: 'etude_c7_v1', veilleId: 'v', type: 'complete', type_ao: 'travaux', cout_usd: 5, journal: [], cree_le: new Date().toISOString(), modele: params.modele, lots: [{ phase: 'analyse', id: 'msgbatch_c7_analyse', soumis_le: new Date().toISOString() }], dce: { fichiers: [] }, conformite: {} };
+    return R._interne.finaliser(dbK, eC, params).then(function () { return R._interne.finaliser(dbK, eC, params); }).then(function () {
+      var a = eC.resultat.bordereau.articles;
+      check('réponses coupées (analyse, conformite) : étude prête mais le libellé NOMME les 2 coupures et le 1 article sans produit (aucune troncature muette)', eC.statut === 'prete' && eC.coupures.length === 2 && /2 réponse\(s\) coupée\(s\) par la limite de sortie \(analyse \(32000 jetons\), conformite \(32000 jetons\)\)/.test(eC.statut_libelle) && /1 article\(s\) sans produit ni PA : bouton/.test(eC.statut_libelle) && eC.conformite.manquants === 1 && a[0].marque === 'Cisco' && !a[1].marque, eC.statut_libelle);
+      // Complément : seul l'article 2 repart ; la ligne CONF de l'article 1 est gardée.
+      var manquants = a.filter(function (x) { return !x.marque && !x.reference; });
+      return R._interne.soumettreConformite(dbK, eC, textesE, manquants, params).then(function (ok) {
+        check('complément : 1 seul article envoyé (le manquant), étude repassée en cours', ok === true && eC.conformite.articles === 1 && eC.statut === 'analyse_en_cours' && eC.lots.length === 3, eC.statut + ' ' + eC.conformite.articles);
+        return R._interne.finaliser(dbK, eC, params);
+      }).then(function () {
+        var b = eC.resultat.bordereau.articles;
+        check('après complément : 2 lignes CONF (ancienne gardée + nouvelle), Nexans posé sur l\'article 2, 0 manquant, étude prête', eC.statut === 'prete' && eC.resultat.conformite.length === 2 && b[0].marque === 'Cisco' && b[1].marque === 'Nexans' && b[1].pa === 9.5 && eC.conformite.manquants === 0 && !/sans produit/.test(eC.statut_libelle), eC.statut_libelle + ' ' + eC.resultat.conformite.length);
+      });
+    });
+  }).then(function () {
     // Plafond atteint par l'analyse elle-même : le second lot est refusé, l'étude est prête SANS produits et le dit.
     var serreK = Object.assign({}, params, { plafond_etude_usd: 6.2 });
     var eR = { id: 'etude_c6_v2', veilleId: 'v', type: 'complete', type_ao: 'travaux', cout_usd: 6.17, journal: [], cree_le: new Date().toISOString(), modele: params.modele, lots: [{ phase: 'analyse', id: 'msgbatch_c6_analyse2', soumis_le: new Date().toISOString() }], dce: { fichiers: [] } };

@@ -208,7 +208,8 @@ function requetesEtude(docs, type, ctx) {
     custom_id: id,
     params: { model: modele, max_tokens: max, system: SYSTEME, messages: [{ role: "user", content: blocs.concat([{ type: "text", text: consigne }]) }] }
   });
-  const out = [req("analyse", consigneAnalyse(!pre), pre ? 8000 : 16000)];
+  /* Sortie autorisée : étude Kénitra v3 (05/12/2026) coupée à 16 000 jetons avant les sections du kit (jalons, notation, éviction…). */
+  const out = [req("analyse", consigneAnalyse(!pre), pre ? 8000 : SORTIE_ANALYSE)];
   if (!pre) {
     out.push(req("memoire", consigneMemoire(ctx.typeAo), 24000));
     const arts = ctx.articles || [];
@@ -217,10 +218,12 @@ function requetesEtude(docs, type, ctx) {
   }
   return { requetes: out, documents: env };
 }
-/* Paquets de 40 articles : la réponse tient dans la sortie (custom_id conformite, conformite_2, …). */
+/* Paquets de 40 articles (custom_id conformite, conformite_2, …). Sortie 32 000 jetons : à 16 000, les 8 paquets de Kénitra v3 ont été coupés
+ * en queue (dix champs, justification point par point ≈ 400 jetons par article) et 129 articles sur 304 sont restés sans produit. */
+const SORTIE_ANALYSE = 32000, SORTIE_CONFORMITE = 32000;
 function paquetsConformite(arts, req) {
   const out = [];
-  for (let i = 0; i < arts.length; i += CONF_PAR_PAQUET) { const k = i / CONF_PAR_PAQUET; out.push(req(k ? "conformite_" + (k + 1) : "conformite", consigneConformite(arts.slice(i, i + CONF_PAR_PAQUET)), 16000)); }
+  for (let i = 0; i < arts.length; i += CONF_PAR_PAQUET) { const k = i / CONF_PAR_PAQUET; out.push(req(k ? "conformite_" + (k + 1) : "conformite", consigneConformite(arts.slice(i, i + CONF_PAR_PAQUET)), SORTIE_CONFORMITE)); }
   return out;
 }
 /* Second lot « conformité » (kit AO, DG 05/12/2026) : quand les articles viennent de l'analyse (pas de tableur), marques, références et PA
@@ -305,7 +308,7 @@ async function resultatsLot(id) {
 }
 
 module.exports = {
-  MODELE_DEFAUT, NOM_CLE, client, SYSTEME, consigneAnalyse, consigneMemoire, consigneConformite, CONF_PAR_PAQUET, CONSIGNE_BORDEREAU, CONSIGNE_OCR,
+  MODELE_DEFAUT, NOM_CLE, client, SYSTEME, consigneAnalyse, consigneMemoire, consigneConformite, CONF_PAR_PAQUET, SORTIE_ANALYSE, SORTIE_CONFORMITE, CONSIGNE_BORDEREAU, CONSIGNE_OCR,
   blocDocument, documentsEtudies, documentsConformite, requetesEtude, requetesConformite, paquetsConformite, requeteOcr, caracteresEnvoyes, sortieMax, soumettre, etatLot, resultatsLot,
   JETONS_PAGE_PDF, VERSION_ESTIMATION, sortieOcrMax, pagesEstimees, requetesPourLot
 };
