@@ -107,6 +107,6 @@ appeler(dbEnCours, { id: 'etude_v1', veilleId: 'veille_1', quoi: 'dce', fichier:
   check('etude-ui.js : bouton « Ouvrir à la page N » sur la source citée (page du PDF, pas la ligne du tableur)', /boutonDce\(s\.fichier, s\.feuille \? null : s\.page\)/.test(ui));
   check('etude-ui.js : ouverture par quoi=dce&fichier= ; PDF en nouvel onglet avec #page=', /quoi=dce&fichier=/.test(ui) && /window\.open\(url \+ \(page \? '#page=' \+ page : ''\)/.test(ui));
   check('etude-ui.js : fenêtre bloquée → message, jamais silencieux', /a bloqué l\\'ouverture/.test(ui));
-  check('etude-ui.js : le clic est capté ([data-dce-fichier] dans la liste du closest)', /\[data-dce-fichier\],tr\[data-veille\]/.test(ui) && /hasAttribute\('data-dce-fichier'\)/.test(ui));
+  check('etude-ui.js : le clic est capté ([data-dce-fichier] dans la liste du closest)', /\[data-dce-fichier\],/.test(ui) && /hasAttribute\('data-dce-fichier'\)/.test(ui));
   fin();
 }).catch(function (e) { check('aucune exception non prévue', false, e && e.stack || String(e)); fin(); });

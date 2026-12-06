@@ -64,6 +64,8 @@ jobs:
         run: node test/etude-dialogue.test.js
       - name: Pièces du DCE ouvertes depuis l'étude (fichier listé seulement, inline ou téléchargement, tout statut)
         run: node test/etude-dce-fichiers.test.js
+      - name: Aperçu des pièces rédigées dans MP (Word → HTML lisible, mentions à compléter, PDF affiché, écarts nommés)
+        run: node test/etude-apercu.test.js
       - name: Page Études (une ligne par AO, rien de tronqué, aucun identifiant visible)
         run: node test/etude-liste.test.js
       - name: Front ES5 (contrôle syntaxique)

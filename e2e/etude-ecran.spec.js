@@ -268,3 +268,35 @@ test('Étude : ouvrir une pièce du DCE depuis la source citée et depuis l\'ong
   expect(l.petits).toEqual([]);
   expect(l.tronques).toEqual([]);
 });
+
+/* Aperçu d'une pièce rédigée (DG 06/12/2026 : « ouvrir et vérifier un document rédigé ») : « Ouvrir » affiche le Word converti dans une grande
+ * fenêtre (titres, tableau, mentions à compléter en évidence, écarts nommés, téléchargement du Word) ; un Excel s'ouvre dans Excel. */
+test('Étude : aperçu d\'une pièce rédigée du dossier de réponse', async ({ page }) => {
+  await monter(page);
+  await page.route('**/api/etude-fichier?**format=html**', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
+    nom: 'Declaration sur l\'honneur.docx', ext: 'docx', octets: 81697, stats: { paragraphes: 21, titres: 1, tableaux: 1, pages: 0, images: 1, sommaires: 0 },
+    avertissements: ['Aperçu de lecture : la mise en page n\'apparaît que dans le fichier Word.', '1 image(s) (logo) non affichée(s) dans l\'aperçu.'],
+    html: '<h1>Déclaration sur l\'honneur</h1><p>Je soussigné <mark>[à compléter : nom]</mark>, agissant pour Société fictive.</p><table><tr><th>Rubrique</th><th>Valeur</th></tr><tr><td>Capital</td><td><mark>[à compléter]</mark></td></tr></table>' }) }));
+  await page.evaluate(() => window.etudeOuvrir('veille_fixture', 'dossier'));
+  await expect(page.locator('[data-section="dossier"]')).toBeVisible();
+  await expect(page.locator('tr[data-piece="declaration_honneur"] [data-apercu="declaration_honneur"]')).toHaveText('Ouvrir');
+  await expect(page.locator('tr[data-piece="bordereau_prix"] [data-fichier="bordereau_prix"]')).toHaveText('Ouvrir dans Excel');
+  await expect(page.locator('tr[data-piece="bordereau_prix"] [data-apercu]')).toHaveCount(0);
+  await page.locator('tr[data-piece="declaration_honneur"] [data-apercu="declaration_honneur"]').click();
+  await expect(page.locator('#mod.show .et-apercu')).toBeVisible();
+  await expect(page.locator('#mbox')).toHaveClass(/large/);
+  await expect(page.locator('#mod.show .mt')).toContainText('Declaration sur l\'honneur.docx');
+  await expect(page.locator('#mod.show .et-apercu h1')).toHaveText('Déclaration sur l\'honneur');
+  await expect(page.locator('#mod.show .et-apercu mark')).toHaveCount(2);
+  await expect(page.locator('#mod.show .et-apercu th')).toHaveCount(2);
+  await expect(page.locator('#mod.show [data-apercu-telecharger="declaration_honneur"]')).toHaveText('Télécharger le Word');
+  await expect(page.locator('#mod.show .et-ap-pied')).toContainText('1 titre(s), 21 paragraphe(s), 1 tableau(x)');
+  await expect(page.locator('#mod.show .et-ap-pied')).toContainText('logo');
+  const l = await controlerLisibilite(page);
+  expect(l.petits).toEqual([]);
+  expect(l.tronques).toEqual([]);
+  await page.evaluate(() => window.closeMod());
+  // La fenêtre suivante (choix des références) revient à sa largeur normale.
+  await page.locator('button[data-valider="references"]').click();
+  await expect(page.locator('#mbox')).not.toHaveClass(/large/);
+});

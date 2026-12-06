@@ -81,6 +81,12 @@
     '.et-aside{position:sticky;top:12px}' +
     '.et-aside h2{display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap}' +
     '.et-docline{font-size:13px;color:#4a5672;margin-bottom:8px;word-break:break-word}' +
+    '.et-apercu{font-size:14px;line-height:1.55;color:var(--charte-encre);word-break:break-word}' +
+    '.et-apercu h1{font-size:22px;margin:0 0 14px}.et-apercu h2{font-size:18px;margin:22px 0 10px}.et-apercu h3{font-size:16px;margin:16px 0 8px}.et-apercu h4,.et-apercu h5{font-size:14px;margin:12px 0 6px}' +
+    '.et-apercu p{margin:0 0 8px;text-align:justify}.et-apercu p.et-ap-centre{text-align:center}.et-apercu p.et-ap-droite{text-align:right}.et-apercu ul{margin:0 0 8px 20px}' +
+    '.et-apercu table{border-collapse:collapse;width:100%;margin:8px 0 14px;font-size:13px}.et-apercu th,.et-apercu td{border:1px solid var(--charte-bord);padding:4px 7px;vertical-align:top;text-align:left}.et-apercu th{background:var(--charte-fond);font-weight:600}' +
+    '.et-apercu mark,.et-apercu .et-ap-note{background:var(--charte-statut-alerte-fond);color:var(--charte-statut-alerte-texte)}.et-apercu mark{font-style:italic;font-weight:600;padding:0 2px}.et-apercu .et-ap-note{padding:6px 8px;border-radius:4px}' +
+    '.et-apercu hr.et-ap-page{border:0;border-top:2px dashed var(--charte-bord);margin:18px 0}.et-ap-pied{display:flex;gap:12px;align-items:flex-start;margin-top:14px;flex-wrap:wrap}.et-ap-pied ul{margin:4px 0 0 16px}' +
     '.et-excerpt{font-family:Georgia,serif;font-size:15px;line-height:1.7;background:#f5f7fa;border-radius:8px;padding:14px 16px;white-space:pre-wrap;word-break:break-word}' +
     '.et-excerpt mark{background:#fff1a8;color:inherit;padding:0 2px;border-radius:2px}' +
     '.et-why{font-size:13px;color:#4a5672;margin-top:10px}.et-why b{color:#1d2a44}' +
@@ -171,7 +177,7 @@
     return '<div class="et-run" data-etat="prete"><p>' + (et.type === 'pre' ? 'Pré-étude' : 'Étude') + ' faite le <b>' + e(dateHeure(et.terminee_le || et.maj_le)) + '</b> sur le DCE téléchargé le ' + e(dateHeure(et.dce && et.dce.telecharge_le)) + ' : ' + e(desc) + '. <b>' + pointsAVerifier(r) + ' points à vérifier.</b> ' +
       (et.type === 'pre' ? 'Pré-étude courte : bordereau et dossier de réponse au bouton « Lancer l\'étude complète ».' : c.pretes + ' pièces du dossier sur ' + c.exigees + ' prêtes.') + ' Coût ' + (et.cout_usd != null ? et.cout_usd.toFixed(2) : '0.00') + ' USD, version ' + et.version + '.</p>' +
       '<div class="et-btns">' + (et.type === 'pre' ? '<button class="et-btn pri" data-action="lancer">Lancer l\'étude complète</button>' : '<button class="et-btn" data-action="lancer">Relancer l\'étude</button>') +
-      '<button class="et-btn" data-fichier="etude">Exporter en Word</button>' + (et.type === 'pre' ? '' : '<button class="et-btn pri" data-fichier="bordereau">Ouvrir le bordereau dans Excel</button>') + '</div></div>';
+      '<button class="et-btn" data-apercu="etude">Ouvrir l\'étude</button><button class="et-btn" data-fichier="etude">Exporter en Word</button>' + (et.type === 'pre' ? '' : '<button class="et-btn pri" data-fichier="bordereau">Ouvrir le bordereau dans Excel</button>') + '</div></div>';
   }
   function dateHeure(iso) {
     if (!iso) return 'date non renseignée';
@@ -238,6 +244,12 @@
       '<p class="et-note">Les PA viennent des conditions d\'achat de l\'ERP (' + ((r.bordereau && r.bordereau.catalogue) || 0) + ' prix connus) et des bons de commande des marchés passés. ' +
       (t.sans_pa ? 'Les ' + t.sans_pa + ' articles sans prix connu sont marqués « à consulter » dans l\'Excel, et le total ne les compte pas.' : 'Tous les articles ont un PA estimé.') + '</p></section>';
   }
+  /* Pièce produite par MP (DG 06/12/2026 : « ouvrir et vérifier un document rédigé ») : « Ouvrir » = aperçu dans MP pour un Word (téléchargement depuis
+   * l'aperçu), affichage par le navigateur pour un PDF ; un Excel s'ouvre dans Excel, où les formules restent vivantes. */
+  function boutonsPiece(type, libelle) {
+    if (M.formatPiece(type) === 'xlsx') return '<button class="et-btn sm" data-fichier="' + e(type) + '">' + e(libelle || 'Ouvrir dans Excel') + '</button>';
+    return '<button class="et-btn sm" data-apercu="' + e(type) + '">' + e(libelle || 'Ouvrir') + '</button>';
+  }
   function tableDossier(d, reg, maintenant) {
     var lignes = lignesDossier(d, maintenant), c = M.compteursDossier(lignes);
     if (!lignes.length) return '<section class="et-card" data-section="dossier"><h2>Dossier de réponse</h2><p class="et-info">Aucune pièce relevée dans le RC : ' + e(M.A_VERIFIER) + '.</p></section>';
@@ -247,8 +259,8 @@
       if (L.dossier !== cur) { cur = L.dossier; rows += '<tr class="et-gr"><td colspan="4">' + e(M.libelleDe(M.DOSSIERS, cur)) + '</td></tr>'; }
       var st = M.ETATS_LIGNE[L.etat] || { l: L.etat, c: 'neg' };
       var act = '';
-      if (L.origine === 'redige' || L.type === 'caution_provisoire') act = '<button class="et-btn sm" data-fichier="' + e(L.type) + '">' + (L.type === 'caution_provisoire' ? 'Lettre à la banque' : 'Ouvrir') + '</button>';
-      if (L.origine === 'propose') act = '<button class="et-btn sm" data-valider="' + e(L.type) + '">' + (L.type === 'references' ? 'Valider le choix' : 'Choisir les noms') + '</button>' + (L.etat === 'valide' || L.type === 'moyens_humains_techniques' ? ' <button class="et-btn sm" data-fichier="' + e(L.type) + '">Ouvrir</button>' : '');
+      if (L.origine === 'redige' || L.type === 'caution_provisoire') act = boutonsPiece(L.type, L.type === 'caution_provisoire' ? 'Lettre à la banque' : null);
+      if (L.origine === 'propose') act = '<button class="et-btn sm" data-valider="' + e(L.type) + '">' + (L.type === 'references' ? 'Valider le choix' : 'Choisir les noms') + '</button>' + (L.etat === 'valide' || L.type === 'moyens_humains_techniques' ? ' ' + boutonsPiece(L.type) : '');
       if (L.origine === 'coffre') act = L.action ? '<button class="et-btn sm" data-coffre="' + e(L.type) + '">' + e(L.action) + '</button>' : (L.coffreId ? '<button class="et-btn sm" data-voir-coffre="' + e(L.coffreId) + '">Voir</button>' : '');
       rows += '<tr data-piece="' + e(L.type) + '" data-etat="' + e(L.etat) + '"><td>' + e(L.piece) + (L.precision ? '<div class="et-note">' + e(L.precision) + '</div>' : '') + '<br>' + reg.btn(L, 'Pièce exigée par le RC') + '</td><td>' + e(L.detail || '') + '</td><td><span class="et-tag ' + st.c + '">' + e(st.l) + '</span></td><td>' + act + '</td></tr>';
     }
@@ -700,6 +712,25 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
       el.innerHTML = '<div class="info-box info-amber">Écran Étude : affichage impossible (' + window.esc(x.message) + ').</div>';
     }
   }
+  /* Aperçu d'une pièce produite par MP (DG 06/12/2026) : Word converti en page lisible dans une grande fenêtre (téléchargement du Word depuis
+   * l'aperçu, écarts nommés) ; PDF affiché par le navigateur ; Excel téléchargé. */
+  function apercu(type) {
+    var c = E.data && E.data.courante; if (!c) return;
+    var base = '/api/etude-fichier?id=' + encodeURIComponent(c.id) + '&veilleId=' + encodeURIComponent(c.veilleId) + '&quoi=' + encodeURIComponent(type);
+    var f = M.formatPiece(type);
+    if (f === 'pdf') { var w = window.open(base + '&inline=1', '_blank'); if (!w) msg('Le navigateur a bloqué l\'ouverture : autoriser les fenêtres pour MP.'); return; }
+    if (f !== 'docx') { telecharger(type); return; }
+    msg('Préparation de l\'aperçu…', true);
+    api(base + '&format=html').then(function (r) {
+      var av = (r.avertissements || []).map(function (a) { return '<li>' + window.esc(a) + '</li>'; }).join('');
+      var st = r.stats || {};
+      window.openMod(window.esc(r.nom || type), '<div class="et-apercu" data-apercu-doc="' + window.esc(type) + '">' + r.html + '</div>' +
+        '<div class="et-ap-pied"><button class="et-btn pri" data-apercu-telecharger="' + window.esc(type) + '" onclick="window.etudeTelecharger(this.getAttribute(\'data-apercu-telecharger\'))">Télécharger le Word</button>' +
+        '<div class="et-note">' + (st.titres || 0) + ' titre(s), ' + (st.paragraphes || 0) + ' paragraphe(s), ' + (st.tableaux || 0) + ' tableau(x)' + (av ? '<ul>' + av + '</ul>' : '') + '</div></div>', null);
+      document.getElementById('mbox').classList.add('large');
+    }).catch(function (x) { msg('Aperçu impossible : ' + x.message); });
+  }
+  window.etudeTelecharger = function (type) { telecharger(type); };
   /* Pièce du DCE (DG 06/12/2026) : PDF, image ou texte dans un nouvel onglet (à la page citée), autres formats téléchargés. */
   function ouvrirDce(fichier, page) {
     var c = E.data && E.data.courante; if (!c) return;
@@ -1075,13 +1106,14 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
 
   /* ---------- Délégation des clics ---------- */
   document.addEventListener('click', function (ev) {
-    var t = ev.target && ev.target.closest ? ev.target.closest('[data-src],[data-onglet],[data-action],[data-fichier],[data-valider],[data-coffre],[data-voir-coffre],[data-deposer],[data-nouvelle-version],[data-filtre-coffre],[data-modifier-coffre],[data-annuler-coffre],[data-annuler-version],[data-retablir-coffre],[data-lire-ia],[data-appliquer-ia],[data-garder-saisie],[data-ouvrir],[data-ref-ajouter],[data-ref-importer],[data-ref-modifier],[data-ref-annuler],[data-ref-retablir],[data-deposer-attestation],[data-cert-ajouter],[data-cert-importer],[data-cert-modifier],[data-cert-annuler],[data-cert-retablir],[data-cert-voir],[data-telecharger-url],[data-ref-scanner],[data-ref-confirmer],[data-dce-fichier],tr[data-veille]') : null;
+    var t = ev.target && ev.target.closest ? ev.target.closest('[data-src],[data-onglet],[data-action],[data-fichier],[data-valider],[data-coffre],[data-voir-coffre],[data-deposer],[data-nouvelle-version],[data-filtre-coffre],[data-modifier-coffre],[data-annuler-coffre],[data-annuler-version],[data-retablir-coffre],[data-lire-ia],[data-appliquer-ia],[data-garder-saisie],[data-ouvrir],[data-ref-ajouter],[data-ref-importer],[data-ref-modifier],[data-ref-annuler],[data-ref-retablir],[data-deposer-attestation],[data-cert-ajouter],[data-cert-importer],[data-cert-modifier],[data-cert-annuler],[data-cert-retablir],[data-cert-voir],[data-telecharger-url],[data-ref-scanner],[data-ref-confirmer],[data-dce-fichier],[data-apercu],tr[data-veille]') : null;
     if (!t || !pb() || !pb().contains(t)) return;
     if (t.hasAttribute('data-ouvrir')) { window.etudeOuvrir(t.getAttribute('data-ouvrir')); return; }
     if (t.hasAttribute('data-veille')) { window.etudeOuvrir(t.getAttribute('data-veille')); return; }
     if (t.hasAttribute('data-src')) { E.sel = +t.getAttribute('data-src'); dessiner(); var a = document.querySelector('[data-panneau-source]'); if (a && a.scrollIntoView && window.innerWidth < 980) a.scrollIntoView({ behavior: 'smooth' }); return; }
     if (t.hasAttribute('data-onglet')) { E.onglet = t.getAttribute('data-onglet'); E.sel = null; dessiner(); if (E.onglet === 'dialogue' && !E.dialogue) chargerDialogue(); return; }
     if (t.hasAttribute('data-appliquer')) { appliquerDialogue(+t.getAttribute('data-appliquer')); return; }
+    if (t.hasAttribute('data-apercu')) { apercu(t.getAttribute('data-apercu')); return; }
     if (t.hasAttribute('data-dce-fichier')) { ouvrirDce(t.getAttribute('data-dce-fichier'), t.getAttribute('data-dce-page')); return; }
     if (t.hasAttribute('data-fichier')) { telecharger(t.getAttribute('data-fichier')); return; }
     if (t.hasAttribute('data-valider')) { valider(t.getAttribute('data-valider')); return; }

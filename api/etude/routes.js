@@ -2,7 +2,7 @@
  *   GET  /api/etudes?veilleId=…        études de l'AO (versions), courante complète, coffre, fiche
  *   POST /api/etude-lancer             { veilleId, type: 'complete'|'pre' } → prépare le DCE et soumet le lot
  *   GET  /api/etudes-tick              avance les études en cours + pré-études automatiques (sans entrée, anonyme)
- *   GET  /api/etude-fichier?id=&quoi=  pièce générée (xlsx, docx, pdf, zip) ; quoi=dce&fichier=<chemin> : pièce du DCE (copie privée de l'étude, DG 06/12/2026)
+ *   GET  /api/etude-fichier?id=&quoi=  pièce générée (xlsx, docx, pdf, zip) ; &format=html : aperçu HTML d'une pièce Word ; &inline=1 : PDF affiché ; quoi=dce&fichier=<chemin> : pièce du DCE (copie privée de l'étude, DG 06/12/2026)
  *   POST /api/etude-valider            { etudeId, veilleId, quoi: 'moyens_humains'|'references', choix: [...] }
  *   GET/POST /api/etude-params         seuil de pré-étude, plafonds, consommation du mois
  *   GET/POST /api/coffre               documents de la société (liste ; dépôt ou nouvelle version)
@@ -27,6 +27,7 @@ const { BlobServiceClient, BlobSASPermissions } = require("@azure/storage-blob")
 const MPEtude = require("../etude-calc.js");
 const DLG = require("./dialogue.js");
 const DCE = require("./dce.js");
+const APERCU = require("./apercu.js");
 const CL = require("./claude.js");
 const SO = require("./sorties.js");
 const CIA = require("./coffre-ia.js");
@@ -597,6 +598,19 @@ const MIME_DCE = Object.assign({ doc: "application/msword", xls: "application/vn
   jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", gif: "image/gif", tif: "image/tiff", tiff: "image/tiff", dwg: "application/acad", dxf: "application/dxf", rtf: "application/rtf",
   pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation", rar: "application/vnd.rar", "7z": "application/x-7z-compressed" }, MIME);
 const INLINE_DCE = ["pdf", "jpg", "jpeg", "png", "gif", "txt"];
+/* Réponse pour une pièce générée (DG 06/12/2026 : « ouvrir et vérifier un document rédigé ») : format=html → aperçu JSON d'une pièce Word
+ * (415 nommé pour un autre format) ; inline=1 → PDF affiché par le navigateur ; sinon téléchargement. Pure : la gate l'exécute. */
+function reponseFichier(q, buf, nom) {
+  const ext = nom.split(".").pop().toLowerCase();
+  if (q.format === "html") {
+    const a = APERCU.apercuHtml(buf, ext);
+    if (!a) return { json: [415, { error: "Aperçu indisponible pour un fichier ." + ext + " (" + nom + ") : ouvrir le fichier", ext, nom }] };
+    return { json: [200, Object.assign({ nom, ext, octets: buf.length }, a)] };
+  }
+  const inline = q.inline === "1" && ext === "pdf";
+  return { res: { status: 200, isRaw: true, body: buf, headers: { "Content-Type": MIME[ext] || "application/octet-stream", "X-Content-Type-Options": "nosniff",
+    "Content-Disposition": (inline ? "inline" : "attachment") + "; filename*=UTF-8''" + encodeURIComponent(nom), "Cache-Control": "no-store" } } };
+}
 const PIECES = {
   bordereau: { nom: "Bordereau des prix - detail estimatif.xlsx", dossier: "FINANCIER", gen: async (c) => (await SO.bordereauXlsx(c)).buffer },
   etude: { nom: "Etude AO.docx", dossier: null, gen: (c) => SO.etudeWord(c) },
@@ -1040,8 +1054,8 @@ module.exports = async function routesEtude(fn, context, req, outils) {
       else if (q.quoi === "personnel") { json(200, { personnel: await personnelAvecCertifications(db, c.fiche ? c.fiche.date_limite : null) }); return true; }
       else if (PIECES[q.quoi]) { buf = await PIECES[q.quoi].gen(c); nom = PIECES[q.quoi].nom; }
       else { json(400, { error: "Pièce inconnue" }); return true; }
-      const ext = nom.split(".").pop();
-      context.res = { status: 200, isRaw: true, body: buf, headers: { "Content-Type": MIME[ext] || "application/octet-stream", "Content-Disposition": "attachment; filename*=UTF-8''" + encodeURIComponent(nom), "Cache-Control": "no-store" } };
+      const rep = reponseFichier(q, buf, nom);
+      if (rep.json) json(rep.json[0], rep.json[1]); else context.res = rep.res;
       return true;
     }
     if (fn === "etudePurger") {
@@ -1266,5 +1280,5 @@ module.exports = async function routesEtude(fn, context, req, outils) {
   }
   return false;
 };
-module.exports._interne = { MIME_DCE, INLINE_DCE, preparer, soumettreAnalyse, soumettreOcr, soumettreConformite, finaliserConformite, terminer, articlesTableur, contextePieces, tick, lancer, finaliser, PIECES, semainesDe, catalogueAchats, PARAMS_DEFAUT, texteOcrEnPages, cleRefusCourante, purgerRefusees, PURGE_LOT, analyserVersionCoffre, DEPS,
+module.exports._interne = { MIME_DCE, INLINE_DCE, reponseFichier, preparer, soumettreAnalyse, soumettreOcr, soumettreConformite, finaliserConformite, terminer, articlesTableur, contextePieces, tick, lancer, finaliser, PIECES, semainesDe, catalogueAchats, PARAMS_DEFAUT, texteOcrEnPages, cleRefusCourante, purgerRefusees, PURGE_LOT, analyserVersionCoffre, DEPS,
   lignesTableur, celluleTexte, referencesPour, choixReference, avecCertifications, C_REFERENCES, C_CERTIFS, C_LOTS, IMPORT_MAX_LIGNES, LOT_MAX_PAGES, LOT_GROUPES_PAR_APPEL, scannerAttestation, lireAttestationIA, enregistrerAttestation, rattacherDoublon, lotOuvrir, lotPage, lotAssembler };

@@ -155,6 +155,11 @@
   var LIBELLES_CLASSES = { avis: 'Avis', rc: 'RC', cps: 'CPS', bordereau: 'Bordereau des prix', plans: 'Plans',
     modele: "Modèle du maître d'ouvrage", autres: 'Autre document', archive: 'Archive', ignore: 'Écarté' };
 
+  /* Format du fichier de chaque pièce produite par MP (DG 06/12/2026 : « ouvrir et vérifier un document rédigé ») : Word → aperçu
+   * dans MP et téléchargement ; PDF → affiché par le navigateur ; Excel → ouvert dans Excel (formules vivantes). Par défaut : Word. */
+  var FORMAT_PIECES = { bordereau: 'xlsx', bordereau_prix: 'xlsx', sous_detail: 'xlsx', planning: 'pdf', dossier: 'zip' };
+  function formatPiece(type) { return FORMAT_PIECES[type] || 'docx'; }
+
   /* ---------- Lecture de la réponse (lignes + citations) ---------- */
   /* Page d'un caractère dans un document texte envoyé avec ses repères « === Page N === ». */
   function pageDe(docMeta, charIndex) {
@@ -1482,6 +1487,7 @@
     lireBordereauFeuilles: lireBordereauFeuilles, choisirFeuilles: choisirFeuilles, tableurBordereau: tableurBordereau, contexteDialogue: contexteDialogue, appliquerModifications: appliquerModifications, libelleModification: libelleModification, numerosCites: numerosCites, chercherPA: chercherPA, prixVente: prixVente, categorieArticle: categorieArticle, MARGES_DEFAUT: MARGES_DEFAUT, COEF_PA_DEFAUT: COEF_PA_DEFAUT, CATEGORIES: CATEGORIES, totauxBordereau: totauxBordereau,
     eligiblePreEtude: eligiblePreEtude, cleRefus: cleRefus, motifDejaEtudie: motifDejaEtudie, etudesAPurger: etudesAPurger, etudesAPurgerAuto: etudesAPurgerAuto,
     ETATS_ETUDE: ETATS_ETUDE, libelleEtatEtude: libelleEtatEtude, listeEtudes: listeEtudes, compteursEtudes: compteursEtudes,
-    coutUsd: coutUsd, estimerCout: estimerCout, controlePlafonds: controlePlafonds
+    coutUsd: coutUsd, estimerCout: estimerCout, controlePlafonds: controlePlafonds,
+    FORMAT_PIECES: FORMAT_PIECES, formatPiece: formatPiece
   };
 }));
