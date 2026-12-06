@@ -1215,6 +1215,60 @@
     '- Menus de MP : Veille AO (appels d\'offres relevés sur les portails, téléchargement du DCE, lancement d\'une étude), Études d\'AO (toutes les études), Documents de la société (coffre : attestations fiscale et CNSS, registre de commerce, qualifications, pouvoirs…), Références clients, Certifications des salariés, Paramètres (plafonds en USD, marges par catégorie, coefficient PA, modèles).',
     '- Pour montrer un fichier du DCE ou une pièce produite par MP à l\'utilisateur : appeler l\'outil afficher_documents (chemin exact ou type exact des listes ci-dessous) ; des boutons d\'ouverture apparaissent sous la réponse.'
   ].join('\n');
+  /* Contexte large (DG 06/12/2026 : « il faut donner à l'IA un contexte plus large ») : le TEXTE des documents du DCE, par ordre d'utilité
+     (avis, RC, CPS, bordereau, modèles, autres ; les petits d'abord dans une classe), jusqu'au budget de caractères. Un document qui dépasse est
+     coupé à une frontière de page et la coupure est NOMMÉE ; un document hors budget est nommé avec le moyen de le lire (lire_document). */
+  var ORDRE_CLASSES = ['avis', 'rc', 'cps', 'bordereau', 'modele', 'autres', 'plans', 'archive', 'ignore'];
+  var PARTIEL_MIN = 20000;
+  function pagesDe(texte) {
+    var out = [], re = /^=== Page (\d+) ===$/gm, m, prec = null;
+    while ((m = re.exec(texte))) { if (prec) prec.fin = m.index; prec = { num: +m[1], debut: m.index, fin: texte.length }; out.push(prec); }
+    if (!out.length) out.push({ num: 1, debut: 0, fin: texte.length });
+    return out;
+  }
+  function documentsDialogue(textes, budget) {
+    budget = budget == null ? 300000 : +budget;
+    var docs = (textes || []).filter(function (t) { return t && t.texte && t.texte.replace(/=== Page \d+ ===|\s/g, '').length > 0; });
+    docs.sort(function (a, b) { var ca = ORDRE_CLASSES.indexOf(a.classe), cb = ORDRE_CLASSES.indexOf(b.classe); if (ca < 0) ca = 99; if (cb < 0) cb = 99; return ca !== cb ? ca - cb : a.texte.length - b.texte.length; });
+    var reste = budget, L = [], inclus = [], exclus = [];
+    for (var i = 0; i < docs.length; i++) {
+      var d = docs[i], pages = pagesDe(d.texte), total = pages[pages.length - 1].num;
+      if (d.texte.length <= reste) {
+        L.push('<document fichier="' + d.fichier + '" classe="' + (LIBELLES_CLASSES[d.classe] || d.classe) + '" pages="' + total + '" complet="oui">\n' + d.texte + '\n</document>');
+        inclus.push({ fichier: d.fichier, classe: d.classe, caracteres: d.texte.length, complet: true, pages: '1–' + total }); reste -= d.texte.length; continue;
+      }
+      if (reste >= PARTIEL_MIN) {
+        var coupe = 0, derniere = 0;
+        for (var p = 0; p < pages.length; p++) { if (pages[p].fin <= reste) { coupe = pages[p].fin; derniere = pages[p].num; } else break; }
+        if (!coupe) { coupe = reste; derniere = pages[0].num; }
+        var suite = derniere < total ? (derniere + 1) + ' à ' + total : 'fin du texte';
+        L.push('<document fichier="' + d.fichier + '" classe="' + (LIBELLES_CLASSES[d.classe] || d.classe) + '" pages="' + total + '" complet="non" pages_incluses="1–' + derniere + '">\n' + d.texte.slice(0, coupe) + '\n[COUPÉ : pages ' + suite + ' non incluses — lire_document("' + d.fichier + '", page_debut, page_fin) pour les lire]\n</document>');
+        inclus.push({ fichier: d.fichier, classe: d.classe, caracteres: coupe, complet: false, pages: '1–' + derniere + ' sur ' + total }); reste = 0;
+      } else exclus.push({ fichier: d.fichier, classe: d.classe, caracteres: d.texte.length, motif: 'hors budget du contexte (' + d.texte.length + ' caractères) — lisible avec lire_document' });
+    }
+    var tete = 'DOCUMENTS DU DCE (texte extrait, ' + inclus.length + ' document(s) sur ' + docs.length + ', budget ' + budget + ' caractères) :';
+    if (exclus.length) tete += '\nNon inclus ici (à lire avec lire_document) : ' + exclus.map(function (x) { return x.fichier + ' (' + x.caracteres + ' car.)'; }).join(' ; ');
+    if (!docs.length) tete += '\n- aucun texte disponible';
+    return { texte: tete + (L.length ? '\n\n' + L.join('\n\n') : ''), inclus: inclus, exclus: exclus, caracteres: tete.length + L.join('').length };
+  }
+  /* Extrait d'un document pour l'outil lire_document : plage de pages, ou fenêtres autour d'un mot-clé ; plafond de caractères, coupure nommée. */
+  function extraitDocument(doc, o) {
+    o = o || {}; var max = o.max || 60000, texte = (doc && doc.texte) || '', pages = pagesDe(texte), total = pages[pages.length - 1].num;
+    if (!texte) return { pages: null, texte: 'Aucun texte extrait pour ce fichier (' + ((doc && doc.motif_lecture) || 'non lu') + ').', coupe: false, motif: 'sans texte' };
+    if (o.recherche) {
+      var cle = sansAccents(String(o.recherche)).toLowerCase(), bas = sansAccents(texte).toLowerCase(), occ = [], pos = 0, idx;
+      while ((idx = bas.indexOf(cle, pos)) >= 0 && occ.length < 12) { occ.push(idx); pos = idx + cle.length + 600; }
+      if (!occ.length) return { pages: null, texte: 'Aucune occurrence de « ' + o.recherche + ' » dans ' + doc.fichier + ' (' + total + ' pages).', coupe: false, motif: 'aucune occurrence' };
+      var morceaux = occ.map(function (k) { var pg = 1; for (var q = 0; q < pages.length; q++) if (pages[q].debut <= k) pg = pages[q].num; return '[page ' + pg + '] …' + texte.slice(Math.max(0, k - 700), k + 700).replace(/\s+/g, ' ') + '…'; });
+      var corps = morceaux.join('\n\n'), coupeR = corps.length > max;
+      return { pages: 'occurrences', texte: occ.length + ' occurrence(s) de « ' + o.recherche + ' » dans ' + doc.fichier + (occ.length >= 12 ? ' (12 premières)' : '') + ' :\n' + (coupeR ? corps.slice(0, max) + '\n[COUPÉ à ' + max + ' caractères]' : corps), coupe: coupeR, motif: coupeR ? 'coupé à ' + max : null };
+    }
+    var de = Math.max(1, Math.floor(+o.page_debut || 1)), a = Math.min(total, Math.floor(+o.page_fin || total)); if (a < de) a = de;
+    var sel = pages.filter(function (p) { return p.num >= de && p.num <= a; }), out = '', fin = de - 1, coupe = false;
+    for (var s = 0; s < sel.length; s++) { var morceau = texte.slice(sel[s].debut, sel[s].fin); if (out.length + morceau.length > max) { if (!out) { out = morceau.slice(0, max); fin = sel[s].num; } coupe = true; break; } out += morceau; fin = sel[s].num; }
+    if (coupe) out += '\n[COUPÉ : lecture arrêtée à la page ' + fin + ' (' + max + ' caractères au plus par lecture) — relire à partir de la page ' + (fin + 1) + ']';
+    return { pages: de + '–' + fin + (total > 1 ? ' sur ' + total : ''), texte: out, coupe: coupe, motif: coupe ? 'coupé à la page ' + fin : null };
+  }
   function contexteDialogue(etude, extras, message) {
     var r = (etude && etude.resultat) || {}, b = r.bordereau || {}, arts = b.articles || [], L = [], cites = numerosCites(message), detail = 0;
     L.push('AO n° ' + (etude.ref || 'non renseigné') + ' — ' + coupe(etude.objet, 200) + ' — maître d\'ouvrage : ' + coupe(etude.moa, 120) + ' — type : ' + (etude.type_ao || 'non renseigné'));
@@ -1244,9 +1298,12 @@
     L.push('\nFICHIERS DU DCE (' + fs.length + ' lus' + (ex.length ? ', ' + ex.length + ' écartés' : '') + ') — classe | chemin exact (à reprendre tel quel dans afficher_documents) | lecture | pages :');
     for (var fi = 0; fi < fs.length; fi++) L.push('- ' + (LIBELLES_CLASSES[fs[fi].classe] || fs[fi].classe) + ' | ' + fs[fi].fichier + ' | ' + (fs[fi].lecture || 'non lu') + ' | ' + (fs[fi].pages_total || '-'));
     if (!fs.length) L.push('- aucun fichier déplié (le DCE n\'a pas été lu par cette étude)');
+    var docsD = extras && extras.documents;
+    if (docsD) L.push('Texte inclus plus bas (section DOCUMENTS DU DCE) : ' + (docsD.inclus.length ? docsD.inclus.map(function (x) { return x.fichier.split('/').pop() + ' (' + (x.complet ? 'intégral' : 'pages ' + x.pages) + ')'; }).join(' ; ') : 'aucun') + '. Les autres fichiers se lisent avec lire_document (pages ou mot-clé).');
     var pieces = (extras && extras.pieces) || [];
     if (pieces.length) { L.push('\nPIÈCES PRODUITES PAR MP (dossier de réponse) — type exact (pour afficher_documents) | fichier | dossier :'); for (var pi = 0; pi < pieces.length; pi++) L.push('- ' + pieces[pi].type + ' | ' + pieces[pi].nom + ' | ' + (pieces[pi].dossier || 'hors dossier')); }
     L.push('\n' + GUIDE_MP);
+    if (docsD && docsD.texte) L.push('\n' + docsD.texte);
     var texte = L.join('\n'), details = D.length ? 'DÉTAIL DES ARTICLES CITÉS :\n' + D.join('\n') : '';
     return { texte: texte, details: details, caracteres: texte.length + details.length, articles: arts.length, detailles: detail };
   }
@@ -1506,6 +1563,6 @@
     eligiblePreEtude: eligiblePreEtude, cleRefus: cleRefus, motifDejaEtudie: motifDejaEtudie, etudesAPurger: etudesAPurger, etudesAPurgerAuto: etudesAPurgerAuto,
     ETATS_ETUDE: ETATS_ETUDE, libelleEtatEtude: libelleEtatEtude, listeEtudes: listeEtudes, compteursEtudes: compteursEtudes,
     coutUsd: coutUsd, estimerCout: estimerCout, controlePlafonds: controlePlafonds,
-    FORMAT_PIECES: FORMAT_PIECES, formatPiece: formatPiece, GUIDE_MP: GUIDE_MP
+    FORMAT_PIECES: FORMAT_PIECES, formatPiece: formatPiece, GUIDE_MP: GUIDE_MP, documentsDialogue: documentsDialogue, extraitDocument: extraitDocument, pagesDe: pagesDe
   };
 }));

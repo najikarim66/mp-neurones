@@ -49,6 +49,8 @@ const TYPES_FICHIER = { "application/pdf": "pdf", "image/jpeg": "jpg", "image/pn
 
 const PARAMS_DEFAUT = { id: "etude_params", seuil_pre_etude: 50, pre_etude_active: true, plafond_etude_usd: 20, plafond_mois_usd: 40,
   modele: CL.MODELE_DEFAUT, marge_defaut: 0.3, pre_etude_depuis: null,
+  /* Contexte large du dialogue (DG 06/12/2026) : caractères de texte des documents du DCE mis dans le contexte (en cache) ; le reste à la demande. */
+  dialogue_documents_chars: 300000,
   /* Kit AO (DG 04/12/2026) : marges par catégorie et coefficient PA du bordereau v4. */
   marges: { active: 0.08, passive: 0.15, service: 0.2 }, coef_pa: 0.75,
   coffre_rappel_jours: MPEtude.COFFRE_RAPPEL_JOURS, coffre_analyse_ia: true };
@@ -997,6 +999,17 @@ module.exports = async function routesEtude(fn, context, req, outils) {
       const veilleD = await lireVeille(db, e.veilleId), ficheD = await lireFiche(db, veilleD), artsD = (e.resultat && e.resultat.bordereau && e.resultat.bordereau.articles) || [];
       const extras = { totaux: MPEtude.totauxBordereau(artsD, ficheD && ficheD.budget_estime != null ? ficheD.budget_estime : (veilleD && veilleD.estimation_mo)),
         pieces: Object.keys(PIECES).map((k) => ({ type: k, nom: PIECES[k].nom, dossier: PIECES[k].dossier })) };
+      // Contexte large (DG 06/12/2026) : texte des documents du DCE jusqu'au budget, le reste lisible par l'outil lire_document.
+      let textesD = [], textesMotif = null;
+      try { textesD = await DEPS.lireTextes(e); } catch (x) { textesMotif = x.message; }
+      const budgetDocs = params.dialogue_documents_chars != null ? +params.dialogue_documents_chars : PARAMS_DEFAUT.dialogue_documents_chars;
+      extras.documents = textesMotif ? { texte: "DOCUMENTS DU DCE : textes indisponibles (" + textesMotif + ")", inclus: [], exclus: [], caracteres: 0 } : MPEtude.documentsDialogue(textesD, budgetDocs);
+      const lireDocument = (inp) => {
+        const voulu = String((inp || {}).fichier || ""), nomBas = voulu.split("/").pop().toLowerCase();
+        const doc = textesD.find((t) => t.fichier === voulu) || textesD.find((t) => t.fichier.split("/").pop().toLowerCase() === nomBas);
+        if (!doc) return { fichier: voulu, pages: null, texte: "Fichier absent du DCE de cette étude : " + (voulu || "(aucun nom)") + ". Fichiers disponibles : " + textesD.map((t) => t.fichier).join(" ; ").slice(0, 3000), coupe: false, motif: "fichier absent" };
+        return Object.assign({ fichier: doc.fichier }, MPEtude.extraitDocument(doc, { page_debut: inp.page_debut, page_fin: inp.page_fin, recherche: inp.recherche, max: DLG.LECTURE_MAX_CARACTERES }));
+      };
       const ctxTexte = MPEtude.contexteDialogue(e, extras, message);
       const est = MPEtude.estimerCout(ctxTexte.caracteres + message.length + (d.messages || []).slice(-DLG.TOURS_HISTORIQUE * 2).reduce((n, m) => n + (m.texte || "").length, 0), DLG.SORTIE_DIALOGUE, modele, false);
       const pl = MPEtude.controlePlafonds(est + (e.cout_usd || 0), await consoMois(db, moisCourant()) - (e.cout_usd || 0), params);
@@ -1004,9 +1017,11 @@ module.exports = async function routesEtude(fn, context, req, outils) {
       d.messages.push({ role: "utilisateur", texte: message, par, le });
       let rep;
       try {
-        const t = await DLG.tourDialogue(CL.client(), { modele, contexte: ctxTexte.texte, details: ctxTexte.details, historique: d.messages.slice(0, -1), message });
+        const t = await DLG.tourDialogue(CL.client(), { modele, contexte: ctxTexte.texte, details: ctxTexte.details, historique: d.messages.slice(0, -1), message, lireDocument });
         rep = { role: "ia", texte: t.texte, propositions: t.propositions, modele: t.modele, cout_usd: t.cout_usd, usage: t.usage, arret: t.arret, contexte: { caracteres: ctxTexte.caracteres, articles: ctxTexte.articles, detailles: ctxTexte.detailles, cache_lu: (t.usage || {}).cache_read_input_tokens || 0, cache_ecrit: (t.usage || {}).cache_creation_input_tokens || 0 }, le: maintenantISO() };
         if (t.arret === "max_tokens") rep.coupe = true;
+        if ((t.lectures || []).length) rep.lectures = t.lectures;
+        rep.contexte.documents_inclus = extras.documents.inclus.length; rep.contexte.documents_caracteres = extras.documents.caracteres || 0; rep.contexte.appels = t.appels || 1;
         // Documents à ouvrir (DG 06/12/2026) : seuls ceux qui existent ; les autres sont écartés avec motif.
         const vd = DLG.validerDocuments(t.documents, e, extras.pieces);
         if (vd.documents.length) rep.documents = vd.documents;

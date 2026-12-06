@@ -19,6 +19,9 @@ const MODELE_DIALOGUE_DEFAUT = "claude-sonnet-5-5";
 const SORTIE_DIALOGUE = 2500;
 const DELAI_MS = 40000;
 const TOURS_HISTORIQUE = 8;
+/* Lectures de documents par tour (outil lire_document) : chaque lecture est un aller-retour de plus dans les 40 s. */
+const LECTURES_MAX = 2;
+const LECTURE_MAX_CARACTERES = 60000;
 
 /* DG 06/12/2026 : « que l'IA puisse répondre à tout et pas uniquement sur l'étude ; me dire où se trouvent les fichiers, afficher l'avis » :
  * la consigne couvre l'étude (sans rien inventer), l'application MP (guide dans le contexte) et le métier en général ; l'outil afficher_documents
@@ -29,7 +32,8 @@ const SYSTEME = [
   "Quand l'utilisateur veut voir, ouvrir, afficher ou retrouver un fichier du DCE (avis, RC, CPS, bordereau, plans…) ou une pièce produite par MP, tu appelles l'outil afficher_documents avec le chemin exact (liste FICHIERS DU DCE) ou le type exact (liste PIÈCES PRODUITES PAR MP), et tu dis en une phrase où il se trouve dans MP. Tu ne lis pas le contenu des fichiers du DCE au-delà de ce que le contexte résume : si on te demande un détail qui n'y est pas, dis-le et ouvre le fichier.",
   "Quand l'utilisateur veut modifier ou ajouter quelque chose dans l'étude (produit, référence, prix d'achat, justification, article du bordereau, chapitre du mémoire, fait), tu appelles l'outil proposer_modifications avec des modifications précises et complètes ; tu expliques en une phrase chacune. Elles ne s'appliquent qu'après son accord dans l'écran.",
   "Un prix d'achat que tu proposes est une estimation (± 25 %) et tu le dis dans le motif ; une référence produit doit exister sur le marché marocain et répondre au descriptif cité.",
-  "Pour une question sans modification ni document à montrer, réponds simplement, sans appeler d'outil.",
+  "Le TEXTE des principaux documents du DCE est dans le contexte (section DOCUMENTS DU DCE : avis, RC, CPS, bordereau… ; un document coupé ou non inclus y est nommé) : tu t'en sers pour répondre et tu cites le fichier et la page. Pour un passage absent (document non inclus, pages coupées), appelle l'outil lire_document (plage de pages courte, ou mot-clé) : au plus deux lectures par tour, pour tenir en 40 secondes.",
+  "Pour une question sans modification, sans document à montrer ni à lire, réponds simplement, sans appeler d'outil.",
   "Sois bref : l'écran coupe au-delà de 40 secondes. Pas de tableau de plus de six lignes ; une liste longue se résume (compte, exemples) et se détaille sur demande. Les modifications détaillées vont dans l'outil, pas dans le texte."
 ].join("\n");
 
@@ -88,6 +92,21 @@ const OUTIL_DOCS = {
   }
 };
 
+const OUTIL_LIRE = {
+  name: "lire_document",
+  description: "Lit un passage du texte extrait d'un fichier du DCE : une plage de pages (page_debut, page_fin) ou les occurrences d'un mot-clé (recherche). 60 000 caractères au plus par lecture ; la coupure est nommée. Inutile pour un document déjà complet dans DOCUMENTS DU DCE.",
+  input_schema: {
+    type: "object",
+    properties: {
+      fichier: { type: "string", description: "Chemin exact tel que listé dans FICHIERS DU DCE." },
+      page_debut: { type: "integer", description: "Première page à lire (défaut 1)." },
+      page_fin: { type: "integer", description: "Dernière page à lire (défaut : dernière du document ; garder une plage courte)." },
+      recherche: { type: "string", description: "Mot-clé : renvoie les passages autour de chaque occurrence (12 au plus) avec leur page." }
+    },
+    required: ["fichier"]
+  }
+};
+
 /* Ne garde que des documents qui existent : un chemin du DCE listé dans l'étude (ou son seul nom de fichier, sans tenir compte de la casse), un type
  * de pièce connu. Tout écarté porte son motif (§7). */
 function validerDocuments(docs, etude, pieces) {
@@ -134,7 +153,7 @@ function requeteTour(o) {
   /* Cache de prompt (doc relue le 05/12/2026) : le bloc du contexte est le même d'un tour à l'autre tant que l'étude ne change pas ;
    * les tours sont séquentiels, donc relus (contrairement aux lots). Point de cache sur le contexte : system + outils + contexte. */
   const system = [{ type: "text", text: SYSTEME }, { type: "text", text: "<contexte_etude>\n" + o.contexte + "\n</contexte_etude>", cache_control: { type: "ephemeral" } }];
-  return { model: o.modele || MODELE_DIALOGUE_DEFAUT, max_tokens: SORTIE_DIALOGUE, system, tools: [OUTIL, OUTIL_DOCS], messages: fusion };
+  return { model: o.modele || MODELE_DIALOGUE_DEFAUT, max_tokens: SORTIE_DIALOGUE, system, tools: [OUTIL, OUTIL_DOCS, OUTIL_LIRE], messages: fusion };
 }
 
 /* Lit la réponse : texte + propositions (une par modification de l'outil), coût hors lot. */
@@ -150,15 +169,45 @@ function lireReponse(r, modele) {
   return { texte: texte || (propositions.length ? "Modifications proposées ci-dessous." : (documents.length ? "Documents à ouvrir ci-dessous." : "(réponse vide)")), propositions, documents, usage: r.usage || {}, cout_usd: MPEtude.coutUsd(r.usage || {}, modele, false) || 0, arret: r.stop_reason || null };
 }
 
+const longueur = (c) => (typeof c === "string" ? c.length : JSON.stringify(c || "").length);
+/* Un tour = un appel, plus un aller-retour par lecture demandée par le modèle (lire_document, exécutée par o.lireDocument, au plus LECTURES_MAX),
+ * le tout sous le même minuteur de 40 s. Chaque tool_use reçoit son tool_result (exigence de l'API) ; propositions et documents à afficher sont
+ * seulement enregistrés (l'utilisateur agit à l'écran). Usage et coût cumulés ; lectures journalisées (fichier, pages, mot-clé, coupure). */
 async function tourDialogue(client, o) {
   const modele = o.modele || MODELE_DIALOGUE_DEFAUT;
   const requete = requeteTour(Object.assign({}, o, { modele }));
+  const caracteres_envoyes = requete.messages.reduce((n, m) => n + longueur(m.content), 0) + requete.system.reduce((n, s) => n + s.text.length, 0);
   const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
   const minuteur = ctrl ? setTimeout(() => ctrl.abort(), o.delai_ms || DELAI_MS) : null;
+  const total = { textes: [], propositions: [], documents: [], lectures: [], usage: { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }, cout_usd: 0, arret: null, appels: 0 };
+  const max = o.lectures_max != null ? o.lectures_max : LECTURES_MAX;
   try {
-    const r = await DEPS.appeler(client, requete, ctrl ? { signal: ctrl.signal } : undefined);
-    return Object.assign(lireReponse(r, modele), { modele, caracteres_envoyes: requete.messages.reduce((n, m) => n + m.content.length, 0) + requete.system.reduce((n, s) => n + s.text.length, 0) });
+    for (let n = 0; n <= max; n++) {
+      const r = await DEPS.appeler(client, requete, ctrl ? { signal: ctrl.signal } : undefined);
+      total.appels++;
+      const lu = lireReponse(r, modele);
+      if (lu.texte && !/^(\(réponse vide\)|Modifications proposées ci-dessous\.|Documents à ouvrir ci-dessous\.)$/.test(lu.texte)) total.textes.push(lu.texte);
+      total.propositions.push(...lu.propositions); total.documents.push(...lu.documents);
+      Object.keys(total.usage).forEach((k) => { total.usage[k] += (lu.usage || {})[k] || 0; });
+      total.cout_usd = Math.round((total.cout_usd + (lu.cout_usd || 0)) * 10000) / 10000; total.arret = lu.arret;
+      const outils = (r.content || []).filter((b) => b.type === "tool_use");
+      const lectures = outils.filter((b) => b.name === OUTIL_LIRE.name);
+      if (r.stop_reason !== "tool_use" || !lectures.length || typeof o.lireDocument !== "function" || n === max) {
+        if (lectures.length && n === max) total.lectures.push({ fichier: (lectures[0].input || {}).fichier || null, pages: null, caracteres: 0, coupe: false, motif: "lecture refusée : " + max + " lecture(s) au plus par tour" });
+        break;
+      }
+      const resultats = outils.map((b) => {
+        if (b.name !== OUTIL_LIRE.name) return { type: "tool_result", tool_use_id: b.id, content: "Enregistré : présenté à l'utilisateur sous ta réponse." };
+        const inp = b.input || {}, ex = o.lireDocument(inp) || { texte: "(lecture impossible)" };
+        const texte = String(ex.texte || "").slice(0, LECTURE_MAX_CARACTERES + 200);
+        total.lectures.push({ fichier: ex.fichier || inp.fichier || null, pages: ex.pages || null, recherche: inp.recherche || null, caracteres: texte.length, coupe: !!ex.coupe, motif: ex.motif || null });
+        return { type: "tool_result", tool_use_id: b.id, content: texte };
+      });
+      requete.messages.push({ role: "assistant", content: r.content }, { role: "user", content: resultats });
+    }
   } finally { if (minuteur) clearTimeout(minuteur); }
+  const texte = total.textes.join("\n\n") || (total.propositions.length ? "Modifications proposées ci-dessous." : (total.documents.length ? "Documents à ouvrir ci-dessous." : "(réponse vide)"));
+  return { texte, propositions: total.propositions, documents: total.documents, lectures: total.lectures, usage: total.usage, cout_usd: total.cout_usd, arret: total.arret, appels: total.appels, modele, caracteres_envoyes };
 }
 
-module.exports = { MODELE_DIALOGUE_DEFAUT, SORTIE_DIALOGUE, DELAI_MS, TOURS_HISTORIQUE, SYSTEME, OUTIL, OUTIL_DOCS, DEPS, requeteTour, lireReponse, tourDialogue, validerDocuments };
+module.exports = { MODELE_DIALOGUE_DEFAUT, SORTIE_DIALOGUE, DELAI_MS, TOURS_HISTORIQUE, LECTURES_MAX, LECTURE_MAX_CARACTERES, SYSTEME, OUTIL, OUTIL_DOCS, OUTIL_LIRE, DEPS, requeteTour, lireReponse, tourDialogue, validerDocuments };

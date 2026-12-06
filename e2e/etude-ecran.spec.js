@@ -308,7 +308,8 @@ test('Étude : le dialogue affiche des boutons d\'ouverture pour les documents c
     { role: 'utilisateur', texte: 'Montre-moi l\'avis d\'appel d\'offres et la déclaration sur l\'honneur.', par: 'dg@test', le: '2026-12-06T18:00:00.000Z' },
     { role: 'ia', texte: 'L\'avis est dans l\'onglet « Fichiers du DCE » ; la déclaration dans « Dossier de réponse ». Les voici.', modele: 'claude-sonnet-5-5', cout_usd: 0.05, le: '2026-12-06T18:00:08.000Z',
       documents: [{ type: 'dce', fichier: 'Fixture/RC fictif.pdf', page: 1, libelle: 'Règlement de consultation (p. 1)' }, { type: 'piece', piece: 'declaration_honneur', nom: 'Declaration sur l\'honneur.docx', libelle: 'Déclaration sur l\'honneur' }, { type: 'dce', fichier: 'Fixture/BPDE fictif.xlsx', page: null, libelle: 'BPDE fictif.xlsx' }],
-      documents_ecartes: [{ type: 'dce', fichier: 'Avis.pdf', motif: 'fichier absent du DCE de cette étude : Avis.pdf' }] }
+      documents_ecartes: [{ type: 'dce', fichier: 'Avis.pdf', motif: 'fichier absent du DCE de cette étude : Avis.pdf' }],
+      lectures: [{ fichier: 'Fixture/CPS fictif.pdf', pages: 'occurrences', recherche: 'TGBT', caracteres: 1400, coupe: false, motif: null }] }
   ], cout_usd: 0.05 }, modele: 'claude-sonnet-5-5' };
   await page.route('**/api/etude-dialogue?**', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(fil) }));
   await page.route('**/api/etude-fichier?**format=html**', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ nom: 'Declaration sur l\'honneur.docx', ext: 'docx', stats: {}, avertissements: [], html: '<h1>Déclaration</h1>' }) }));
@@ -324,6 +325,7 @@ test('Étude : le dialogue affiche des boutons d\'ouverture pour les documents c
   await expect(docs.nth(1)).toHaveAttribute('data-apercu', 'declaration_honneur');
   await expect(docs.nth(2)).toHaveText('BPDE fictif.xlsx');
   await expect(page.locator('[data-dlg="ia"]')).toContainText('Non ouvrable : fichier absent du DCE de cette étude : Avis.pdf');
+  await expect(page.locator('[data-dlg="ia"] .et-dlg-meta')).toContainText('a lu : CPS fictif.pdf p. occurrences (« TGBT »)');
   await docs.nth(0).click();
   expect(await page.evaluate(() => window.__ouverts)).toEqual(['/api/etude-fichier?id=etude_veille_fixture_v1&veilleId=veille_fixture&quoi=dce&fichier=Fixture%2FRC%20fictif.pdf#page=1']);
   await docs.nth(1).click();
