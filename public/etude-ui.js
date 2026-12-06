@@ -287,6 +287,12 @@
       return '<div class="et-q" data-question="1">' + e(q.question) + '<div class="why">' + e(q.motif) + ' ' + reg.btn(q, q.motif) + '</div></div>';
     }).join('') + '<button class="et-btn" data-action="copier-questions">Copier les questions</button></section>';
   }
+  /* Pièce du DCE (DG 06/12/2026) : PDF, image ou texte s'ouvrent dans le navigateur (à la page citée) ; les autres formats se téléchargent. */
+  var FORMATS_AFFICHABLES = ['pdf', 'jpg', 'jpeg', 'png', 'gif', 'txt'];
+  function boutonDce(fichier, page, libelle) {
+    var voir = FORMATS_AFFICHABLES.indexOf(String(fichier).toLowerCase().split('.').pop()) >= 0;
+    return '<button class="et-btn sm" data-dce-fichier="' + e(fichier) + '"' + (voir && page ? ' data-dce-page="' + (+page) + '"' : '') + '>' + e(libelle || (voir ? (page ? 'Ouvrir à la page ' + page : 'Ouvrir') : 'Télécharger')) + '</button>';
+  }
   function panneauSource(d, reg, sel) {
     var et = d.courante, fichiers = (et && et.dce && et.dce.fichiers) || [];
     var liste = fichiers.map(function (f) {
@@ -300,7 +306,7 @@
       var s = x.item && x.item.sources && x.item.sources[0];
       if (s) {
         titre = x.etat.libelle;
-        corps = '<div class="et-docline" data-source-doc="1">' + e(M.LIBELLES_CLASSES[s.classe] || s.classe) + ' · ' + e(String(s.fichier).split('/').pop()) + (s.page ? ' · page ' + s.page : '') + (s.feuille ? ' · feuille ' + e(s.feuille) + ', ligne ' + s.ligne : '') + '</div>' +
+        corps = '<div class="et-docline" data-source-doc="1">' + e(M.LIBELLES_CLASSES[s.classe] || s.classe) + ' · ' + e(String(s.fichier).split('/').pop()) + (s.page ? ' · page ' + s.page : '') + (s.feuille ? ' · feuille ' + e(s.feuille) + ', ligne ' + s.ligne : '') + ' ' + boutonDce(s.fichier, s.feuille ? null : s.page) + '</div>' +
           '<div class="et-excerpt" data-extrait="1">' + (s.avant ? e(s.avant) : '') + '<mark>' + e(s.extrait) + '</mark>' + (s.apres ? e(s.apres) : '') + '</div>' +
           (x.item.sources.length > 1 ? '<div class="et-why">' + (x.item.sources.length - 1) + ' autre(s) extrait(s) cité(s) : ' + x.item.sources.slice(1).map(function (o) { return '« ' + e(o.extrait) + ' »' + (o.page ? ' (p. ' + o.page + ')' : ''); }).join(' ; ') + '</div>' : '');
       } else {
@@ -364,10 +370,10 @@
     if (!et || !et.dce) return '<section class="et-card"><h2>Fichiers du DCE</h2><p class="et-note">Le DCE n\'a pas encore été déplié par une étude.</p></section>';
     var rows = fs.map(function (f) {
       var l = f.lecture === 'texte' ? 'Texte lu' : (f.lecture === 'ocr' ? 'Lu par OCR' : (f.lecture === 'tableur' ? 'Tableur lu' : 'Non lu'));
-      return '<tr><td>' + e(f.fichier) + '</td><td>' + e(M.LIBELLES_CLASSES[f.classe] || f.classe) + '<div class="et-note">' + e(f.motif_classe || '') + '</div></td><td>' + e(l) + (f.motif_lecture ? '<div class="et-note">' + e(f.motif_lecture) + '</div>' : '') + '</td><td class="n">' + (f.pages_total || 'sans pagination') + '</td></tr>';
+      return '<tr><td>' + e(f.fichier) + '</td><td>' + e(M.LIBELLES_CLASSES[f.classe] || f.classe) + '<div class="et-note">' + e(f.motif_classe || '') + '</div></td><td>' + e(l) + (f.motif_lecture ? '<div class="et-note">' + e(f.motif_lecture) + '</div>' : '') + '</td><td class="n">' + (f.pages_total || 'sans pagination') + '</td><td>' + boutonDce(f.fichier) + '</td></tr>';
     }).join('');
-    var exr = ex.map(function (x) { return '<tr><td>' + e(x.chemin) + '</td><td colspan="3">Écarté : ' + e(x.motif) + '</td></tr>'; }).join('');
-    return '<section class="et-card" data-section="dce"><h2>Fichiers du DCE <small>' + fs.length + ' lus · ' + ex.length + ' écartés</small></h2><div class="et-tbl"><table><thead><tr><th>Fichier</th><th>Classement</th><th>Lecture</th><th>Pages</th></tr></thead><tbody>' + rows + exr + '</tbody></table></div></section>';
+    var exr = ex.map(function (x) { return '<tr><td>' + e(x.chemin) + '</td><td colspan="4">Écarté : ' + e(x.motif) + '</td></tr>'; }).join('');
+    return '<section class="et-card" data-section="dce"><h2>Fichiers du DCE <small>' + fs.length + ' lus · ' + ex.length + ' écartés</small></h2><div class="et-tbl"><table><thead><tr><th>Fichier</th><th>Classement</th><th>Lecture</th><th>Pages</th><th>Pièce</th></tr></thead><tbody>' + rows + exr + '</tbody></table></div><p class="et-note">Copie privée des pièces faite au lancement de l\x27étude : elle reste disponible après l\x27effacement du DCE de la veille (30 jours). Les PDF s\x27ouvrent dans le navigateur, à la page citée depuis l\x27étude.</p></section>';
   }
 
   /* Écran complet. d = réponse de /api/etudes ; etat = { onglet, sel } ; renvoie { html, reg }. */
@@ -693,6 +699,17 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
     } catch (x) {
       el.innerHTML = '<div class="info-box info-amber">Écran Étude : affichage impossible (' + window.esc(x.message) + ').</div>';
     }
+  }
+  /* Pièce du DCE (DG 06/12/2026) : PDF, image ou texte dans un nouvel onglet (à la page citée), autres formats téléchargés. */
+  function ouvrirDce(fichier, page) {
+    var c = E.data && E.data.courante; if (!c) return;
+    var url = '/api/etude-fichier?id=' + encodeURIComponent(c.id) + '&veilleId=' + encodeURIComponent(c.veilleId) + '&quoi=dce&fichier=' + encodeURIComponent(fichier);
+    if (['pdf', 'jpg', 'jpeg', 'png', 'gif', 'txt'].indexOf(String(fichier).toLowerCase().split('.').pop()) >= 0) {
+      var w = window.open(url + (page ? '#page=' + page : ''), '_blank');
+      if (!w) msg('Le navigateur a bloqué l\'ouverture : autoriser les fenêtres pour MP, ou télécharger la pièce depuis l\'onglet « Fichiers du DCE ».');
+      return;
+    }
+    telecharger(null, url);
   }
   function telecharger(quoi, url) {
     var c = E.data && E.data.courante; if (!c && !url) return;
@@ -1058,13 +1075,14 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
 
   /* ---------- Délégation des clics ---------- */
   document.addEventListener('click', function (ev) {
-    var t = ev.target && ev.target.closest ? ev.target.closest('[data-src],[data-onglet],[data-action],[data-fichier],[data-valider],[data-coffre],[data-voir-coffre],[data-deposer],[data-nouvelle-version],[data-filtre-coffre],[data-modifier-coffre],[data-annuler-coffre],[data-annuler-version],[data-retablir-coffre],[data-lire-ia],[data-appliquer-ia],[data-garder-saisie],[data-ouvrir],[data-ref-ajouter],[data-ref-importer],[data-ref-modifier],[data-ref-annuler],[data-ref-retablir],[data-deposer-attestation],[data-cert-ajouter],[data-cert-importer],[data-cert-modifier],[data-cert-annuler],[data-cert-retablir],[data-cert-voir],[data-telecharger-url],[data-ref-scanner],[data-ref-confirmer],tr[data-veille]') : null;
+    var t = ev.target && ev.target.closest ? ev.target.closest('[data-src],[data-onglet],[data-action],[data-fichier],[data-valider],[data-coffre],[data-voir-coffre],[data-deposer],[data-nouvelle-version],[data-filtre-coffre],[data-modifier-coffre],[data-annuler-coffre],[data-annuler-version],[data-retablir-coffre],[data-lire-ia],[data-appliquer-ia],[data-garder-saisie],[data-ouvrir],[data-ref-ajouter],[data-ref-importer],[data-ref-modifier],[data-ref-annuler],[data-ref-retablir],[data-deposer-attestation],[data-cert-ajouter],[data-cert-importer],[data-cert-modifier],[data-cert-annuler],[data-cert-retablir],[data-cert-voir],[data-telecharger-url],[data-ref-scanner],[data-ref-confirmer],[data-dce-fichier],tr[data-veille]') : null;
     if (!t || !pb() || !pb().contains(t)) return;
     if (t.hasAttribute('data-ouvrir')) { window.etudeOuvrir(t.getAttribute('data-ouvrir')); return; }
     if (t.hasAttribute('data-veille')) { window.etudeOuvrir(t.getAttribute('data-veille')); return; }
     if (t.hasAttribute('data-src')) { E.sel = +t.getAttribute('data-src'); dessiner(); var a = document.querySelector('[data-panneau-source]'); if (a && a.scrollIntoView && window.innerWidth < 980) a.scrollIntoView({ behavior: 'smooth' }); return; }
     if (t.hasAttribute('data-onglet')) { E.onglet = t.getAttribute('data-onglet'); E.sel = null; dessiner(); if (E.onglet === 'dialogue' && !E.dialogue) chargerDialogue(); return; }
     if (t.hasAttribute('data-appliquer')) { appliquerDialogue(+t.getAttribute('data-appliquer')); return; }
+    if (t.hasAttribute('data-dce-fichier')) { ouvrirDce(t.getAttribute('data-dce-fichier'), t.getAttribute('data-dce-page')); return; }
     if (t.hasAttribute('data-fichier')) { telecharger(t.getAttribute('data-fichier')); return; }
     if (t.hasAttribute('data-valider')) { valider(t.getAttribute('data-valider')); return; }
     if (t.hasAttribute('data-coffre')) { K.filtre = t.getAttribute('data-coffre'); window.nav('coffre'); msg('Déposer la nouvelle pièce ici : elle remplacera l\'ancienne dans le dossier.'); return; }

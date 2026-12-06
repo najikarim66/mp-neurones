@@ -2,7 +2,7 @@
  *   GET  /api/etudes?veilleId=…        études de l'AO (versions), courante complète, coffre, fiche
  *   POST /api/etude-lancer             { veilleId, type: 'complete'|'pre' } → prépare le DCE et soumet le lot
  *   GET  /api/etudes-tick              avance les études en cours + pré-études automatiques (sans entrée, anonyme)
- *   GET  /api/etude-fichier?id=&quoi=  pièce générée (xlsx, docx, pdf, zip)
+ *   GET  /api/etude-fichier?id=&quoi=  pièce générée (xlsx, docx, pdf, zip) ; quoi=dce&fichier=<chemin> : pièce du DCE (copie privée de l'étude, DG 06/12/2026)
  *   POST /api/etude-valider            { etudeId, veilleId, quoi: 'moyens_humains'|'references', choix: [...] }
  *   GET/POST /api/etude-params         seuil de pré-étude, plafonds, consommation du mois
  *   GET/POST /api/coffre               documents de la société (liste ; dépôt ou nouvelle version)
@@ -592,6 +592,11 @@ async function contextePieces(db, etude) {
   };
 }
 const MIME = { xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", pdf: "application/pdf", zip: "application/zip" };
+/* Pièces du DCE servies telles quelles (DG 06/12/2026) : type par extension, inconnu → octets bruts ; seuls PDF, images et texte s'affichent dans le navigateur. */
+const MIME_DCE = Object.assign({ doc: "application/msword", xls: "application/vnd.ms-excel", xlsm: "application/vnd.ms-excel.sheet.macroEnabled.12", txt: "text/plain; charset=utf-8", csv: "text/csv; charset=utf-8",
+  jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", gif: "image/gif", tif: "image/tiff", tiff: "image/tiff", dwg: "application/acad", dxf: "application/dxf", rtf: "application/rtf",
+  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation", rar: "application/vnd.rar", "7z": "application/x-7z-compressed" }, MIME);
+const INLINE_DCE = ["pdf", "jpg", "jpeg", "png", "gif", "txt"];
 const PIECES = {
   bordereau: { nom: "Bordereau des prix - detail estimatif.xlsx", dossier: "FINANCIER", gen: async (c) => (await SO.bordereauXlsx(c)).buffer },
   etude: { nom: "Etude AO.docx", dossier: null, gen: (c) => SO.etudeWord(c) },
@@ -665,6 +670,8 @@ async function dossierComplet(db, etude, c) {
  * DEPS est remplaçable par la gate (etude-coffre-ia) pour exécuter ce chemin sans réseau. */
 const DEPS = {
   lireTextes,
+  /* Copie privée d'une pièce du DCE, faite au lancement de l'étude (preparer) : <etude>/dce/<chemin>. */
+  lireFichierDce: async function (etude, fichier) { const cont = blobSvc().getContainerClient(B_ETUDES); return cont.getBlobClient(etude.id + "/dce/" + fichier).downloadToBuffer(); },
   archiverLot: async function (etude, lot, res) {
     try { const cont = await conteneurBlob(B_ETUDES); await cont.getBlockBlobClient(etude.id + "/lots/" + lot.id + ".json").uploadData(Buffer.from(JSON.stringify(res)), { blobHTTPHeaders: { blobContentType: "application/json" } }); }
     catch (e) { lot.archive_erreur = e.message; }
@@ -1011,6 +1018,21 @@ module.exports = async function routesEtude(fn, context, req, outils) {
       const q = req.query || {};
       const C = db.container(C_ETUDES);
       const e = (await C.item(q.id, q.veilleId).read()).resource;
+      /* Pièce du DCE (DG 06/12/2026 : « quand je fais l'étude je ne trouve pas les fichiers du dossier d'appel d'offres pour vérifier le CPS ») :
+       * la copie privée faite au lancement de l'étude, servie telle quelle, quel que soit le statut de l'étude. Seul un fichier listé dans etude.dce.fichiers
+       * est servi (aucun chemin libre). PDF, images et texte s'affichent dans le navigateur (inline : « #page=N » ouvre la page citée) ; le reste se télécharge. */
+      if (q.quoi === "dce") {
+        if (!e || !e.dce) { json(404, { error: "Étude introuvable ou DCE pas encore déplié par l'étude" }); return true; }
+        const f = (e.dce.fichiers || []).find((x) => x.fichier === q.fichier);
+        if (!f) { json(404, { error: "Fichier absent du DCE de cette étude : " + String(q.fichier || "(aucun nom)").slice(0, 200) }); return true; }
+        let octets;
+        try { octets = await DEPS.lireFichierDce(e, f.fichier); }
+        catch (x) { json(404, { error: "Copie du fichier introuvable dans le stockage de l'étude (" + f.fichier + ") : " + x.message }); return true; }
+        const nomDce = f.fichier.split("/").pop(), extDce = (nomDce.toLowerCase().match(/\.([a-z0-9]+)$/) || [])[1] || "";
+        context.res = { status: 200, isRaw: true, body: octets, headers: { "Content-Type": MIME_DCE[extDce] || "application/octet-stream", "X-Content-Type-Options": "nosniff",
+          "Content-Disposition": (INLINE_DCE.indexOf(extDce) >= 0 ? "inline" : "attachment") + "; filename*=UTF-8''" + encodeURIComponent(nomDce), "Cache-Control": "no-store" } };
+        return true;
+      }
       if (!e || e.statut !== "prete") { json(404, { error: "Étude introuvable ou pas encore prête" }); return true; }
       const c = await contextePieces(db, e);
       let buf, nom;
@@ -1244,5 +1266,5 @@ module.exports = async function routesEtude(fn, context, req, outils) {
   }
   return false;
 };
-module.exports._interne = { preparer, soumettreAnalyse, soumettreOcr, soumettreConformite, finaliserConformite, terminer, articlesTableur, contextePieces, tick, lancer, finaliser, PIECES, semainesDe, catalogueAchats, PARAMS_DEFAUT, texteOcrEnPages, cleRefusCourante, purgerRefusees, PURGE_LOT, analyserVersionCoffre, DEPS,
+module.exports._interne = { MIME_DCE, INLINE_DCE, preparer, soumettreAnalyse, soumettreOcr, soumettreConformite, finaliserConformite, terminer, articlesTableur, contextePieces, tick, lancer, finaliser, PIECES, semainesDe, catalogueAchats, PARAMS_DEFAUT, texteOcrEnPages, cleRefusCourante, purgerRefusees, PURGE_LOT, analyserVersionCoffre, DEPS,
   lignesTableur, celluleTexte, referencesPour, choixReference, avecCertifications, C_REFERENCES, C_CERTIFS, C_LOTS, IMPORT_MAX_LIGNES, LOT_MAX_PAGES, LOT_GROUPES_PAR_APPEL, scannerAttestation, lireAttestationIA, enregistrerAttestation, rattacherDoublon, lotOuvrir, lotPage, lotAssembler };

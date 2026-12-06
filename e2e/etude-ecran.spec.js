@@ -239,3 +239,32 @@ test('Étude : onglet Dialogue avec l\'IA (fil, propositions cochées, saisie)',
   expect(l.petits).toEqual([]);
   expect(l.tronques).toEqual([]);
 });
+
+/* Pièces du DCE ouvertes depuis l'étude (DG 06/12/2026 : « je ne trouve pas les fichiers du dossier d'appel d'offres pour vérifier le CPS ») :
+ * bouton sur chaque source citée (à la page du PDF) et dans l'onglet « Fichiers du DCE » (Ouvrir pour un PDF, Télécharger pour un tableur ou un plan). */
+test('Étude : ouvrir une pièce du DCE depuis la source citée et depuis l\'onglet Fichiers du DCE', async ({ page }) => {
+  await monter(page);
+  await page.evaluate(() => window.etudeOuvrir('veille_fixture'));
+  await expect(page.locator('[data-ecran="etude"]')).toBeVisible();
+  await page.evaluate(() => { window.__ouverts = []; window.open = (u) => { window.__ouverts.push(u); return {}; }; });
+  await page.locator('[data-fait="caution_provisoire"] [data-src]').first().click();
+  const btn = page.locator('[data-source-doc] [data-dce-fichier]');
+  await expect(btn).toHaveCount(1);
+  await expect(btn).toContainText('Ouvrir à la page 1');
+  await expect(btn).toHaveAttribute('data-dce-page', '1');
+  await btn.click();
+  const ouverts = await page.evaluate(() => window.__ouverts);
+  expect(ouverts).toHaveLength(1);
+  expect(ouverts[0]).toBe('/api/etude-fichier?id=etude_veille_fixture_v1&veilleId=veille_fixture&quoi=dce&fichier=Fixture%2FRC%20fictif.pdf#page=1');
+  await page.locator('[data-onglet="dce"]').click();
+  await expect(page.locator('[data-section="dce"]')).toBeVisible();
+  const boutons = page.locator('[data-section="dce"] [data-dce-fichier]');
+  await expect(boutons).toHaveCount(4);
+  await expect(page.locator('[data-section="dce"] [data-dce-fichier="Fixture/CPS fictif.pdf"]')).toHaveText('Ouvrir');
+  await expect(page.locator('[data-section="dce"] [data-dce-fichier="Fixture/BPDE fictif.xlsx"]')).toHaveText('Télécharger');
+  await expect(page.locator('[data-section="dce"] [data-dce-fichier="Fixture/Plan.dwg"]')).toHaveText('Télécharger');
+  await expect(page.locator('[data-section="dce"]')).toContainText('Copie privée des pièces');
+  const l = await controlerLisibilite(page);
+  expect(l.petits).toEqual([]);
+  expect(l.tronques).toEqual([]);
+});
