@@ -300,3 +300,37 @@ test('Étude : aperçu d\'une pièce rédigée du dossier de réponse', async ({
   await page.locator('button[data-valider="references"]').click();
   await expect(page.locator('#mbox')).not.toHaveClass(/large/);
 });
+
+/* Dialogue : documents à ouvrir sous la réponse de l'IA (DG 06/12/2026 : « me dire où se trouvent les fichiers, afficher l'avis »). */
+test('Étude : le dialogue affiche des boutons d\'ouverture pour les documents cités par l\'IA', async ({ page }) => {
+  await monter(page);
+  const fil = { dialogue: { id: 'dialogue_x', messages: [
+    { role: 'utilisateur', texte: 'Montre-moi l\'avis d\'appel d\'offres et la déclaration sur l\'honneur.', par: 'dg@test', le: '2026-12-06T18:00:00.000Z' },
+    { role: 'ia', texte: 'L\'avis est dans l\'onglet « Fichiers du DCE » ; la déclaration dans « Dossier de réponse ». Les voici.', modele: 'claude-sonnet-5-5', cout_usd: 0.05, le: '2026-12-06T18:00:08.000Z',
+      documents: [{ type: 'dce', fichier: 'Fixture/RC fictif.pdf', page: 1, libelle: 'Règlement de consultation (p. 1)' }, { type: 'piece', piece: 'declaration_honneur', nom: 'Declaration sur l\'honneur.docx', libelle: 'Déclaration sur l\'honneur' }, { type: 'dce', fichier: 'Fixture/BPDE fictif.xlsx', page: null, libelle: 'BPDE fictif.xlsx' }],
+      documents_ecartes: [{ type: 'dce', fichier: 'Avis.pdf', motif: 'fichier absent du DCE de cette étude : Avis.pdf' }] }
+  ], cout_usd: 0.05 }, modele: 'claude-sonnet-5-5' };
+  await page.route('**/api/etude-dialogue?**', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(fil) }));
+  await page.route('**/api/etude-fichier?**format=html**', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ nom: 'Declaration sur l\'honneur.docx', ext: 'docx', stats: {}, avertissements: [], html: '<h1>Déclaration</h1>' }) }));
+  await page.evaluate(() => { window.__ouverts = []; window.open = (u) => { window.__ouverts.push(u); return {}; }; });
+  await page.evaluate(() => window.etudeOuvrir('veille_fixture'));
+  await page.locator('[data-onglet="dialogue"]').click();
+  await expect(page.locator('[data-section="dialogue"]')).toBeVisible();
+  const docs = page.locator('[data-dlg="ia"] [data-dlg-docs="3"] button');
+  await expect(docs).toHaveCount(3);
+  await expect(docs.nth(0)).toHaveText('Règlement de consultation (p. 1)');
+  await expect(docs.nth(0)).toHaveAttribute('data-dce-fichier', 'Fixture/RC fictif.pdf');
+  await expect(docs.nth(0)).toHaveAttribute('data-dce-page', '1');
+  await expect(docs.nth(1)).toHaveAttribute('data-apercu', 'declaration_honneur');
+  await expect(docs.nth(2)).toHaveText('BPDE fictif.xlsx');
+  await expect(page.locator('[data-dlg="ia"]')).toContainText('Non ouvrable : fichier absent du DCE de cette étude : Avis.pdf');
+  await docs.nth(0).click();
+  expect(await page.evaluate(() => window.__ouverts)).toEqual(['/api/etude-fichier?id=etude_veille_fixture_v1&veilleId=veille_fixture&quoi=dce&fichier=Fixture%2FRC%20fictif.pdf#page=1']);
+  await docs.nth(1).click();
+  await expect(page.locator('#mod.show .et-apercu h1')).toHaveText('Déclaration');
+  await page.evaluate(() => window.closeMod());
+  await expect(page.locator('[data-section="dialogue"]')).toContainText('répond à toute question');
+  const l = await controlerLisibilite(page);
+  expect(l.petits).toEqual([]);
+  expect(l.tronques).toEqual([]);
+});

@@ -995,7 +995,8 @@ module.exports = async function routesEtude(fn, context, req, outils) {
       const params = await lireParams(db), modele = params.modele_dialogue || DLG.MODELE_DIALOGUE_DEFAUT;
       // Totaux comme dans contextePieces (estimation de la fiche, sinon de la veille), sans lire coffre, références ni personnel : le tour doit tenir en 45 s.
       const veilleD = await lireVeille(db, e.veilleId), ficheD = await lireFiche(db, veilleD), artsD = (e.resultat && e.resultat.bordereau && e.resultat.bordereau.articles) || [];
-      const extras = { totaux: MPEtude.totauxBordereau(artsD, ficheD && ficheD.budget_estime != null ? ficheD.budget_estime : (veilleD && veilleD.estimation_mo)) };
+      const extras = { totaux: MPEtude.totauxBordereau(artsD, ficheD && ficheD.budget_estime != null ? ficheD.budget_estime : (veilleD && veilleD.estimation_mo)),
+        pieces: Object.keys(PIECES).map((k) => ({ type: k, nom: PIECES[k].nom, dossier: PIECES[k].dossier })) };
       const ctxTexte = MPEtude.contexteDialogue(e, extras, message);
       const est = MPEtude.estimerCout(ctxTexte.caracteres + message.length + (d.messages || []).slice(-DLG.TOURS_HISTORIQUE * 2).reduce((n, m) => n + (m.texte || "").length, 0), DLG.SORTIE_DIALOGUE, modele, false);
       const pl = MPEtude.controlePlafonds(est + (e.cout_usd || 0), await consoMois(db, moisCourant()) - (e.cout_usd || 0), params);
@@ -1006,6 +1007,10 @@ module.exports = async function routesEtude(fn, context, req, outils) {
         const t = await DLG.tourDialogue(CL.client(), { modele, contexte: ctxTexte.texte, details: ctxTexte.details, historique: d.messages.slice(0, -1), message });
         rep = { role: "ia", texte: t.texte, propositions: t.propositions, modele: t.modele, cout_usd: t.cout_usd, usage: t.usage, arret: t.arret, contexte: { caracteres: ctxTexte.caracteres, articles: ctxTexte.articles, detailles: ctxTexte.detailles, cache_lu: (t.usage || {}).cache_read_input_tokens || 0, cache_ecrit: (t.usage || {}).cache_creation_input_tokens || 0 }, le: maintenantISO() };
         if (t.arret === "max_tokens") rep.coupe = true;
+        // Documents à ouvrir (DG 06/12/2026) : seuls ceux qui existent ; les autres sont écartés avec motif.
+        const vd = DLG.validerDocuments(t.documents, e, extras.pieces);
+        if (vd.documents.length) rep.documents = vd.documents;
+        if (vd.ecartes.length) rep.documents_ecartes = vd.ecartes;
       } catch (x) {
         const delai = /abort|timeout|timed out/i.test(String(x && (x.name + " " + x.message)));
         rep = { role: "ia", etat: "echec", texte: null, motif: delai ? "Pas de réponse en 40 s (limite de l'API MP) : poser une question plus courte ou viser moins d'articles" : "Appel impossible : " + (x && x.message), modele, cout_usd: 0, le: maintenantISO() };

@@ -68,7 +68,7 @@
     '.et-bord div{background:#f5f7fa;border-radius:9px;padding:10px 12px}.et-bord .k{font-size:13px;color:#4a5672}.et-bord .v{font-weight:700;font-size:19px}' +
     '.et-bord .v.d{color:#1f6b45}.et-bord .v.r{color:#b3261e}' +
     '.et-dlg{border-radius:9px;padding:10px 12px;margin:8px 0;max-width:92%}.et-dlg-u{background:var(--charte-fond);margin-left:auto}.et-dlg-ia{background:var(--charte-carte);border:1px solid var(--charte-bord)}' +
-    '.et-dlg-meta{font-size:12px;color:var(--charte-encre2);margin-bottom:4px}.et-dlg-prop{display:block;padding:4px 0;font-size:13px}.et-dlg-props{margin-top:8px;border-top:1px solid var(--charte-bord);padding-top:6px}' +
+    '.et-dlg-meta{font-size:12px;color:var(--charte-encre2);margin-bottom:4px}.et-dlg-prop{display:block;padding:4px 0;font-size:13px}.et-dlg-props{margin-top:8px;border-top:1px solid var(--charte-bord);padding-top:6px}.et-dlg-docs{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}' +
     '.et-dlg-saisie{display:flex;gap:8px;align-items:flex-end;margin-top:10px}.et-dlg-saisie textarea{flex:1;min-height:60px;font:inherit;padding:8px;border:1px solid var(--charte-bord);border-radius:8px}' +
     '.et-cov{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-bottom:12px}' +
     '@media (max-width:600px){.et-cov{grid-template-columns:repeat(2,minmax(0,1fr))}}' +
@@ -361,21 +361,24 @@
     var D = etat.dialogue, msgs = (D && D.messages) || [], fil = '';
     if (!D && !etat.dialogueErreur) fil = '<p class="et-note">Chargement du fil…</p>';
     if (etat.dialogueErreur) fil = '<p class="et-info">Fil non chargé : ' + e(etat.dialogueErreur) + '</p>';
-    if (D && !msgs.length) fil = '<p class="et-note">Aucun échange pour l\'instant. Exemples : « Remplace la marque de l\'article 1.1.5.1 par Schneider et justifie », « Ajoute un paragraphe sur la maintenance au chapitre 8 », « Quels articles n\'ont pas de prix d\'achat ? ».</p>';
+    if (D && !msgs.length) fil = '<p class="et-note">Aucun échange pour l\'instant. Exemples : « Montre-moi l\'avis d\'appel d\'offres », « Où est le CPS ? », « Remplace la marque de l\'article 1.1.5.1 par Schneider et justifie », « Ajoute un paragraphe sur la maintenance au chapitre 8 », « Quels articles n\'ont pas de prix d\'achat ? », « Que dit le décret des marchés publics sur la caution provisoire ? ».</p>';
     for (var i = 0; i < msgs.length; i++) {
       var m = msgs[i];
       if (m.role === 'utilisateur') { fil += '<div class="et-dlg et-dlg-u" data-dlg="utilisateur"><div class="et-dlg-meta">' + e(m.par || 'vous') + ' · ' + e(M.dateFR(String(m.le || '').slice(0, 10))) + ' ' + e(String(m.le || '').slice(11, 16)) + '</div><div>' + e(m.texte).replace(/\n/g, '<br>') + '</div></div>'; continue; }
       if (m.etat === 'echec') { fil += '<div class="et-dlg et-dlg-ia" data-dlg="echec"><div class="et-dlg-meta">IA · échec</div><div class="et-info">' + e(m.motif || 'échec sans motif') + '</div></div>'; continue; }
       var props = m.propositions || [], dejaAppl = (m.appliquees || []).length, lp = '';
       for (var p = 0; p < props.length; p++) lp += '<label class="et-dlg-prop"><input type="checkbox" class="et-dlg-ck" data-i="' + p + '"' + (dejaAppl ? ' disabled' : ' checked') + '> ' + e(M.libelleModification(props[p])) + '</label>';
+      var docs = m.documents || [], ld = '';
+      for (var dd = 0; dd < docs.length; dd++) ld += docs[dd].type === 'dce' ? boutonDce(docs[dd].fichier, docs[dd].page, docs[dd].libelle || String(docs[dd].fichier).split('/').pop()) : boutonsPiece(docs[dd].piece, docs[dd].libelle || docs[dd].nom || docs[dd].piece);
+      var ecDocs = (m.documents_ecartes || []).length ? '<p class="et-note">Non ouvrable : ' + m.documents_ecartes.map(function (x) { return e(x.motif); }).join(' ; ') + '.</p>' : '';
       var bilan = dejaAppl ? '<p class="et-note">' + dejaAppl + ' modification(s) appliquée(s)' + ((m.ecartees || []).length ? ' ; écartées : ' + m.ecartees.map(function (x) { return e(x.motif); }).join(' ; ') : '') + '.</p>' : (props.length ? '<div class="et-btns"><button class="et-btn pri" data-appliquer="' + i + '">Appliquer les modifications cochées</button></div>' : '');
-      fil += '<div class="et-dlg et-dlg-ia" data-dlg="ia"><div class="et-dlg-meta">IA · ' + e(m.modele || '') + ' · ' + (m.cout_usd != null ? e(String(m.cout_usd.toFixed ? m.cout_usd.toFixed(3) : m.cout_usd)) + ' USD' : 'coût non relevé') + (m.coupe ? ' · <b>réponse coupée par la limite de sortie</b>' : '') + '</div><div>' + e(m.texte || '').replace(/\n/g, '<br>') + '</div>' + (props.length ? '<div class="et-dlg-props" data-props="' + props.length + '">' + lp + '</div>' : '') + bilan + '</div>';
+      fil += '<div class="et-dlg et-dlg-ia" data-dlg="ia"><div class="et-dlg-meta">IA · ' + e(m.modele || '') + ' · ' + (m.cout_usd != null ? e(String(m.cout_usd.toFixed ? m.cout_usd.toFixed(3) : m.cout_usd)) + ' USD' : 'coût non relevé') + (m.coupe ? ' · <b>réponse coupée par la limite de sortie</b>' : '') + '</div><div>' + e(m.texte || '').replace(/\n/g, '<br>') + '</div>' + (props.length ? '<div class="et-dlg-props" data-props="' + props.length + '">' + lp + '</div>' : '') + bilan + (docs.length ? '<div class="et-dlg-docs" data-dlg-docs="' + docs.length + '">' + ld + '</div>' : '') + ecDocs + '</div>';
     }
     var attente = etat.dialogueEnCours ? '<p class="et-note" data-dlg-attente="1">' + e(etat.dialogueAttente || 'Réponse en cours (jusqu\'à 40 s)…') + '</p>' : '';
     return '<section class="et-card" data-section="dialogue"><h2>Dialogue avec l\'IA <small>sur cette étude : questions, modifications, ajouts</small></h2>' +
-      '<p class="et-note">L\'IA voit la fiche, les faits, les clauses, le bordereau (articles, marques, références, PA) et le mémoire de cette étude, pas le DCE entier. Elle propose ; rien ne change dans l\'étude avant « Appliquer ». Chaque modification appliquée est journalisée. Coût du fil : ' + (D ? e(String((D.cout_usd || 0).toFixed ? (D.cout_usd || 0).toFixed(2) : D.cout_usd)) : '0') + ' USD, compté dans le plafond de l\'étude.</p>' +
+      '<p class="et-note">L\'IA répond à toute question : sur cette étude (fiche, faits, clauses, bordereau, mémoire : elle ne lit pas le DCE entier), sur MP (où sont les fichiers, comment faire), sur le métier. Elle peut ouvrir pour vous un fichier du DCE ou une pièce du dossier : les boutons apparaissent sous sa réponse. Elle propose ; rien ne change dans l\'étude avant « Appliquer ». Chaque modification appliquée est journalisée. Coût du fil : ' + (D ? e(String((D.cout_usd || 0).toFixed ? (D.cout_usd || 0).toFixed(2) : D.cout_usd)) : '0') + ' USD, compté dans le plafond de l\'étude.</p>' +
       '<div class="et-dlg-fil">' + fil + attente + '</div>' +
-      '<div class="et-dlg-saisie"><textarea id="et-dlg-texte" rows="3" maxlength="4000" placeholder="Que faut-il modifier, ajouter ou vérifier ?"' + (etat.dialogueEnCours ? ' disabled' : '') + '></textarea><button class="et-btn pri" data-action="dialoguer"' + (etat.dialogueEnCours ? ' disabled' : '') + '>Envoyer</button></div></section>';
+      '<div class="et-dlg-saisie"><textarea id="et-dlg-texte" rows="3" maxlength="4000" placeholder="Une question, une modification, un fichier à ouvrir…"' + (etat.dialogueEnCours ? ' disabled' : '') + '></textarea><button class="et-btn pri" data-action="dialoguer"' + (etat.dialogueEnCours ? ' disabled' : '') + '>Envoyer</button></div></section>';
   }
   function ongletDce(d) {
     var et = d.courante, fs = (et && et.dce && et.dce.fichiers) || [], ex = (et && et.dce && et.dce.ecartes) || [];

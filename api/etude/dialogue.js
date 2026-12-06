@@ -20,12 +20,16 @@ const SORTIE_DIALOGUE = 2500;
 const DELAI_MS = 40000;
 const TOURS_HISTORIQUE = 8;
 
+/* DG 06/12/2026 : « que l'IA puisse répondre à tout et pas uniquement sur l'étude ; me dire où se trouvent les fichiers, afficher l'avis » :
+ * la consigne couvre l'étude (sans rien inventer), l'application MP (guide dans le contexte) et le métier en général ; l'outil afficher_documents
+ * fait apparaître des boutons d'ouverture sous la réponse. */
 const SYSTEME = [
-  "Tu assistes le directeur général de Neurones Technologies (Casablanca) sur l'étude d'un appel d'offres marocain, dans l'application MP.",
-  "Tu réponds en français, de façon brève et précise, en t'appuyant SEULEMENT sur le contexte de l'étude fourni ; ce que tu ne sais pas, tu le dis (« non présent dans l'étude »), tu n'inventes ni prix, ni article du CPS, ni référence.",
+  "Tu assistes le directeur général de Neurones Technologies (Casablanca) dans l'application MP, sur l'étude d'un appel d'offres marocain.",
+  "Tu réponds en français, de façon brève et précise, à TOUTE question : sur l'étude, en t'appuyant sur le contexte fourni (ce qui n'y est pas, tu le dis — « non présent dans l'étude » — et tu n'inventes ni prix, ni article du CPS, ni référence) ; sur l'application MP (où sont les fichiers, comment faire : le guide « OÙ SE TROUVENT LES CHOSES » est dans le contexte) ; et sur le métier en général (marchés publics marocains, réglementation, technique, rédaction) avec tes connaissances, en signalant que ce n'est pas tiré de l'étude.",
+  "Quand l'utilisateur veut voir, ouvrir, afficher ou retrouver un fichier du DCE (avis, RC, CPS, bordereau, plans…) ou une pièce produite par MP, tu appelles l'outil afficher_documents avec le chemin exact (liste FICHIERS DU DCE) ou le type exact (liste PIÈCES PRODUITES PAR MP), et tu dis en une phrase où il se trouve dans MP. Tu ne lis pas le contenu des fichiers du DCE au-delà de ce que le contexte résume : si on te demande un détail qui n'y est pas, dis-le et ouvre le fichier.",
   "Quand l'utilisateur veut modifier ou ajouter quelque chose dans l'étude (produit, référence, prix d'achat, justification, article du bordereau, chapitre du mémoire, fait), tu appelles l'outil proposer_modifications avec des modifications précises et complètes ; tu expliques en une phrase chacune. Elles ne s'appliquent qu'après son accord dans l'écran.",
   "Un prix d'achat que tu proposes est une estimation (± 25 %) et tu le dis dans le motif ; une référence produit doit exister sur le marché marocain et répondre au descriptif cité.",
-  "Pour une question sans modification, réponds simplement, sans appeler l'outil.",
+  "Pour une question sans modification ni document à montrer, réponds simplement, sans appeler d'outil.",
   "Sois bref : l'écran coupe au-delà de 40 secondes. Pas de tableau de plus de six lignes ; une liste longue se résume (compte, exemples) et se détaille sur demande. Les modifications détaillées vont dans l'outil, pas dans le texte."
 ].join("\n");
 
@@ -59,6 +63,55 @@ const OUTIL = {
   }
 };
 
+const OUTIL_DOCS = {
+  name: "afficher_documents",
+  description: "Fait apparaître sous ta réponse des boutons pour ouvrir des fichiers du DCE (copie privée de l'étude) ou des pièces produites par MP (aperçu).",
+  input_schema: {
+    type: "object",
+    properties: {
+      documents: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            type: { type: "string", enum: ["dce", "piece"] },
+            fichier: { type: "string", description: "dce : chemin exact tel que listé dans FICHIERS DU DCE." },
+            piece: { type: "string", description: "piece : type exact tel que listé dans PIÈCES PRODUITES PAR MP (ex. declaration_honneur, memoire)." },
+            page: { type: "integer", description: "dce, PDF seulement : page à ouvrir (facultatif)." },
+            libelle: { type: "string", description: "Texte court du bouton (ex. « Avis d'appel d'offres (français) »)." }
+          },
+          required: ["type"]
+        }
+      }
+    },
+    required: ["documents"]
+  }
+};
+
+/* Ne garde que des documents qui existent : un chemin du DCE listé dans l'étude (ou son seul nom de fichier, sans tenir compte de la casse), un type
+ * de pièce connu. Tout écarté porte son motif (§7). */
+function validerDocuments(docs, etude, pieces) {
+  const fichiers = ((etude && etude.dce && etude.dce.fichiers) || []).map((f) => f.fichier);
+  const parNom = {}; fichiers.forEach((f) => { parNom[f.split("/").pop().toLowerCase()] = parNom[f.split("/").pop().toLowerCase()] || f; });
+  const types = {}; (pieces || []).forEach((p) => { types[p.type] = p; });
+  const out = { documents: [], ecartes: [] };
+  (docs || []).forEach((d) => {
+    d = d || {};
+    if (d.type === "dce") {
+      const voulu = String(d.fichier || "");
+      const chemin = fichiers.indexOf(voulu) >= 0 ? voulu : parNom[voulu.split("/").pop().toLowerCase()];
+      if (!chemin) { out.ecartes.push({ type: "dce", fichier: voulu, motif: "fichier absent du DCE de cette étude : " + (voulu || "(aucun nom)") }); return; }
+      const pdf = /\.pdf$/i.test(chemin), page = pdf && d.page != null && +d.page >= 1 ? Math.floor(+d.page) : null;
+      out.documents.push({ type: "dce", fichier: chemin, page, libelle: String(d.libelle || chemin.split("/").pop()).slice(0, 120) });
+    } else if (d.type === "piece") {
+      const p = types[String(d.piece || "")];
+      if (!p) { out.ecartes.push({ type: "piece", piece: d.piece || null, motif: "pièce inconnue : " + (d.piece || "(aucun type)") }); return; }
+      out.documents.push({ type: "piece", piece: p.type, nom: p.nom, libelle: String(d.libelle || p.nom.replace(/\.[a-z]+$/i, "")).slice(0, 120) });
+    } else out.ecartes.push({ type: d.type || null, motif: "type de document inconnu : " + (d.type || "(aucun)") });
+  });
+  return out;
+}
+
 /* Remplaçable par la gate (etude-dialogue.test.js) : aucun réseau dans les tests. */
 const DEPS = {
   appeler: async function (client, requete) { return client.messages.create(requete); }
@@ -81,7 +134,7 @@ function requeteTour(o) {
   /* Cache de prompt (doc relue le 05/12/2026) : le bloc du contexte est le même d'un tour à l'autre tant que l'étude ne change pas ;
    * les tours sont séquentiels, donc relus (contrairement aux lots). Point de cache sur le contexte : system + outils + contexte. */
   const system = [{ type: "text", text: SYSTEME }, { type: "text", text: "<contexte_etude>\n" + o.contexte + "\n</contexte_etude>", cache_control: { type: "ephemeral" } }];
-  return { model: o.modele || MODELE_DIALOGUE_DEFAUT, max_tokens: SORTIE_DIALOGUE, system, tools: [OUTIL], messages: fusion };
+  return { model: o.modele || MODELE_DIALOGUE_DEFAUT, max_tokens: SORTIE_DIALOGUE, system, tools: [OUTIL, OUTIL_DOCS], messages: fusion };
 }
 
 /* Lit la réponse : texte + propositions (une par modification de l'outil), coût hors lot. */
@@ -92,7 +145,9 @@ function lireReponse(r, modele) {
     const inp = b.input || {};
     (inp.modifications || []).forEach((m) => propositions.push({ type: m.type, num: m.num != null ? String(m.num) : null, cle: m.cle || null, champs: m.champs || {}, motif: m.motif || "", resume: inp.resume || null }));
   });
-  return { texte: texte || (propositions.length ? "Modifications proposées ci-dessous." : "(réponse vide)"), propositions, usage: r.usage || {}, cout_usd: MPEtude.coutUsd(r.usage || {}, modele, false) || 0, arret: r.stop_reason || null };
+  const documents = [];
+  (r.content || []).filter((b) => b.type === "tool_use" && b.name === OUTIL_DOCS.name).forEach((b) => { ((b.input || {}).documents || []).forEach((d) => documents.push(d)); });
+  return { texte: texte || (propositions.length ? "Modifications proposées ci-dessous." : (documents.length ? "Documents à ouvrir ci-dessous." : "(réponse vide)")), propositions, documents, usage: r.usage || {}, cout_usd: MPEtude.coutUsd(r.usage || {}, modele, false) || 0, arret: r.stop_reason || null };
 }
 
 async function tourDialogue(client, o) {
@@ -106,4 +161,4 @@ async function tourDialogue(client, o) {
   } finally { if (minuteur) clearTimeout(minuteur); }
 }
 
-module.exports = { MODELE_DIALOGUE_DEFAUT, SORTIE_DIALOGUE, DELAI_MS, TOURS_HISTORIQUE, SYSTEME, OUTIL, DEPS, requeteTour, lireReponse, tourDialogue };
+module.exports = { MODELE_DIALOGUE_DEFAUT, SORTIE_DIALOGUE, DELAI_MS, TOURS_HISTORIQUE, SYSTEME, OUTIL, OUTIL_DOCS, DEPS, requeteTour, lireReponse, tourDialogue, validerDocuments };

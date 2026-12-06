@@ -1205,6 +1205,16 @@
     for (var i = 0; i < m.length; i++) out[m[i]] = 1;
     return out;
   }
+  /* Guide de l'application pour l'IA du dialogue (DG 06/12/2026 : « que l'IA puisse répondre à tout… me dire où se trouvent les fichiers,
+     afficher l'avis d'appel d'offres ») : où sont les choses dans MP, comment les ouvrir. Stable, donc en cache avec le reste du contexte. */
+  var GUIDE_MP = [
+    'OÙ SE TROUVENT LES CHOSES DANS MP (application MP Manager de Neurones) :',
+    '- Écran Étude d\'un AO, onglets : « Étude » (fiche, faits, clauses, points à vérifier ; chaque donnée cliquable montre l\'extrait exact du dossier avec un bouton « Ouvrir à la page N ») ; « Bordereau » (articles, marques, références, PA, marges ; « Ouvrir dans Excel ») ; « Dossier de réponse » (toutes les pièces exigées par le RC : rédigées par MP → « Ouvrir » affiche l\'aperçu et « Télécharger le Word » ; jointes depuis le coffre → « Voir » ; à obtenir → signalées) ; « Fichiers du DCE » (chaque fichier du dossier de consultation : « Ouvrir » pour un PDF, « Télécharger » pour un tableur ou un plan) ; « Dialogue avec l\'IA » (ici).',
+    '- Les fichiers du DCE listés ci-dessous sont la copie privée faite au lancement de l\'étude ; le zip d\'origine vient de la Veille AO (bouton ⬇ sur l\'AO) et s\'efface au bout de 30 jours.',
+    '- Boutons en tête de l\'étude : « Ouvrir l\'étude » (aperçu), « Exporter en Word », « Ouvrir le bordereau dans Excel », « Compléter par l\'IA » (articles sans marque ni référence).',
+    '- Menus de MP : Veille AO (appels d\'offres relevés sur les portails, téléchargement du DCE, lancement d\'une étude), Études d\'AO (toutes les études), Documents de la société (coffre : attestations fiscale et CNSS, registre de commerce, qualifications, pouvoirs…), Références clients, Certifications des salariés, Paramètres (plafonds en USD, marges par catégorie, coefficient PA, modèles).',
+    '- Pour montrer un fichier du DCE ou une pièce produite par MP à l\'utilisateur : appeler l\'outil afficher_documents (chemin exact ou type exact des listes ci-dessous) ; des boutons d\'ouverture apparaissent sous la réponse.'
+  ].join('\n');
   function contexteDialogue(etude, extras, message) {
     var r = (etude && etude.resultat) || {}, b = r.bordereau || {}, arts = b.articles || [], L = [], cites = numerosCites(message), detail = 0;
     L.push('AO n° ' + (etude.ref || 'non renseigné') + ' — ' + coupe(etude.objet, 200) + ' — maître d\'ouvrage : ' + coupe(etude.moa, 120) + ' — type : ' + (etude.type_ao || 'non renseigné'));
@@ -1229,6 +1239,14 @@
     }
     var mem = r.memoire || []; if (mem.length) { L.push('\nMÉMOIRE TECHNIQUE (chapitres rédigés par l\'analyse) :'); for (var m = 0; m < mem.length; m++) { var ch = mem[m]; L.push('- chapitre ' + ch.num + ' « ' + coupe(ch.titre, 80) + ' » : ' + (ch.paragraphes || []).map(function (p) { return coupe(p.texte, 300); }).join(' / ')); } }
     if ((etude.coupures || []).length) L.push('\nRéponses de l\'analyse coupées (contenu incomplet) : ' + etude.coupures.join(', '));
+    /* Fichiers du DCE et pièces produites (DG 06/12/2026) : l'IA sait ce qui existe, où c'est, et peut le faire ouvrir ; elle ne lit pas leur contenu ici. */
+    var fs = (etude.dce && etude.dce.fichiers) || [], ex = (etude.dce && etude.dce.ecartes) || [];
+    L.push('\nFICHIERS DU DCE (' + fs.length + ' lus' + (ex.length ? ', ' + ex.length + ' écartés' : '') + ') — classe | chemin exact (à reprendre tel quel dans afficher_documents) | lecture | pages :');
+    for (var fi = 0; fi < fs.length; fi++) L.push('- ' + (LIBELLES_CLASSES[fs[fi].classe] || fs[fi].classe) + ' | ' + fs[fi].fichier + ' | ' + (fs[fi].lecture || 'non lu') + ' | ' + (fs[fi].pages_total || '-'));
+    if (!fs.length) L.push('- aucun fichier déplié (le DCE n\'a pas été lu par cette étude)');
+    var pieces = (extras && extras.pieces) || [];
+    if (pieces.length) { L.push('\nPIÈCES PRODUITES PAR MP (dossier de réponse) — type exact (pour afficher_documents) | fichier | dossier :'); for (var pi = 0; pi < pieces.length; pi++) L.push('- ' + pieces[pi].type + ' | ' + pieces[pi].nom + ' | ' + (pieces[pi].dossier || 'hors dossier')); }
+    L.push('\n' + GUIDE_MP);
     var texte = L.join('\n'), details = D.length ? 'DÉTAIL DES ARTICLES CITÉS :\n' + D.join('\n') : '';
     return { texte: texte, details: details, caracteres: texte.length + details.length, articles: arts.length, detailles: detail };
   }
@@ -1488,6 +1506,6 @@
     eligiblePreEtude: eligiblePreEtude, cleRefus: cleRefus, motifDejaEtudie: motifDejaEtudie, etudesAPurger: etudesAPurger, etudesAPurgerAuto: etudesAPurgerAuto,
     ETATS_ETUDE: ETATS_ETUDE, libelleEtatEtude: libelleEtatEtude, listeEtudes: listeEtudes, compteursEtudes: compteursEtudes,
     coutUsd: coutUsd, estimerCout: estimerCout, controlePlafonds: controlePlafonds,
-    FORMAT_PIECES: FORMAT_PIECES, formatPiece: formatPiece
+    FORMAT_PIECES: FORMAT_PIECES, formatPiece: formatPiece, GUIDE_MP: GUIDE_MP
   };
 }));
