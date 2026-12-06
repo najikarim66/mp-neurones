@@ -142,7 +142,7 @@ async function lireFichiers(fichiers) {
         const p = await lirePdf(f.octets);
         d.pages_total = p.pages_total; d.pages_scannees = p.pages_scannees;
         const tp = avecPages(p.pagesTexte); d.texte = tp.texte; d.pages = tp.pages;
-        d.lecture = p.pages_scannees.length > Math.max(1, p.pages_total * 0.3) ? "ocr" : "texte";
+        d.lecture = lectureDe(p.pages_scannees.length, p.pages_total);
         if (d.lecture === "ocr") d.motif_lecture = p.pages_scannees.length + " page(s) sur " + p.pages_total + " sans texte : lues par OCR";
       } else if (ext === "docx") {
         const tp = avecPages([lireDocx(f.octets)]); d.texte = tp.texte; d.pages = []; d.lecture = "texte"; d.pages_total = null;
@@ -165,4 +165,8 @@ async function lireFichiers(fichiers) {
   return docs;
 }
 
-module.exports = { deplier, lireFichiers, avecPages, tableurEnTexte, xmlTexte, nomLisible, SEUIL_PAGE_SCANNEE };
+/* Lecture d'un PDF : OCR dès que 30 % des pages (au moins une) sont sans texte. Avant le 06/12/2026 la règle « > max(1, 30 %) » laissait un avis
+ * d'une seule page numérisée en « texte » avec 15 caractères (Kénitra) : jamais lu. */
+function lectureDe(pagesScannees, pagesTotal) { return pagesScannees >= Math.max(1, Math.ceil((pagesTotal || 0) * 0.3)) ? "ocr" : "texte"; }
+
+module.exports = { deplier, lireFichiers, avecPages, tableurEnTexte, xmlTexte, nomLisible, lectureDe, SEUIL_PAGE_SCANNEE };

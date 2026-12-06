@@ -1295,8 +1295,8 @@
     if ((etude.coupures || []).length) L.push('\nRéponses de l\'analyse coupées (contenu incomplet) : ' + etude.coupures.join(', '));
     /* Fichiers du DCE et pièces produites (DG 06/12/2026) : l'IA sait ce qui existe, où c'est, et peut le faire ouvrir ; elle ne lit pas leur contenu ici. */
     var fs = (etude.dce && etude.dce.fichiers) || [], ex = (etude.dce && etude.dce.ecartes) || [];
-    L.push('\nFICHIERS DU DCE (' + fs.length + ' lus' + (ex.length ? ', ' + ex.length + ' écartés' : '') + ') — classe | chemin exact (à reprendre tel quel dans afficher_documents) | lecture | pages :');
-    for (var fi = 0; fi < fs.length; fi++) L.push('- ' + (LIBELLES_CLASSES[fs[fi].classe] || fs[fi].classe) + ' | ' + fs[fi].fichier + ' | ' + (fs[fi].lecture || 'non lu') + ' | ' + (fs[fi].pages_total || '-'));
+    L.push('\nFICHIERS DU DCE (' + fs.length + ' lus' + (ex.length ? ', ' + ex.length + ' écartés' : '') + ') — classe | chemin exact (à reprendre tel quel dans afficher_documents) | lecture | pages | caractères de texte extraits :');
+    for (var fi = 0; fi < fs.length; fi++) L.push('- ' + (LIBELLES_CLASSES[fs[fi].classe] || fs[fi].classe) + ' | ' + fs[fi].fichier + ' | ' + (fs[fi].lecture || 'non lu') + ' | ' + (fs[fi].pages_total || '-') + ' | ' + (fs[fi].caracteres != null ? (fs[fi].caracteres < 50 ? fs[fi].caracteres + ' (image ou page vide : texte non lisible)' : fs[fi].caracteres) : 'inconnu'));
     if (!fs.length) L.push('- aucun fichier déplié (le DCE n\'a pas été lu par cette étude)');
     var docsD = extras && extras.documents;
     if (docsD) L.push('Texte inclus plus bas (section DOCUMENTS DU DCE) : ' + (docsD.inclus.length ? docsD.inclus.map(function (x) { return x.fichier.split('/').pop() + ' (' + (x.complet ? 'intégral' : 'pages ' + x.pages) + ')'; }).join(' ; ') : 'aucun') + '. Les autres fichiers se lisent avec lire_document (pages ou mot-clé).');

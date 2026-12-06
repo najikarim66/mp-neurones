@@ -148,13 +148,16 @@ R._interne.DEPS.lireTextes = function () { return Promise.resolve([
   { fichier: 'AO 40/CCTP ELEC.pdf', classe: 'cps', lecture: 'texte', texte: cctp() },
   { fichier: 'AO 40/BR de PR.xlsx', classe: 'bordereau', lecture: 'tableur', texte: '=== Page 1 ===\n[Feuille « BR »]\n1 | Prise RJ45 | u | 10' }
 ]); };
-var appels = [];
+var appels = [], nD = 0;
 DLG.DEPS.appeler = function (client, requete) {
   appels.push(requete);
   var dernier = requete.messages[requete.messages.length - 1];
   if (typeof dernier.content === 'string' && /ECHEC/.test(dernier.content)) { var e = new Error('Request was aborted.'); e.name = 'APIUserAbortError'; return Promise.reject(e); }
   // Lecture à la demande : premier appel → lire_document (mot-clé TGBT dans le CCTP) ; second appel (tool_result reçu) → réponse finale.
   if (typeof dernier.content === 'string' && /LIRE/.test(dernier.content)) return Promise.resolve({ stop_reason: 'tool_use', usage: { input_tokens: 50000, output_tokens: 80 }, content: [{ type: 'text', text: 'Je regarde le CCTP.' }, { type: 'tool_use', id: 'tu_1', name: 'lire_document', input: { fichier: 'AO 40/CCTP ELEC.pdf', recherche: 'TGBT' } }] });
+  // Documents seuls : premier appel → afficher_documents SANS texte (cas réel du 06/12/2026) ; second appel → la réponse.
+  if (typeof dernier.content === 'string' && /DOCS/.test(dernier.content)) return Promise.resolve({ stop_reason: 'tool_use', usage: { input_tokens: 50000, output_tokens: 40 }, content: [{ type: 'tool_use', id: 'tu_d', name: 'afficher_documents', input: { documents: [{ type: 'dce', fichier: 'AO 40/Avis Francais.pdf' }] } }] });
+  if (Array.isArray(dernier.content) && dernier.content[0] && dernier.content[0].type === 'tool_result' && dernier.content[0].tool_use_id === 'tu_d') return Promise.resolve({ stop_reason: 'end_turn', usage: { input_tokens: 50100, output_tokens: 30 }, content: [{ type: 'text', text: 'Voici l\'avis : ouverture des plis le 15/01/2027 à 10 h (Avis Francais.pdf, p. 1).' }] });
   if (Array.isArray(dernier.content) && dernier.content[0] && dernier.content[0].type === 'tool_result') { var lu = String(dernier.content[0].content); return Promise.resolve({ stop_reason: 'end_turn', usage: { input_tokens: 52000, output_tokens: 120 }, content: [{ type: 'text', text: /forme 2b/.test(lu) && /page 57/.test(lu) ? 'Le CCTP (page 57) impose un TGBT de forme 2b, IP31, jeu de barres 1 600 A.' : 'LECTURE NON REÇUE : ' + lu.slice(0, 80) }] }); }
   return Promise.resolve({ stop_reason: 'end_turn', usage: { input_tokens: 40000, output_tokens: 600 }, content: [{ type: 'text', text: 'Je propose un PA de 150 000 DH (estimation ± 25 %) et un chapitre Maintenance.' }, { type: 'tool_use', name: 'proposer_modifications', input: { resume: 'PA et mémoire', modifications: [{ type: 'article', num: '1.1.5.1', champs: { pa: 150000 }, motif: 'estimation ± 25 %, tarif distributeur' }, { type: 'memoire', num: '10', champs: { titre: 'Maintenance', texte: 'Contrat de 2 ans.' }, motif: 'demande' }, { type: 'article', num: '9.9.9', champs: { marque: 'X' }, motif: 'erreur volontaire' }] } },
     { type: 'tool_use', name: 'afficher_documents', input: { documents: [{ type: 'dce', fichier: 'AO 40/Avis Francais.pdf', libelle: 'Avis d\'appel d\'offres' }, { type: 'piece', piece: 'declaration_honneur' }, { type: 'dce', fichier: 'Plan.dwg' }] } }] });
@@ -180,6 +183,19 @@ appeler(db, 'GET', { etudeId: 'etude_v1', veilleId: 'veille_1' }).then(function 
     check('lecture journalisée : fichier, « occurrences », mot-clé TGBT, caractères, pas de coupure ; coût des deux appels cumulé ; contexte : 3 documents inclus', ia.lectures.length === 1 && ia.lectures[0].fichier === 'AO 40/CCTP ELEC.pdf' && ia.lectures[0].pages === 'occurrences' && ia.lectures[0].recherche === 'TGBT' && ia.lectures[0].caracteres > 500 && !ia.lectures[0].coupe && ia.cout_usd > 0.2 && ia.contexte.documents_inclus === 3 && ia.contexte.documents_caracteres > 100000, JSON.stringify(ia.lectures) + ' ' + ia.cout_usd + ' ' + JSON.stringify(ia.contexte));
     var req2 = appels[appels.length - 1];
     check('second appel : même system (cache), assistant (tool_use) puis user (tool_result lié par tool_use_id)', req2.system[1].text === appels[appels.length - 2].system[1].text && req2.messages[req2.messages.length - 2].role === 'assistant' && req2.messages[req2.messages.length - 1].content[0].type === 'tool_result' && req2.messages[req2.messages.length - 1].content[0].tool_use_id === 'tu_1');
+    nD = appels.length;
+    return appeler(db, 'POST', {}, { etudeId: 'etude_v1', veilleId: 'veille_1', message: 'DOCS : montre-moi l\'avis' });
+  }).then(function (res) {
+    var d = res.body.dialogue, ia = d.messages[d.messages.length - 1];
+    check('afficher_documents sans texte : le tour continue (tool_result « Enregistré »), le modèle ÉCRIT sa réponse au second appel ; 1 document, 0 lecture', ia.texte === 'Voici l\'avis : ouverture des plis le 15/01/2027 à 10 h (Avis Francais.pdf, p. 1).' && ia.documents.length === 1 && !(ia.lectures || []).length && ia.contexte.appels === 2 && appels.length === nD + 2, JSON.stringify([ia.texte, ia.documents, ia.contexte.appels]));
+    var t3 = { modele: 'claude-sonnet-5-5', contexte: 'C', message: 'm', lectures_max: 1, lireDocument: function (inp) { return { fichier: inp.fichier, pages: '1–1', texte: 'page lue' }; } };
+    var sauve = DLG.DEPS.appeler, seq = 0;
+    DLG.DEPS.appeler = function () { seq++; if (seq <= 2) return Promise.resolve({ stop_reason: 'tool_use', usage: { input_tokens: 10, output_tokens: 5 }, content: [{ type: 'tool_use', id: 'l' + seq, name: 'lire_document', input: { fichier: 'f.pdf', page_debut: seq, page_fin: seq } }] }); return Promise.resolve({ stop_reason: 'end_turn', usage: { input_tokens: 10, output_tokens: 5 }, content: [{ type: 'text', text: 'Fin.' }] }); };
+    return DLG.tourDialogue({}, t3).then(function (t) {
+      DLG.DEPS.appeler = sauve;
+      check('lectures_max 1 : la 1re lecture exécutée, la 2e REFUSÉE avec motif (le modèle est prié de répondre), réponse finale « Fin. », 3 appels', t.lectures.length === 2 && t.lectures[0].pages === '1–1' && /lecture refusée : 1 lecture/.test(t.lectures[1].motif) && t.texte === 'Fin.' && t.appels === 3, JSON.stringify(t.lectures) + ' ' + t.appels);
+    });
+  }).then(function () {
     return appeler(db, 'POST', {}, { etudeId: 'etude_v1', veilleId: 'veille_1', message: 'ECHEC volontaire' });
   });
 }).then(function (res) {

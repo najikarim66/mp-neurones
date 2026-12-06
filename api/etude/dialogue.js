@@ -22,6 +22,9 @@ const TOURS_HISTORIQUE = 8;
 /* Lectures de documents par tour (outil lire_document) : chaque lecture est un aller-retour de plus dans les 40 s. */
 const LECTURES_MAX = 2;
 const LECTURE_MAX_CARACTERES = 60000;
+/* Appels API par tour : le premier, un par lecture, et un dernier pour que le modèle écrive sa réponse après ses outils (tour réel du 06/12/2026 :
+ * la réponse s'arrêtait sur afficher_documents sans texte). */
+const APPELS_MAX = 2 + LECTURES_MAX;
 
 /* DG 06/12/2026 : « que l'IA puisse répondre à tout et pas uniquement sur l'étude ; me dire où se trouvent les fichiers, afficher l'avis » :
  * la consigne couvre l'étude (sans rien inventer), l'application MP (guide dans le contexte) et le métier en général ; l'outil afficher_documents
@@ -180,9 +183,10 @@ async function tourDialogue(client, o) {
   const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
   const minuteur = ctrl ? setTimeout(() => ctrl.abort(), o.delai_ms || DELAI_MS) : null;
   const total = { textes: [], propositions: [], documents: [], lectures: [], usage: { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }, cout_usd: 0, arret: null, appels: 0 };
-  const max = o.lectures_max != null ? o.lectures_max : LECTURES_MAX;
+  const max = o.lectures_max != null ? o.lectures_max : LECTURES_MAX, appelsMax = o.appels_max != null ? o.appels_max : APPELS_MAX;
+  let lues = 0;
   try {
-    for (let n = 0; n <= max; n++) {
+    for (let n = 0; n < appelsMax; n++) {
       const r = await DEPS.appeler(client, requete, ctrl ? { signal: ctrl.signal } : undefined);
       total.appels++;
       const lu = lireReponse(r, modele);
@@ -191,14 +195,17 @@ async function tourDialogue(client, o) {
       Object.keys(total.usage).forEach((k) => { total.usage[k] += (lu.usage || {})[k] || 0; });
       total.cout_usd = Math.round((total.cout_usd + (lu.cout_usd || 0)) * 10000) / 10000; total.arret = lu.arret;
       const outils = (r.content || []).filter((b) => b.type === "tool_use");
-      const lectures = outils.filter((b) => b.name === OUTIL_LIRE.name);
-      if (r.stop_reason !== "tool_use" || !lectures.length || typeof o.lireDocument !== "function" || n === max) {
-        if (lectures.length && n === max) total.lectures.push({ fichier: (lectures[0].input || {}).fichier || null, pages: null, caracteres: 0, coupe: false, motif: "lecture refusée : " + max + " lecture(s) au plus par tour" });
-        break;
-      }
+      // Fin du tour : le modèle a écrit sa réponse (end_turn, max_tokens…) ou plus d'appel disponible (le dernier appel est toujours une réponse).
+      if (r.stop_reason !== "tool_use" || !outils.length || n === appelsMax - 1) break;
       const resultats = outils.map((b) => {
-        if (b.name !== OUTIL_LIRE.name) return { type: "tool_result", tool_use_id: b.id, content: "Enregistré : présenté à l'utilisateur sous ta réponse." };
-        const inp = b.input || {}, ex = o.lireDocument(inp) || { texte: "(lecture impossible)" };
+        if (b.name !== OUTIL_LIRE.name) return { type: "tool_result", tool_use_id: b.id, content: "Enregistré : présenté à l'utilisateur sous ta réponse. Écris maintenant ta réponse." };
+        const inp = b.input || {};
+        if (lues >= max || typeof o.lireDocument !== "function") {
+          total.lectures.push({ fichier: inp.fichier || null, pages: null, recherche: inp.recherche || null, caracteres: 0, coupe: false, motif: "lecture refusée : " + max + " lecture(s) au plus par tour" });
+          return { type: "tool_result", tool_use_id: b.id, content: "Lecture refusée : " + max + " lecture(s) au plus par tour. Réponds avec ce que tu as, en nommant ce qui manque." };
+        }
+        lues++;
+        const ex = o.lireDocument(inp) || { texte: "(lecture impossible)" };
         const texte = String(ex.texte || "").slice(0, LECTURE_MAX_CARACTERES + 200);
         total.lectures.push({ fichier: ex.fichier || inp.fichier || null, pages: ex.pages || null, recherche: inp.recherche || null, caracteres: texte.length, coupe: !!ex.coupe, motif: ex.motif || null });
         return { type: "tool_result", tool_use_id: b.id, content: texte };

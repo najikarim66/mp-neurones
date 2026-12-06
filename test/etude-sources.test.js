@@ -104,4 +104,11 @@ var tb2 = M.tableurBordereau([{ fichier: 'A/Fichier.xlsx', classe: 'autres', feu
 check('un fichier classé bordereau PAR SON NOM gagne sur un tableur reconnu par le contenu, même avec moins d\'articles', tb2.fichier === 'A/BPDE.xlsx' && tb2.par_nom === true && tb2.articles.length === 1, JSON.stringify(tb2 && tb2.fichier));
 check('aucun tableur à articles : null (les articles viendront de l\'analyse)', M.tableurBordereau([{ fichier: 'A/ANNEXE.xlsx', classe: 'autres', feuilles: feuilleAnnexe }]) === null && M.tableurBordereau([]) === null);
 
+console.log('\n=== Lecture d\'un PDF : OCR dès 30 % de pages numérisées, au moins une (DG 06/12/2026 : avis d\'une page jamais lu) ===');
+var DCEm = require('../api/etude/dce.js');
+check('1 page numérisée sur 1 → ocr (avant : « texte », 15 caractères, jamais lu)', DCEm.lectureDe(1, 1) === 'ocr');
+check('1 page numérisée sur 3 → ocr ; 0 sur 3 → texte', DCEm.lectureDe(1, 3) === 'ocr' && DCEm.lectureDe(0, 3) === 'texte');
+check('164 pages : 49 numérisées → texte (30 % = 50), 50 → ocr', DCEm.lectureDe(49, 164) === 'texte' && DCEm.lectureDe(50, 164) === 'ocr');
+check('contexte du dialogue : caractères extraits par fichier, image sans texte NOMMÉE', /\| 1 \| 15 \(image ou page vide : texte non lisible\)/.test(M.contexteDialogue({ ref: 'x', dce: { fichiers: [{ fichier: 'A/Avis.pdf', classe: 'avis', lecture: 'texte', pages_total: 1, caracteres: 15 }] } }, null, 'x').texte));
+
 fin();
