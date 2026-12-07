@@ -4302,11 +4302,12 @@ function pgVeille(){
   if(S._vscoremin>0){
     rows=rows.filter(function(r){return (r.score||0)>=S._vscoremin;});
   }
-  /* Par defaut (DG 07/12/2026) : les AO dont la date limite est passee ne s'affichent pas ; leur nombre est
-     annonce sous les filtres (doctrine : aucune exclusion muette) et « Toutes deadlines » les remontre. */
+  /* Par defaut (DG 07/12/2026) : les AO dont l'instant limite est franchi (date ET heure limite, 23:59 si
+     l'heure n'est pas connue) ne s'affichent pas ; leur nombre est annonce sous les filtres (doctrine : aucune
+     exclusion muette) et « Toutes deadlines » les remontre. Un AO du jour dont l'heure est passee est echu. */
   var nbEchusMasques=0;
   if(S._vurgence==='non_echus'){
-    rows=rows.filter(function(r){var j=veilleJoursRestants(r.date_limite);if(j!==null && j<0){nbEchusMasques++;return false;}return true;});
+    rows=rows.filter(function(r){var L=r.date_limite?MPEch.libelleEcheance(r.date_limite,r.heure_limite||null):null;if(L && L.valide && L.passe){nbEchusMasques++;return false;}return true;});
   } else if(S._vurgence==='3'){
     rows=rows.filter(function(r){var j=veilleJoursRestants(r.date_limite);return j!==null && j>=0 && j<=3;});
   } else if(S._vurgence==='7'){
@@ -4387,7 +4388,7 @@ function pgVeille(){
     '<span style="font-size:12px;color:#7A7369">'+rows.length+' / '+S.veille.length+' AO veille</span>'+
   '</div></div>';
   var echusNote=nbEchusMasques>0?'<div class="info-box info-amber" data-veille-echus="'+nbEchusMasques+'" style="margin-bottom:10px;font-size:12px">'+
-    nbEchusMasques+' AO echu'+(nbEchusMasques>1?'s':'')+' masque'+(nbEchusMasques>1?'s':'')+' (date limite passee). Pour les revoir : deadlines « Toutes deadlines (avec echus) ». '+
+    nbEchusMasques+' AO echu'+(nbEchusMasques>1?'s':'')+' masque'+(nbEchusMasques>1?'s':'')+' (date et heure limites passees). Pour les revoir : deadlines « Toutes deadlines (avec echus) ». '+
     'Le robot supprime a chaque passage les AO echus restes « a etudier » sans DCE ; ceux-ci sont gardes (DCE telecharge, ou statut go / en analyse / decide).</div>':'';
 
   /* Aide */
