@@ -4075,7 +4075,7 @@ S._vdceOpen=false;     /* etat ouvert/ferme du panneau destinataires DCE */
 S._vsearch='';
 S._vstatut='';
 S._vscoremin=0;
-S._vurgence='';
+S._vurgence='non_echus';
 
 /* Statuts veille AO (synchronise avec pipeline Python) */
 var SMVA={
@@ -4302,7 +4302,12 @@ function pgVeille(){
   if(S._vscoremin>0){
     rows=rows.filter(function(r){return (r.score||0)>=S._vscoremin;});
   }
-  if(S._vurgence==='3'){
+  /* Par defaut (DG 07/12/2026) : les AO dont la date limite est passee ne s'affichent pas ; leur nombre est
+     annonce sous les filtres (doctrine : aucune exclusion muette) et « Toutes deadlines » les remontre. */
+  var nbEchusMasques=0;
+  if(S._vurgence==='non_echus'){
+    rows=rows.filter(function(r){var j=veilleJoursRestants(r.date_limite);if(j!==null && j<0){nbEchusMasques++;return false;}return true;});
+  } else if(S._vurgence==='3'){
     rows=rows.filter(function(r){var j=veilleJoursRestants(r.date_limite);return j!==null && j>=0 && j<=3;});
   } else if(S._vurgence==='7'){
     rows=rows.filter(function(r){var j=veilleJoursRestants(r.date_limite);return j!==null && j>=0 && j<=7;});
@@ -4370,7 +4375,8 @@ function pgVeille(){
       '<option value="80"'+(S._vscoremin===80?' selected':'')+'>Score min: 80</option>'+
     '</select>'+
     '<select class="fl" onchange="S._vurgence=this.value;render()">'+
-      '<option value=""'+(S._vurgence===''?' selected':'')+'>Toutes deadlines</option>'+
+      '<option value="non_echus"'+(S._vurgence==='non_echus'?' selected':'')+'>Non echus (defaut)</option>'+
+      '<option value=""'+(S._vurgence===''?' selected':'')+'>Toutes deadlines (avec echus)</option>'+
       '<option value="3"'+(S._vurgence==='3'?' selected':'')+'>J-3</option>'+
       '<option value="7"'+(S._vurgence==='7'?' selected':'')+'>J-7</option>'+
       '<option value="14"'+(S._vurgence==='14'?' selected':'')+'>J-14</option>'+
@@ -4380,6 +4386,9 @@ function pgVeille(){
     '<label style="font-size:12px;color:#5A544B;display:flex;align-items:center;gap:5px;cursor:pointer" title="Masque no_go / gagne / soumissionne (ignore si un statut est filtre)"><input type="checkbox"'+(S._vhideDecides!==false?' checked':'')+' onchange="S._vhideDecides=this.checked;render()">Masquer les decides</label>'+
     '<span style="font-size:12px;color:#7A7369">'+rows.length+' / '+S.veille.length+' AO veille</span>'+
   '</div></div>';
+  var echusNote=nbEchusMasques>0?'<div class="info-box info-amber" data-veille-echus="'+nbEchusMasques+'" style="margin-bottom:10px;font-size:12px">'+
+    nbEchusMasques+' AO echu'+(nbEchusMasques>1?'s':'')+' masque'+(nbEchusMasques>1?'s':'')+' (date limite passee). Pour les revoir : deadlines « Toutes deadlines (avec echus) ». '+
+    'Le robot supprime a chaque passage les AO echus restes « a etudier » sans DCE ; ceux-ci sont gardes (DCE telecharge, ou statut go / en analyse / decide).</div>':'';
 
   /* Aide */
   var aide='<div class="info-box info-blue" style="margin-bottom:10px;font-size:12px">'+
@@ -4433,7 +4442,7 @@ function pgVeille(){
         actTransfer='<button class="act" title="Transferer vers Appels d offres" onclick="veilleTransfererVersAO(\''+esc(r.id)+'\')" style="color:#0d9488;font-weight:600">Transferer vers AO</button>';
       }
 
-      return '<tr>'+
+      return '<tr data-veille-ref="'+esc(r.reference_ao||r.ref_consultation||'')+'">'+
         '<td style="background:'+col.bg+';color:'+col.fg+';font-weight:bold;text-align:center;font-size:18px;padding:6px">'+
           (r.score||0)+
         '</td>'+
@@ -4460,7 +4469,7 @@ function pgVeille(){
       '<th>Actions</th>'+
     '</tr></thead><tbody>'+tbody+'</tbody></table></div></div>';
 
-  return aide+veilleKeywordsCard()+veilleDceEmailCard()+veilleScrapeBar()+kpi+toolbar+table;
+  return aide+veilleKeywordsCard()+veilleDceEmailCard()+veilleScrapeBar()+kpi+toolbar+echusNote+table;
 }
 
 /* === Bouton DCE adaptatif selon dce_status === */

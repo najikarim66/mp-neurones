@@ -4,7 +4,7 @@
   (Azure Static Web App, entrée protégée par Entra : `/` répond 302, `/api/health` 200).
 - Front : `public/index.html`, page UNIQUE en **JavaScript ES5 strict** (voir « ES5 strict »). API : Azure Functions dans `api/`.
 - Cosmos : base `btp-pointage`, conteneurs `mp_marches`, `mp_cautions` (lus en READ-ONLY par l'ERP, champ de liaison
-  **`marcheId`** en camelCase), `mp_aos`, `mp_veille_ao` (écrit par le robot `neurones-veille-ao`, lu par l'écran Veille AO),
+  **`marcheId`** en camelCase), `mp_aos`, `mp_veille_ao` (écrit par le robot `neurones-veille-ao`, lu par l'écran Veille AO ; depuis le 07/12/2026 l'écran masque par défaut les AO dont la date limite est passée et annonce leur nombre, option « Toutes deadlines (avec echus) » pour les revoir, gate  ; le robot ne supprime que les échus « à étudier » sans DCE, les autres restent en base),
   `mp_config`, `mp_banques`, `mp_releves_banque`, `mp_paiements`, `mp_avenants`, `mp_avancements`, `mp_bordereau`, `mp_indices`,
   `mp_etudes_ao`, `mp_coffre_docs`, `mp_ocr_cache`, `mp_ocr_comparaisons`, `mp_mail_to`. Inventaire par `grep -rhoE "\bmp_[a-z_]+\b" api`.
 
