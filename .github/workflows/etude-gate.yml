@@ -50,6 +50,8 @@ jobs:
         run: node test/etude-coffre-hors-api.test.js
       - name: Coffre — Modifier / Annuler et lecture IA des dates (chemin réel sans réseau)
         run: node test/etude-coffre-ia.test.js
+      - name: À traiter — dossier prêt, échéances J-7/3/1, additif au DCE, courrier au DG (DG 20/12/2026)
+        run: node test/etude-a-traiter.test.js
       - name: Référentiels de réponse — références clients et certifications des salariés (import, scan, lot scanné découpé, choix par AO, chemin réel)
         run: node test/etude-referentiels.test.js
       - name: Formules de marge vivantes, écart à droite du TTC

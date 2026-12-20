@@ -13,13 +13,22 @@ const { test, expect } = require('@playwright/test');
 const F = require('../test/fixtures/etude-fixture.js');
 
 const LISTES = /\/api\/(aos|marches|cautions|paiements|indices|bordereaux|banques|avenants|veille)/;
+/* Rubrique « à traiter » (DG 20/12/2026) telle que /api/etudes?quoi=a_traiter la rend : calculée par le module partagé sur la fixture. */
+const M0 = require('../public/etude-calc.js');
+const A_TRAITER = M0.aTraiter({ coffre: F.COFFRE, aujourdhui: '2026-11-01', rappel_jours: 30, rappels: [7, 3, 1],
+  etudes: [{ veilleId: 'veille_fixture', ref: '00/TEST/2026', objet: 'Travaux fictifs', date_limite: '2026-11-05', heure_limite: '10:00', additif: F.reponseApi({ additif: true }).courante.additif,
+    lignes: F.reponseApi().courante.resultat.pieces.map((p) => M0.ligneDossier(p, { coffre: F.COFFRE, dateDepot: '2026-11-05', aujourdhui: '2026-11-01' })) }] });
 
 async function monter(page) {
   await page.route('**/cdnjs.cloudflare.com/**', (r) => r.fulfill({ status: 200, contentType: 'application/javascript', body: '' }));
   await page.route('**/api/**', (r) => LISTES.test(r.request().url())
     ? r.fulfill({ status: 200, contentType: 'application/json', body: '[]' })
     : r.fulfill({ status: 200, contentType: 'application/json', body: '{}' }));
-  await page.route('**/api/etudes?**', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(F.reponseApi()) }));
+  await page.route('**/api/etudes?**', (r) => {
+    const u = new URL(r.request().url());
+    if (u.searchParams.get('quoi') === 'a_traiter') return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(A_TRAITER) });
+    return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(F.reponseApi({ additif: true })) });
+  });
   await page.route('**/api/coffre', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ documents: F.COFFRE, rappel_jours: 30, analyse_ia: true }) }));
   await page.goto('/index.html');
   await page.waitForFunction(() => typeof window.etudeOuvrir === 'function' && !!window.MPEtudeUI && !!window.S);
@@ -107,8 +116,17 @@ test('Étude : sources, à vérifier, écart en rouge, lisibilité', async ({ pa
   // CNSS expirée du coffre : rouge dans le dossier, avec l'action.
   await expect(page.locator('tr[data-piece="cnss"][data-etat="expiree"] .et-tag.bad')).toHaveText('Expirée');
   await expect(page.locator('tr[data-piece="cnss"] button[data-coffre]')).toHaveText('Demander la nouvelle');
-  // Compteurs du dossier.
+  // Compteurs du dossier ; DG 20/12/2026 : compteur « à vérifier », dossier NON prêt avec les bloquantes nommées (CNSS expirée, pièces à signer…).
   await expect(page.locator('[data-compteurs] [data-c="exigees"]')).toHaveText('8');
+  await expect(page.locator('[data-compteurs] [data-c="a_verifier"]')).toHaveText('0');
+  await expect(page.locator('[data-dossier-pret="0"]')).toContainText('Dossier non prêt');
+  await expect(page.locator('[data-dossier-pret="0"]')).toContainText('Attestation de la CNSS (Expirée)');
+  // Additif (DG 20/12/2026) : bandeau nommé, clauses et faits cités dans le CPS modifié marqués « à revoir ».
+  await expect(page.locator('[data-additif="1"]')).toContainText('le DCE a changé depuis cette étude');
+  await expect(page.locator('[data-additif="1"]')).toContainText('Additif 1.pdf');
+  await expect(page.locator('tr[data-clause="penalites"][data-a-revoir="1"] [data-a-revoir]')).toHaveText('À revoir (additif)');
+  await expect(page.locator('[data-fait="delai_execution"][data-a-revoir="1"]')).toHaveCount(1);
+  await expect(page.locator('tr[data-clause="reception"][data-a-revoir]')).toHaveCount(0);
 
   const l = await controlerLisibilite(page);
   expect(l.petits, 'textes sous 12 px').toEqual([]);
@@ -138,12 +156,16 @@ test('Documents de la société : rubrique à traiter, lisibilité', async ({ pa
   await monter(page);
   await page.evaluate(() => window.nav('coffre'));
   await expect(page.locator('[data-ecran="coffre"]')).toBeVisible();
-  await expect(page.locator('[data-a-traiter="1"]')).toContainText('Attestation CNSS');
+  // DG 20/12/2026 : la CNSS expirée ET les statuts sans règle de validité (« validité à renseigner ») sont à traiter.
+  await expect(page.locator('[data-a-traiter="2"]')).toContainText('Attestation CNSS');
+  await expect(page.locator('[data-a-traiter="2"] li[data-genre="a_renseigner"]')).toContainText('Statuts — Validité à renseigner');
+  await expect(page.locator('tr[data-type="statuts"][data-coffre-etat="a_renseigner"] .et-tag.neg')).toContainText('Validité à renseigner');
   await expect(page.locator('tr[data-type="cnss"][data-coffre-etat="expire"] .et-tag.bad')).toContainText('Expirée le 20/10/2026');
+  await expect(page.locator('tr[data-type="rib"]')).toContainText('RIB (un par banque)');
   // Demande d'Imane 03/12/2026 : nom du fichier visible, boutons Modifier / Annuler, qualifications J et K, lecture IA proposée.
   await expect(page.locator('tr[data-type="cnss"] [data-fichier-nom]')).toContainText('Attestation CNSS juillet 2026.pdf');
-  await expect(page.locator('button[data-modifier-coffre]')).toHaveCount(2);
-  await expect(page.locator('button[data-annuler-coffre]')).toHaveCount(2);
+  await expect(page.locator('button[data-modifier-coffre]')).toHaveCount(3);
+  await expect(page.locator('button[data-annuler-coffre]')).toHaveCount(3);
   await expect(page.locator('tr[data-type="qualification_j"]')).toContainText('secteur J');
   await expect(page.locator('tr[data-type="qualification_k"]')).toContainText('secteur K');
   await expect(page.locator('tr[data-type="cnss"] button[data-lire-ia]')).toHaveCount(1);
@@ -335,4 +357,14 @@ test('Étude : le dialogue affiche des boutons d\'ouverture pour les documents c
   const l = await controlerLisibilite(page);
   expect(l.petits).toEqual([]);
   expect(l.tronques).toEqual([]);
+});
+
+test('Tableau de bord : rubrique « à traiter » (coffre, échéance J-4, additif), lisibilité', async ({ page }) => {
+  await monter(page);
+  await page.evaluate(() => window.nav('dashboard'));
+  await expect(page.locator('[data-a-traiter-coffre="2"]')).toContainText('Statuts — Validité à renseigner');
+  await expect(page.locator('[data-a-traiter-echeance="4"]')).toContainText('J-4 — inventaire des pièces — AO 00/TEST/2026');
+  await expect(page.locator('[data-a-traiter-additif="1"]')).toContainText('additif au DCE');
+  const l = await controlerLisibilite(page);
+  expect(l.petits, 'textes sous 12 px').toEqual([]);
 });

@@ -7,7 +7,8 @@
  *   GET/POST /api/etude-params         seuil de pré-étude, plafonds, consommation du mois
  *   GET/POST /api/coffre               documents de la société (liste ; dépôt ou nouvelle version)
  *   GET  /api/coffre-lien?id=&v=       lien de lecture à durée courte (10 min)
- *   POST /api/coffre-modifier          { id, action: modifier | annuler | annuler_version | retablir | garder_saisie, … } (demande d'Imane 03/12/2026)
+ *   POST /api/coffre-modifier          { id, action: modifier | annuler | annuler_version | retablir | garder_saisie | confirmer_ia { v, champs }, … } (Imane 03/12, DG 20/12/2026)
+ *   GET  /api/etudes?quoi=a_traiter    rubrique « à traiter » : coffre (expirations, validité à renseigner), échéances J-x des AO en étude, pièces expirant avant un dépôt, additifs
  *   POST /api/coffre-analyser          { id, v } lecture des dates par l'IA (appel séparé de l'étude, un document à la fois)
  *   GET/POST /api/references           références clients de la société (demande du DG 03/12/2026) : liste ; { action: creer | modifier | annuler | retablir |
  *                                      apercu (tableau Excel ou CSV lu, rien d'écrit) | importer (fiches de l'aperçu) | scanner (UNE attestation PDF/JPEG/PNG :
@@ -38,6 +39,7 @@ const C_ETUDES = "mp_etudes_ao";        // PK /veilleId
 const C_COFFRE = "mp_coffre_docs";      // PK /id
 const C_CONFIG = "mp_config";           // PK /id
 const B_DCE = "dce-zips";
+const C_COURRIERS = "mp_courriers";     // PK /id — courriers au DG décidés par MP, envoyés par le passage de la veille (DG 20/12/2026)
 const B_ETUDES = "mp-etudes";
 const B_COFFRE = "mp-coffre";
 const C_REFERENCES = "mp_references";   // PK /id — références clients (demande du DG 03/12/2026)
@@ -53,7 +55,9 @@ const PARAMS_DEFAUT = { id: "etude_params", seuil_pre_etude: 50, pre_etude_activ
   dialogue_documents_chars: 300000,
   /* Kit AO (DG 04/12/2026) : marges par catégorie et coefficient PA du bordereau v4. */
   marges: { active: 0.08, passive: 0.15, service: 0.2 }, coef_pa: 0.75,
-  coffre_rappel_jours: MPEtude.COFFRE_RAPPEL_JOURS, coffre_analyse_ia: true };
+  coffre_rappel_jours: MPEtude.COFFRE_RAPPEL_JOURS, coffre_analyse_ia: true,
+  /* DG 20/12/2026 : règle de validité par type de document ({ type: { regle, jours } }, vide = « validité à renseigner ») et seuils des rappels d'échéance d'un AO en étude. */
+  coffre_validite: {}, rappels_ao_jours: MPEtude.RAPPELS_AO_JOURS.slice() };
 
 function blobSvc() {
   const conn = process.env.STORAGE_CONNECTION_STRING;
@@ -92,6 +96,55 @@ async function lireFiche(db, veille) {
 async function etudesDe(db, veilleId) {
   const r = await db.container(C_ETUDES).items.query({ query: "SELECT * FROM c WHERE c.veilleId = @v AND c.type_doc = 'etude' ORDER BY c.version DESC", parameters: [{ name: "@v", value: veilleId }] }).fetchAll();
   return r.resources;
+}
+/* Dernière étude PRÊTE par AO, champs utiles seulement (le résultat complet n'est relu que pour marquer un additif). */
+async function etudesPretes(db) {
+  const docs = (await db.container(C_ETUDES).items.query("SELECT c.id, c.veilleId, c.version, c.type, c.ref, c.objet, c.validations, c.resultat.pieces AS pieces, c.additif, c.dce.blob AS dce_blob, c.dce.fichiers AS dce_fichiers FROM c WHERE c.type_doc = 'etude' AND c.statut = 'prete'").fetchAll()).resources;
+  const parAo = {};
+  for (const e of docs) if (!parAo[e.veilleId] || parAo[e.veilleId].version < e.version) parAo[e.veilleId] = e;
+  return Object.keys(parAo).map((k) => parAo[k]);
+}
+/* Rubrique « à traiter » (DG 20/12/2026) : coffre (expirations, validité à renseigner), échéances J-x des AO en étude, pièces expirant avant un dépôt,
+ * additifs au DCE. UNE source (MPEtude.aTraiter) pour l'écran et pour le courrier au DG. */
+async function calculerATraiter(db, params, coffre) {
+  coffre = coffre || await lireCoffre(db);
+  const auj = new Date().toISOString().slice(0, 10), regles = params.coffre_validite || {}, etudes = [];
+  for (const et of await etudesPretes(db)) {
+    const veille = await lireVeille(db, et.veilleId), fiche = await lireFiche(db, veille);
+    const dl = (fiche && fiche.date_limite) || MPEtude.dateISO(veille && veille.date_limite);
+    const lignes = et.type === "pre" ? null : (et.pieces || []).map((pc) => MPEtude.ligneDossier(pc, { coffre, dateDepot: dl, aujourdhui: auj, validations: et.validations, regles }));
+    etudes.push({ veilleId: et.veilleId, etudeId: et.id, ref: et.ref || (veille && veille.reference_ao) || null, objet: et.objet, date_limite: dl, heure_limite: (fiche && fiche.heure_limite) || (veille && veille.heure_limite) || null, lignes, additif: et.additif || null });
+  }
+  return MPEtude.aTraiter({ coffre, etudes, aujourdhui: auj, regles, rappel_jours: params.coffre_rappel_jours, rappels: params.rappels_ao_jours });
+}
+/* Additif au DCE (DG 20/12/2026) : la veille a re-téléchargé le DCE (autre blob) après l'étude → fichiers comparés par nom et taille, éléments de l'étude
+ * cités dans un fichier modifié ou retiré marqués « à revoir ». Un AO par tick ; au-delà de 60 Mo la comparaison n'est pas faite et c'est dit. */
+const ADDITIF_MAX_OCTETS = 60 * 1024 * 1024;
+async function detecterAdditifs(db, bilan) {
+  const C = db.container(C_ETUDES);
+  for (const et of await etudesPretes(db)) {
+    const veille = await lireVeille(db, et.veilleId);
+    if (!veille || !veille.dce_blob_name || !et.dce_blob || veille.dce_blob_name === et.dce_blob) continue;
+    if (et.additif && et.additif.blob === veille.dce_blob_name) continue;
+    const full = (await C.item(et.id, et.veilleId).read()).resource;
+    if (!full) continue;
+    let additif;
+    if ((veille.dce_size_bytes || 0) > ADDITIF_MAX_OCTETS) {
+      additif = { blob: veille.dce_blob_name, telecharge_le: veille.dce_uploaded_at || null, detecte_le: maintenantISO(), change: true, nouveaux: [], modifies: [], retires: [], a_revoir: 0,
+        non_compare: "DCE de " + Math.round(veille.dce_size_bytes / 1048576) + " Mo : fichiers non comparés, relancer l'étude sur le nouveau DCE" };
+    } else {
+      const zip = await blobSvc().getContainerClient(B_DCE).getBlobClient(veille.dce_blob_name).downloadToBuffer();
+      const dep = DCE.deplier(zip);
+      additif = Object.assign({ blob: veille.dce_blob_name, telecharge_le: veille.dce_uploaded_at || null, detecte_le: maintenantISO() },
+        MPEtude.detecterAdditif(et.dce_fichiers || [], dep.fichiers.map((f) => ({ fichier: f.chemin, taille: f.octets.length }))));
+      const m = MPEtude.marquerARevoir(full.resultat, additif);
+      additif.a_revoir = m.nombre; additif.elements = m.elements;
+    }
+    full.additif = additif; full.maj_le = maintenantISO();
+    await C.items.upsert(full);
+    bilan.additif = { ref: full.ref, blob: additif.blob, change: additif.change, a_revoir: additif.a_revoir };
+    return;
+  }
 }
 async function lireCoffre(db) {
   const r = await db.container(C_COFFRE).items.query("SELECT * FROM c").fetchAll();
@@ -454,6 +507,26 @@ async function tick(db, context) {
     const att = (await lireCoffre(db)).map((d) => ({ d, v: (d.versions || []).find((x) => x.analyse && x.analyse.etat === "en_attente" && Date.now() - Date.parse(x.analyse.le) > 120000) })).find((x) => x.v);
     if (att) bilan.lecture_coffre = { id: att.d.id, v: att.v.v, analyse: await analyserVersionCoffre(db, att.d, att.v.v, params, "lecture IA (tick)") };
   } catch (e) { context.log.error("lecture coffre tick : " + e.message); }
+  // Rubrique « à traiter » et courrier au DG (DG 20/12/2026) : décidés ICI, déposés dans mp_courriers, envoyés par le passage de la veille (Graph).
+  try {
+    await detecterAdditifs(db, bilan);
+    const at = await calculerATraiter(db, params);
+    bilan.a_traiter = at.total;
+    let journal = null;
+    try { journal = (await cfg.item("coffre_alerte_journal", "coffre_alerte_journal").read()).resource; } catch (e) { journal = null; }
+    journal = journal || { id: "coffre_alerte_journal", envoyes: {} };
+    const courrier = MPEtude.courrierDG(at, journal, { rappel_jours: params.coffre_rappel_jours });
+    if (courrier) {
+      const Cc = await conteneurFiches(db, C_COURRIERS);
+      const le = maintenantISO(), id = "courrier_" + Date.now().toString(36);
+      await Cc.items.upsert({ id, type_doc: "courrier", destinataire: "dg", sujet: courrier.sujet, texte: courrier.texte, html: courrier.html, cles: courrier.cles, cree_le: le, envoye_le: null });
+      journal.envoyes = journal.envoyes || {};
+      courrier.cles.forEach((k) => { journal.envoyes[k] = le.slice(0, 10); });
+      ["_rid", "_self", "_etag", "_attachments", "_ts"].forEach((k) => { delete journal[k]; });
+      await cfg.items.upsert(journal);
+      bilan.courrier = { id, nouveaux: courrier.nb_nouveaux, sujet: courrier.sujet };
+    }
+  } catch (e) { context.log.error("à traiter / courrier DG : " + e.message); bilan.a_traiter_erreur = e.message; }
   return Object.assign({ ok: true }, bilan);
 }
 
@@ -631,7 +704,8 @@ const PIECES = {
   caution_provisoire: { nom: "Demande de caution provisoire.docx", dossier: "ADMINISTRATIF", gen: (c) => SO.lettreCaution(c) }
 };
 async function dossierComplet(db, etude, c) {
-  const lignes = ((etude.resultat || {}).pieces || []).map((pc) => MPEtude.ligneDossier(pc, { coffre: c.coffre, dateDepot: c.fiche ? c.fiche.date_limite : null, aujourdhui: new Date().toISOString().slice(0, 10), validations: etude.validations }));
+  const reglesValidite = (await lireParams(db)).coffre_validite || {};
+  const lignes = ((etude.resultat || {}).pieces || []).map((pc) => MPEtude.ligneDossier(pc, { coffre: c.coffre, dateDepot: c.fiche ? c.fiche.date_limite : null, aujourdhui: new Date().toISOString().slice(0, 10), validations: etude.validations, regles: reglesValidite }));
   const pieces = [], faits = {};
   const cont = blobSvc().getContainerClient(B_COFFRE);
   for (const l of lignes) {
@@ -886,9 +960,9 @@ async function analyserVersionCoffre(db, doc, numV, params, par) {
         if (r.refus) v.analyse = { etat: "echec", le, motif: r.motif, cout_usd: cout, modele: r.modele || modele, estimation_usd: est };
         else {
           const ap = MPEtude.appliquerLectureCoffre(v, r.lecture);
-          v.analyse = Object.assign({ etat: "lue", le, modele: r.modele || modele, cout_usd: cout, estimation_usd: est, usage: r.usage, appliquees: ap.appliquees, ecarts: ap.ecarts, texte: r.texte }, r.lecture);
+          v.analyse = Object.assign({ etat: "lue", le, modele: r.modele || modele, cout_usd: cout, estimation_usd: est, usage: r.usage, appliquees: ap.appliquees, propositions: ap.propositions, ecarts: ap.ecarts, texte: r.texte }, r.lecture);
           (doc.historique = doc.historique || []).push({ le, par: par || "lecture IA", action: "lecture_ia", version: v.v,
-            changements: ap.appliquees.map((k) => ({ champ: k, avant: null, apres: v[k], version: v.v })), ecarts: ap.ecarts, cout_usd: cout });
+            changements: [], propositions: ap.propositions.map((k) => ({ champ: k, valeur: r.lecture[k] })), ecarts: ap.ecarts, cout_usd: cout });
         }
       } catch (e) { v.analyse = { etat: "echec", le, motif: "lecture impossible : " + e.message, estimation_usd: est }; }
     }
@@ -911,6 +985,7 @@ module.exports = async function routesEtude(fn, context, req, outils) {
   try {
     if (fn === "etudes") {
       const veilleId = req.query && req.query.veilleId;
+      if (req.query && req.query.quoi === "a_traiter") { json(200, await calculerATraiter(db, await lireParams(db))); return true; }
       if (!veilleId) {
         // Page « Études » (DG 02/12/2026) : toutes les études, une ligne par AO (dernière version), sans le détail des résultats.
         const docs = (await db.container(C_ETUDES).items.query("SELECT c.id, c.veilleId, c.aoId, c.version, c.type, c.statut, c.statut_libelle, c.ref, c.objet, c.moa, c.type_ao, c.cree_le, c.cree_par, c.soumise_le, c.terminee_le, c.maj_le, c.cout_usd, c.estimation_usd, c.dce.telecharge_le AS dce_telecharge_le FROM c WHERE c.type_doc = 'etude'").fetchAll()).resources;
@@ -930,7 +1005,7 @@ module.exports = async function routesEtude(fn, context, req, outils) {
       }
       json(200, { veille: rendu(veille), fiche: fiche ? rendu(fiche) : null, courante: etudes[0] ? rendu(etudes[0]) : null, extras,
         versions: etudes.map((e) => ({ id: e.id, version: e.version, type: e.type, statut: e.statut, cree_le: e.cree_le, cree_par: e.cree_par, cout_usd: e.cout_usd, dce: e.dce ? e.dce.blob : null })),
-        coffre, cle_configuree: !!CL.client(), params: { marge_defaut: params.marge_defaut, plafond_etude_usd: params.plafond_etude_usd } });
+        coffre, regles: params.coffre_validite || {}, cle_configuree: !!CL.client(), params: { marge_defaut: params.marge_defaut, plafond_etude_usd: params.plafond_etude_usd } });
       return true;
     }
     if (fn === "etudeLancer") {
@@ -1105,6 +1180,24 @@ module.exports = async function routesEtude(fn, context, req, outils) {
         if (b.coef_pa != null && b.coef_pa !== "") { const n = num(b.coef_pa, 0.3, 1.5); if (n == null) { json(400, { error: "Coefficient PA entre 0,3 et 1,5" }); return true; } maj.coef_pa = n; }
         if (b.coffre_rappel_jours != null && b.coffre_rappel_jours !== "") { const n = num(b.coffre_rappel_jours, 1, 365); if (n == null) { json(400, { error: "Rappel de renouvellement entre 1 et 365 jours" }); return true; } maj.coffre_rappel_jours = Math.round(n); }
         if (typeof b.coffre_analyse_ia === "boolean") maj.coffre_analyse_ia = b.coffre_analyse_ia;
+        /* DG 20/12/2026 : règle de validité par type (document | duree + jours | sans_expiration ; vide = à renseigner) et seuils des rappels J-x. */
+        if (b.coffre_validite && typeof b.coffre_validite === "object") {
+          const reg = {};
+          for (const t of Object.keys(b.coffre_validite)) {
+            const r = b.coffre_validite[t] || {};
+            if (!MPEtude.COFFRE_TYPES.some((x) => x.cle === t)) { json(400, { error: "Type de document inconnu : " + t }); return true; }
+            if (!r.regle) continue;
+            if (!MPEtude.COFFRE_REGLES.some((x) => x.cle === r.regle)) { json(400, { error: "Règle de validité inconnue pour « " + t + " »" }); return true; }
+            if (r.regle === "duree") { const n = num(r.jours, 1, 3650); if (n == null) { json(400, { error: "Durée de validité de « " + MPEtude.libelleDe(MPEtude.COFFRE_TYPES, t) + " » entre 1 et 3650 jours" }); return true; } reg[t] = { regle: "duree", jours: Math.round(n) }; }
+            else reg[t] = { regle: r.regle };
+          }
+          maj.coffre_validite = reg;
+        }
+        if (Array.isArray(b.rappels_ao_jours)) {
+          const s = b.rappels_ao_jours.map((x) => num(x, 0, 60)).filter((x) => x != null).map(Math.round);
+          if (!s.length) { json(400, { error: "Rappels d'échéance : au moins un seuil entre 0 et 60 jours" }); return true; }
+          maj.rappels_ao_jours = s.filter((x, i) => s.indexOf(x) === i).sort((a, c) => c - a);
+        }
         maj.maj_le = maintenantISO(); maj.maj_par = par;
         delete maj._rid; delete maj._self; delete maj._etag; delete maj._attachments; delete maj._ts;
         await db.container(C_CONFIG).items.upsert(maj);
@@ -1120,7 +1213,7 @@ module.exports = async function routesEtude(fn, context, req, outils) {
     if (fn === "coffre") {
       const C = db.container(C_COFFRE);
       const paramsCoffre = await lireParams(db);
-      if ((req.method || "GET").toUpperCase() === "GET") { json(200, { documents: await lireCoffre(db), types: MPEtude.COFFRE_TYPES, rappel_jours: paramsCoffre.coffre_rappel_jours, analyse_ia: paramsCoffre.coffre_analyse_ia !== false && !!CL.client() }); return true; }
+      if ((req.method || "GET").toUpperCase() === "GET") { json(200, { documents: await lireCoffre(db), types: MPEtude.COFFRE_TYPES, regles: paramsCoffre.coffre_validite || {}, rappel_jours: paramsCoffre.coffre_rappel_jours, analyse_ia: paramsCoffre.coffre_analyse_ia !== false && !!CL.client() }); return true; }
       const b = req.body || {};
       const ext = TYPES_FICHIER[b.mime];
       if (!ext) { json(400, { error: "Format refusé (PDF, JPEG, PNG ou Word)" }); return true; }
@@ -1137,6 +1230,7 @@ module.exports = async function routesEtude(fn, context, req, outils) {
       const version = { v, blob, ext, nom_fichier: String(b.nom_fichier || "").slice(0, 200), taille: oct.length, date_emission: MPEtude.dateISO(b.date_emission), date_validite: MPEtude.dateISO(b.date_validite), depose_le: maintenantISO(), depose_par: par };
       if (version.date_emission) version.date_emission_source = "saisie";
       if (version.date_validite) version.date_validite_source = "saisie";
+      if (b.emetteur) { version.emetteur = String(b.emetteur).trim().slice(0, 200) || null; if (version.emetteur) version.emetteur_source = "saisie"; }
       // Lecture des dates par l'IA : marquée « en attente », lancée par le navigateur (POST coffre-analyser) ou par le tick 2 min plus tard.
       const analyseIa = paramsCoffre.coffre_analyse_ia !== false && !!CL.client() && !!MPEtude.LISIBLE_IA[ext];
       if (analyseIa) version.analyse = { etat: "en_attente", le: maintenantISO() };
@@ -1157,6 +1251,7 @@ module.exports = async function routesEtude(fn, context, req, outils) {
       else if (b.action === "retablir") r = MPEtude.retablirDocCoffre(doc, par, le);
       else if (b.action === "annuler_version") r = MPEtude.annulerVersionCoffre(doc, b.v, b.motif, par, le);
       else if (b.action === "garder_saisie") r = MPEtude.garderSaisieCoffre(doc, b.v, par, le);
+      else if (b.action === "confirmer_ia") r = MPEtude.confirmerLectureCoffre(doc, b.v, Array.isArray(b.champs) ? b.champs : (b.champ ? [b.champ] : null), par, le);
       else if (b.action === "modifier" || !b.action) r = MPEtude.modifierDocCoffre(doc, b, par, le);
       else r = { ok: false, erreur: "Action inconnue : " + b.action };
       if (!r.ok) { json(400, { error: r.erreur }); return true; }
@@ -1300,5 +1395,5 @@ module.exports = async function routesEtude(fn, context, req, outils) {
   }
   return false;
 };
-module.exports._interne = { MIME_DCE, INLINE_DCE, reponseFichier, preparer, soumettreAnalyse, soumettreOcr, soumettreConformite, finaliserConformite, terminer, articlesTableur, contextePieces, tick, lancer, finaliser, PIECES, semainesDe, catalogueAchats, PARAMS_DEFAUT, texteOcrEnPages, cleRefusCourante, purgerRefusees, PURGE_LOT, analyserVersionCoffre, DEPS,
+module.exports._interne = { calculerATraiter, detecterAdditifs, etudesPretes, C_COURRIERS, MIME_DCE, INLINE_DCE, reponseFichier, preparer, soumettreAnalyse, soumettreOcr, soumettreConformite, finaliserConformite, terminer, articlesTableur, contextePieces, tick, lancer, finaliser, PIECES, semainesDe, catalogueAchats, PARAMS_DEFAUT, texteOcrEnPages, cleRefusCourante, purgerRefusees, PURGE_LOT, analyserVersionCoffre, DEPS,
   lignesTableur, celluleTexte, referencesPour, choixReference, avecCertifications, C_REFERENCES, C_CERTIFS, C_LOTS, IMPORT_MAX_LIGNES, LOT_MAX_PAGES, LOT_GROUPES_PAR_APPEL, scannerAttestation, lireAttestationIA, enregistrerAttestation, rattacherDoublon, lotOuvrir, lotPage, lotAssembler };

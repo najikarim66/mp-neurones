@@ -4,7 +4,7 @@
  *
  *  - la requête envoyée à l'API Claude ne contient que le fichier et le type déclaré (bloc document ou image, base64) ;
  *  - l'estimation d'un PDF se fait PAR PAGE ; au-dessus du plafond, rien n'est envoyé (« refusee ») ;
- *  - la lecture remplit une date VIDE (source « ia »), signale un écart sur une date saisie et ne la remplace jamais ;
+ *  - la lecture ne modifie JAMAIS la version (DG 20/12/2026) : dates et émetteur lus sont des PROPOSITIONS à confirmer (confirmer_ia), un écart sur une date saisie est signalé ;
  *  - Word → « non_lisible », paramètre coupé → « desactivee », erreur ou refus du modèle → « echec » avec motif ;
  *  - route coffre-modifier : modification journalisée, annulation avec motif obligatoire, version annulée, rétablissement ;
  *  - tout reste dans le document (historique) : rien n'est effacé.
@@ -74,9 +74,13 @@ R._interne.analyserVersionCoffre(db1, doc1, 1, PARAMS, 'utilisatrice@test').then
   var v = doc1.versions[0];
   check('le blob de la version a été téléchargé puis lu avec le type déclaré', appels.telecharge[0] === 'c1/v1.pdf' && appels.lus[0].mime === 'application/pdf' && appels.lus[0].ctx.typeLibelle === 'Attestation CNSS' && appels.lus[0].octets === 'PDF-FICTIF');
   check('analyse « lue » : type, émetteur, dates, confiance moyenne, source calculée', a.etat === 'lue' && a.type_detecte === 'Attestation de régularité fiscale' && a.emetteur === 'Direction Générale des Impôts' && a.date_validite === '2027-05-15' && a.date_emission === '2026-11-15' && a.confiance === 'moyenne' && a.validite_source === 'calculee', JSON.stringify(a));
-  check('dates VIDES remplies sur la version, source « ia »', v.date_validite === '2027-05-15' && v.date_validite_source === 'ia' && v.date_emission === '2026-11-15' && v.date_emission_source === 'ia' && a.appliquees.length === 2);
+  check('dates VIDES non remplies : la version reste vide, trois propositions (émission, validité, émetteur) à confirmer', v.date_validite == null && v.date_emission == null && v.emetteur == null && a.appliquees.length === 0 && M.propositionsIa(v).map(function (x) { return x.champ; }).join() === 'date_emission,date_validite,emetteur', JSON.stringify(M.propositionsIa(v)));
+  check('la pièce reste « validité à renseigner » tant que rien n\'est confirmé, avec la proposition nommée', /Validité à renseigner \(l'IA propose 15\/05\/2027/.test(M.etatPieceCoffre(doc1, null, '2026-12-03').libelle));
   check('coût réel calculé sur l\'usage (5 000 entrée, 120 sortie, opus 5.5) = 0,0224 USD', a.cout_usd === 0.0224, a.cout_usd);
-  check('historique : une entrée « lecture_ia » avec les deux changements', doc1.historique.length === 1 && doc1.historique[0].action === 'lecture_ia' && doc1.historique[0].changements.length === 2);
+  check('historique : une entrée « lecture_ia » sans changement, trois propositions', doc1.historique.length === 1 && doc1.historique[0].action === 'lecture_ia' && doc1.historique[0].changements.length === 0 && doc1.historique[0].propositions.length === 3);
+  var cf = M.confirmerLectureCoffre(doc1, 1, ['date_validite', 'emetteur'], 'utilisatrice@test', '2026-12-03T10:00:00Z');
+  check('confirmer_ia (validité, émetteur) : copiés sur la version, source « ia_confirmee », journalisés ; l\'émission reste proposée', cf.ok && v.date_validite === '2027-05-15' && v.date_validite_source === 'ia_confirmee' && v.emetteur === 'Direction Générale des Impôts' && v.date_emission == null && M.propositionsIa(v).length === 1 && doc1.historique[1].action === 'confirmation_ia', JSON.stringify(cf));
+  check('après confirmation : valide jusqu\'au 15/05/2027', M.etatPieceCoffre(doc1, null, '2026-12-03').etat === 'valide');
   check('document réécrit dans la base', db1.store.c1.versions[0].analyse && db1.store.c1.versions[0].analyse.etat === 'lue');
 
   // Date SAISIE différente : écart signalé, saisie conservée.
@@ -85,7 +89,7 @@ R._interne.analyserVersionCoffre(db1, doc1, 1, PARAMS, 'utilisatrice@test').then
     var v2 = doc2.versions[0];
     check('date saisie conservée (30/04/2027), écart signalé vers la date lue (15/05/2027)', v2.date_validite === '2027-04-30' && v2.date_validite_source === 'saisie' && a2.ecarts.length === 1 && a2.ecarts[0].lue === '2027-05-15', JSON.stringify(a2.ecarts));
     check('écarts VIVANTS à l\'affichage : 1, puis 0 après « garder la saisie »', M.ecartsLectureCoffre(v2).length === 1 && M.garderSaisieCoffre(doc2, 1, 'u', '2026-12-03T10:00:00Z').ok && M.ecartsLectureCoffre(v2).length === 0);
-    check('date d\'émission vide remplie malgré l\'écart sur la validité', v2.date_emission === '2026-11-15' && a2.appliquees.indexOf('date_emission') >= 0);
+    check('date d\'émission vide : proposée, pas remplie, malgré l\'écart sur la validité', v2.date_emission == null && a2.propositions.indexOf('date_emission') >= 0 && a2.appliquees.length === 0);
   });
 }).then(function () {
   // Word : non lisible, rien n'est envoyé.
@@ -108,7 +112,10 @@ R._interne.analyserVersionCoffre(db1, doc1, 1, PARAMS, 'utilisatrice@test').then
   R._interne.DEPS.lire = lectureStub;
   var db = fauxDb([DOC]);
   return appeler('coffreAnalyser', 'POST', { id: 'c1', v: 1 }, db).then(function (res) {
-    check('POST coffre-analyser : 200, analyse lue, document rendu sans champs techniques', res.status === 200 && res.body.analyse.etat === 'lue' && res.body.document.versions[0].date_validite === '2027-05-15', JSON.stringify(res.body).slice(0, 200));
+    check('POST coffre-analyser : 200, analyse lue, document rendu sans champs techniques, date NON acquise', res.status === 200 && res.body.analyse.etat === 'lue' && res.body.document.versions[0].date_validite == null && res.body.analyse.date_validite === '2027-05-15', JSON.stringify(res.body).slice(0, 200));
+    return appeler('coffreModifier', 'POST', { id: 'c1', action: 'confirmer_ia', v: 1, champs: ['date_validite'] }, db);
+  }).then(function (res) {
+    check('POST coffre-modifier confirmer_ia : 200, date confirmée sur la version (source ia_confirmee)', res.status === 200 && db.store.c1.versions[0].date_validite === '2027-05-15' && db.store.c1.versions[0].date_validite_source === 'ia_confirmee', JSON.stringify(res.body).slice(0, 200));
     return appeler('coffreAnalyser', 'POST', { id: 'inconnu' }, db);
   }).then(function (res) {
     check('document introuvable : 404', res.status === 404);
@@ -119,7 +126,7 @@ R._interne.analyserVersionCoffre(db1, doc1, 1, PARAMS, 'utilisatrice@test').then
   }).then(function (res) {
     var d = db.store.c1;
     check('modifier : 200, libellé et date changés, source « saisie », 2 changements', res.status === 200 && d.libelle === 'Attestation CNSS 2026' && d.versions[0].date_validite === '2027-06-01' && d.versions[0].date_validite_source === 'saisie' && res.body.changements.length === 2, JSON.stringify(res.body.changements));
-    check('historique : lecture IA puis modification, avec avant / après', d.historique.length === 2 && d.historique[1].action === 'modification' && d.historique[1].changements[1].avant === '2027-05-15' && d.historique[1].changements[1].apres === '2027-06-01', JSON.stringify(d.historique[1]));
+    check('historique : lecture IA, confirmation, puis modification, avec avant / après', d.historique.length === 3 && d.historique[2].action === 'modification' && d.historique[2].changements[1].avant === '2027-05-15' && d.historique[2].changements[1].apres === '2027-06-01', JSON.stringify(d.historique[1]));
     return appeler('coffreModifier', 'POST', { id: 'c1', action: 'modifier', type: 'inexistant' }, db);
   }).then(function (res) {
     check('type inconnu : 400', res.status === 400 && /Type/.test(res.body.error));

@@ -144,7 +144,7 @@
     var auj = new Date(maintenant || Date.now()).toISOString().slice(0, 10);
     var dep = (d.fiche && d.fiche.date_limite) || M.dateISO(d.veille && d.veille.date_limite);
     var out = [];
-    for (var i = 0; i < (r.pieces || []).length; i++) out.push(M.ligneDossier(r.pieces[i], { coffre: d.coffre, dateDepot: dep, aujourdhui: auj, validations: et.validations }));
+    for (var i = 0; i < (r.pieces || []).length; i++) out.push(M.ligneDossier(r.pieces[i], { coffre: d.coffre, dateDepot: dep, aujourdhui: auj, validations: et.validations, regles: d.regles || {} }));
     var ordre = {}; for (var k = 0; k < M.DOSSIERS.length; k++) ordre[M.DOSSIERS[k].cle] = k;
     out.sort(function (a, b) { return (ordre[a.dossier] == null ? 9 : ordre[a.dossier]) - (ordre[b.dossier] == null ? 9 : ordre[b.dossier]); });
     return out;
@@ -174,7 +174,10 @@
     var r = et.resultat || {}, lignes = lignesDossier(d, maintenant), c = M.compteursDossier(lignes);
     var cps = nbPagesDe(et, 'cps'), rc = nbPagesDe(et, 'rc'), arts = (r.bordereau && r.bordereau.articles) ? r.bordereau.articles.length : 0;
     var desc = [cps ? 'CPS ' + cps + ' pages' : null, rc ? 'RC ' + rc + ' pages' : null, arts ? 'bordereau ' + arts + ' articles' : 'bordereau non relevé'].filter(function (x) { return x; }).join(', ');
-    return '<div class="et-run" data-etat="prete"><p>' + (et.type === 'pre' ? 'Pré-étude' : 'Étude') + ' faite le <b>' + e(dateHeure(et.terminee_le || et.maj_le)) + '</b> sur le DCE téléchargé le ' + e(dateHeure(et.dce && et.dce.telecharge_le)) + ' : ' + e(desc) + '. <b>' + pointsAVerifier(r) + ' points à vérifier.</b> ' +
+    /* Additif (DG 20/12/2026) : le DCE a changé depuis l'étude ; les éléments cités dans un fichier modifié portent « à revoir ». */
+    var ad = et.additif && et.additif.change ? '<div class="et-alerte" data-additif="1"><b>Additif : le DCE a changé depuis cette étude</b> (nouveau dossier téléchargé le ' + e(dateHeure(et.additif.telecharge_le)) + ', détecté le ' + e(dateHeure(et.additif.detecte_le)) + ') — ' + e(et.additif.non_compare || M.texteAdditif(et.additif)) +
+      (et.additif.elements && et.additif.elements.length ? '<ul style="margin:6px 0 0 18px;padding:0">' + et.additif.elements.map(function (x) { return '<li data-a-revoir-element="1">' + e(x.libelle) + ' (' + e(x.section) + ')</li>'; }).join('') + '</ul>' : '') + '</div>' : '';
+    return ad + '<div class="et-run" data-etat="prete"><p>' + (et.type === 'pre' ? 'Pré-étude' : 'Étude') + ' faite le <b>' + e(dateHeure(et.terminee_le || et.maj_le)) + '</b> sur le DCE téléchargé le ' + e(dateHeure(et.dce && et.dce.telecharge_le)) + ' : ' + e(desc) + '. <b>' + pointsAVerifier(r) + ' points à vérifier.</b> ' +
       (et.type === 'pre' ? 'Pré-étude courte : bordereau et dossier de réponse au bouton « Lancer l\'étude complète ».' : c.pretes + ' pièces du dossier sur ' + c.exigees + ' prêtes.') + ' Coût ' + (et.cout_usd != null ? et.cout_usd.toFixed(2) : '0.00') + ' USD, version ' + et.version + '.</p>' +
       '<div class="et-btns">' + (et.type === 'pre' ? '<button class="et-btn pri" data-action="lancer">Lancer l\'étude complète</button>' : '<button class="et-btn" data-action="lancer">Relancer l\'étude</button>') +
       '<button class="et-btn" data-apercu="etude">Ouvrir l\'étude</button><button class="et-btn" data-fichier="etude">Exporter en Word</button>' + (et.type === 'pre' ? '' : '<button class="et-btn pri" data-fichier="bordereau">Ouvrir le bordereau dans Excel</button>') + '</div></div>';
@@ -210,7 +213,7 @@
           '<button class="et-src warn" data-src="' + reg.items.length + '" data-averifier="1">' + e(M.A_VERIFIER) + ' : date calculée</button>';
         reg.items.push({ item: { sources: [] }, etat: { etat: 'a_verifier', libelle: M.A_VERIFIER, motif: ec.motif }, pourquoi: ec.motif, calcul: true });
       }
-      cases += '<div class="et-fact" data-fait="' + F.cle + '"><div class="k">' + e(F.l) + '</div><div class="v">' + e(val) + '</div>' + (it ? reg.btn(it, F.l) : '<button class="et-src warn" data-src="' + reg.items.length + '" data-averifier="1">' + e(M.A_VERIFIER) + '</button>') + extra + '</div>';
+      cases += '<div class="et-fact" data-fait="' + F.cle + '"' + (it && it.a_revoir ? ' data-a-revoir="1"' : '') + '><div class="k">' + e(F.l) + tagRevoir(it) + '</div><div class="v">' + e(val) + '</div>' + (it ? reg.btn(it, F.l) : '<button class="et-src warn" data-src="' + reg.items.length + '" data-averifier="1">' + e(M.A_VERIFIER) + '</button>') + extra + '</div>';
       if (!it) reg.items.push({ item: { sources: [] }, etat: { etat: 'a_verifier', libelle: M.A_VERIFIER, motif: 'donnée non relevée par l\'analyse' }, pourquoi: F.l });
     }
     var ecarts = '';
@@ -223,10 +226,11 @@
     }
     return '<section class="et-card" data-section="synthese"><h2>Fiche synthèse</h2><div class="et-facts">' + cases + '</div>' + ecarts + '</section>';
   }
+  function tagRevoir(it) { return it && it.a_revoir ? ' <span class="et-tag bad" data-a-revoir="1">À revoir (additif)</span>' : ''; }
   function carteClauses(r, reg) {
     var rows = (r.clauses || []).map(function (c) {
       var v = M.VERDICTS[c.verdict] || M.VERDICTS.A_SURVEILLER;
-      return '<tr data-clause="' + e(c.cle) + '"><td>' + e(M.libelleDe(M.CLAUSES, c.cle)) + '</td><td>' + e(c.absent ? 'Absent du dossier' : c.valeur) + (c.pourquoi ? '<div class="et-note">' + e(c.pourquoi) + '</div>' : '') + '</td><td><span class="et-tag ' + v.c + '">' + v.l + '</span></td><td>' + reg.btn(c, c.pourquoi) + '</td></tr>';
+      return '<tr data-clause="' + e(c.cle) + '"' + (c.a_revoir ? ' data-a-revoir="1"' : '') + '><td>' + e(M.libelleDe(M.CLAUSES, c.cle)) + tagRevoir(c) + '</td><td>' + e(c.absent ? 'Absent du dossier' : c.valeur) + (c.pourquoi ? '<div class="et-note">' + e(c.pourquoi) + '</div>' : '') + '</td><td><span class="et-tag ' + v.c + '">' + v.l + '</span></td><td>' + reg.btn(c, c.pourquoi) + '</td></tr>';
     }).join('');
     return '<section class="et-card" data-section="clauses"><h2>Clauses qui comptent</h2><div class="et-tbl"><table><thead><tr><th>Clause</th><th>Ce que dit le dossier</th><th>Pour nous</th><th>Source</th></tr></thead><tbody>' + rows + '</tbody></table></div></section>';
   }
@@ -262,11 +266,15 @@
       if (L.origine === 'redige' || L.type === 'caution_provisoire') act = boutonsPiece(L.type, L.type === 'caution_provisoire' ? 'Lettre à la banque' : null);
       if (L.origine === 'propose') act = '<button class="et-btn sm" data-valider="' + e(L.type) + '">' + (L.type === 'references' ? 'Valider le choix' : 'Choisir les noms') + '</button>' + (L.etat === 'valide' || L.type === 'moyens_humains_techniques' ? ' ' + boutonsPiece(L.type) : '');
       if (L.origine === 'coffre') act = L.action ? '<button class="et-btn sm" data-coffre="' + e(L.type) + '">' + e(L.action) + '</button>' : (L.coffreId ? '<button class="et-btn sm" data-voir-coffre="' + e(L.coffreId) + '">Voir</button>' : '');
-      rows += '<tr data-piece="' + e(L.type) + '" data-etat="' + e(L.etat) + '"><td>' + e(L.piece) + (L.precision ? '<div class="et-note">' + e(L.precision) + '</div>' : '') + '<br>' + reg.btn(L, 'Pièce exigée par le RC') + '</td><td>' + e(L.detail || '') + '</td><td><span class="et-tag ' + st.c + '">' + e(st.l) + '</span></td><td>' + act + '</td></tr>';
+      rows += '<tr data-piece="' + e(L.type) + '" data-etat="' + e(L.etat) + '"' + (L.a_revoir ? ' data-a-revoir="1"' : '') + '><td>' + e(L.piece) + tagRevoir(L) + (L.precision ? '<div class="et-note">' + e(L.precision) + '</div>' : '') + '<br>' + reg.btn(L, 'Pièce exigée par le RC') + '</td><td>' + e(L.detail || '') + '</td><td><span class="et-tag ' + st.c + '">' + e(st.l) + '</span></td><td>' + act + '</td></tr>';
     }
-    return '<section class="et-card" data-section="dossier"><h2>Dossier de réponse <small>toutes les pièces exigées par le RC</small></h2><div class="et-cov" data-compteurs="1">' +
+    /* DG 20/12/2026 : le dossier n'est « prêt » que sans pièce à vérifier, expirée, à obtenir ni à compléter ; les bloquantes sont nommées. */
+    var P = M.dossierPret(lignes);
+    var pret = P.pret ? '<div class="et-info" data-dossier-pret="1"><b>Dossier prêt</b> : aucune pièce à vérifier, expirée, à obtenir ni à compléter.</div>'
+      : '<div class="et-alerte" data-dossier-pret="0"><b>Dossier non prêt : ' + P.bloquantes.length + ' pièce' + (P.bloquantes.length > 1 ? 's' : '') + ' bloquante' + (P.bloquantes.length > 1 ? 's' : '') + '</b> — ' + P.bloquantes.map(function (b) { return e(b.piece) + ' (' + e(b.libelle) + ')'; }).join(' · ') + '</div>';
+    return '<section class="et-card" data-section="dossier"><h2>Dossier de réponse <small>toutes les pièces exigées par le RC</small></h2>' + pret + '<div class="et-cov" data-compteurs="1">' +
       '<div><b data-c="exigees">' + c.exigees + '</b><span>pièces exigées par le RC</span></div><div class="g"><b data-c="pretes">' + c.pretes + '</b><span>prêtes (rédigées ou jointes)</span></div>' +
-      '<div class="a"><b data-c="a_completer">' + c.a_completer + '</b><span>à compléter, signer ou envoyer</span></div><div class="r"><b data-c="manquantes">' + c.manquantes + '</b><span>manquantes ou expirées</span></div></div>' +
+      '<div class="a"><b data-c="a_completer">' + c.a_completer + '</b><span>à compléter, signer ou envoyer</span></div><div class="a"><b data-c="a_verifier">' + c.a_verifier + '</b><span>à vérifier (validité, lecture IA, rapprochement)</span></div><div class="r"><b data-c="manquantes">' + c.manquantes + '</b><span>manquantes ou expirées</span></div></div>' +
       '<div class="et-tbl"><table><thead><tr><th>Pièce exigée</th><th>Ce que MP prépare</th><th>État</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
       (c.sans_objet ? '<p class="et-note" data-sans-objet="' + c.sans_objet + '">' + c.sans_objet + ' ligne(s) hors compteurs : cas particuliers sans objet pour Neurones (groupement, concurrent étranger…) ou pièce que le RC n\'exige pas. Elles restent affichées.</p>' : '') +
       '<p class="et-note">Trois origines : MP rédige (modèles, mémoire, planning, financier), MP joint depuis le coffre des documents de la société en vérifiant la validité à la date de dépôt, ou MP signale ce que seul quelqu\'un peut produire (qualification, signatures, banque). Rien n\'est déposé sans relecture.</p>' +
@@ -277,7 +285,7 @@
     function tbl(attr, entetes, items, ligne) {
       if (!items || !items.length) return '<p class="et-note" data-' + attr + '-vide="1">Rien de relevé dans le dossier sur ce point : ' + e(M.A_VERIFIER) + '.</p>';
       return '<div class="et-tbl"><table><thead><tr>' + entetes.map(function (h) { return '<th>' + e(h) + '</th>'; }).join('') + '<th>Source</th></tr></thead><tbody>' +
-        items.map(function (it) { return '<tr data-' + attr + '="1">' + ligne(it).map(function (c) { return '<td>' + e(c) + '</td>'; }).join('') + '<td>' + reg.btn(it, entetes[0]) + '</td></tr>'; }).join('') + '</tbody></table></div>';
+        items.map(function (it) { return '<tr data-' + attr + '="1"' + (it.a_revoir ? ' data-a-revoir="1"' : '') + '>' + ligne(it).map(function (c, ci) { return '<td>' + e(c) + (ci === 0 ? tagRevoir(it) : '') + '</td>'; }).join('') + '<td>' + reg.btn(it, entetes[0]) + '</td></tr>'; }).join('') + '</tbody></table></div>';
     }
     var tot = M.totalNotation(r.notation);
     var h = '<section class="et-card" data-section="kit"><h2>Ce que le dossier impose <small>jalons, notation, éviction, marques, contenu de l\'offre</small></h2>';
@@ -426,22 +434,28 @@
     if (!a) return opts.analyse_ia && M.LISIBLE_IA[v.ext] ? '<div class="et-note" data-ia="aucune">Dates non relues par l\'IA.' + relire + '</div>' : '';
     if (a.etat === 'en_attente') return '<div class="et-note" data-ia="en_attente">Lecture des dates par l\'IA en attente…' + relire + '</div>';
     if (a.etat !== 'lue') return '<div class="et-note" data-ia="' + e(a.etat) + '">Lecture IA : ' + e(a.motif || a.etat) + (a.etat === 'echec' || a.etat === 'refusee' ? relire : '') + '</div>';
-    var ec = M.ecartsLectureCoffre(v), conf = a.confiance ? ' (confiance ' + e(a.confiance) + ')' : '';
-    if (ec.length) return ec.map(function (x) {
+    var ec = M.ecartsLectureCoffre(v), conf = a.confiance ? ' (confiance ' + e(a.confiance) + ')' : '', out = '';
+    out += ec.map(function (x) {
       return '<div class="et-note" data-ia="ecart" data-champ="' + x.champ + '">Écart sur la ' + e(M.libelleChampCoffre(x.champ)) + ' : saisie ' + e(M.dateFR(x.saisie)) + ', l\'IA a lu ' + e(M.dateFR(x.lue)) + conf + '.' +
-        b('Appliquer la date lue', 'data-appliquer-ia="' + e(d.id) + '" data-v="' + v.v + '" data-champ="' + x.champ + '" data-val="' + x.lue + '"') + b('Garder la date saisie', 'data-garder-saisie="' + e(d.id) + '" data-v="' + v.v + '"') + '</div>';
+        b('Appliquer la date lue', 'data-confirmer-ia="' + e(d.id) + '" data-v="' + v.v + '" data-champ="' + x.champ + '"') + b('Garder la date saisie', 'data-garder-saisie="' + e(d.id) + '" data-v="' + v.v + '"') + '</div>';
     }).join('');
+    /* DG 20/12/2026 : ce que l'IA a lu est une PROPOSITION ; rien n'entre sur la fiche sans « Confirmer ». */
+    out += M.propositionsIa(v).map(function (p) {
+      return '<div class="et-note" data-ia="proposition" data-champ="' + p.champ + '">L\'IA propose la ' + e(M.libelleChampCoffre(p.champ)) + ' : <b>' + e(M.valeurProposee(p)) + '</b>' + conf + ' — à confirmer, rien n\'est acquis sans votre accord.' +
+        b('Confirmer', 'data-confirmer-ia="' + e(d.id) + '" data-v="' + v.v + '" data-champ="' + p.champ + '"') + b('Saisir autrement', 'data-modifier-coffre="' + e(d.id) + '"') + '</div>';
+    }).join('');
+    if (out) return out;
     if (!a.date_validite) return '<div class="et-note" data-ia="sans_date">L\'IA n\'a pas trouvé de date de fin de validité sur ce document' + conf + (a.resume ? ' : ' + e(a.resume) : '') + '.</div>';
-    return '<div class="et-note" data-ia="lue">Lu par l\'IA' + conf + ' : ' + e(a.type_detecte || 'document') + (a.emetteur ? ', ' + e(a.emetteur) : '') + ', fin de validité ' + e(M.dateFR(a.date_validite)) + ((a.appliquees || []).indexOf('date_validite') >= 0 ? ' (date remplie par l\'IA, à confirmer)' : ' (conforme à la saisie)') + '.</div>';
+    return '<div class="et-note" data-ia="lue">Lu par l\'IA' + conf + ' : ' + e(a.type_detecte || 'document') + (a.emetteur ? ', ' + e(a.emetteur) : '') + ', fin de validité ' + e(M.dateFR(a.date_validite)) + ' (confirmée).</div>';
   }
   function htmlCoffre(docs, maintenant, filtre, opts) {
     opts = opts || {};
     var jours = opts.rappel_jours == null ? M.COFFRE_RAPPEL_JOURS : opts.rappel_jours;
     var auj = new Date(maintenant || Date.now()).toISOString().slice(0, 10);
     var actifs = (docs || []).filter(function (d) { return !d.archive; }), annules = (docs || []).filter(function (d) { return !!d.archive; });
-    var al = M.alertesCoffre(actifs, auj, jours);
-    var alertes = al.length ? '<div class="et-alerte" data-a-traiter="' + al.length + '"><b>À traiter : ' + al.length + ' document' + (al.length > 1 ? 's' : '') + ' expiré' + (al.length > 1 ? 's' : '') + ' ou expirant sous ' + jours + ' jours : renouvellement à lancer.</b><ul style="margin:6px 0 0 18px;padding:0">' +
-      al.map(function (a) { return '<li>' + e(a.libelle) + ' — ' + e(a.texte) + '</li>'; }).join('') + '</ul></div>' : '<div class="et-info" data-a-traiter="0">Aucun document n\'expire dans les ' + jours + ' jours.</div>';
+    var al = M.alertesCoffre(actifs, auj, jours, opts.regles);
+    var alertes = al.length ? '<div class="et-alerte" data-a-traiter="' + al.length + '"><b>À traiter : ' + al.length + ' document' + (al.length > 1 ? 's' : '') + ' expiré' + (al.length > 1 ? 's' : '') + ', expirant sous ' + jours + ' jours, ou à validité à renseigner.</b><ul style="margin:6px 0 0 18px;padding:0">' +
+      al.map(function (a) { return '<li data-genre="' + e(a.genre || '') + '">' + e(a.libelle) + ' — ' + e(a.texte) + '</li>'; }).join('') + '</ul></div>' : '<div class="et-info" data-a-traiter="0">Aucun document n\'expire dans les ' + jours + ' jours ; toutes les validités sont renseignées.</div>';
     var parType = {};
     for (var i = 0; i < actifs.length; i++) { var t = actifs[i].type || 'autre'; (parType[t] = parType[t] || []).push(actifs[i]); }
     var rows = '';
@@ -452,13 +466,13 @@
       var ds = parType[T.cle] || [];
       if (!ds.length) { rows += '<tr data-type="' + T.cle + '"><td>' + e(T.l) + '</td><td colspan="3"><span class="et-tag bad">Absent du coffre</span></td><td><button class="et-btn sm" data-deposer="' + T.cle + '">Déposer</button></td></tr>'; continue; }
       for (var j = 0; j < ds.length; j++) {
-        var d = ds[j], v = M.versionCourante(d), st = M.etatPieceCoffre(d, null, auj);
-        var bientot = v && v.date_validite && M.ajouterJours(auj, jours) >= v.date_validite && !st.rouge;
-        var tag = st.rouge ? 'bad' : (bientot ? 'neg' : 'ok');
+        var d = ds[j], v = M.versionCourante(d), st = M.etatPieceCoffre(d, null, auj, opts.regles);
+        var dv = st.validite && st.validite.date, bientot = dv && M.ajouterJours(auj, jours) >= dv && !st.rouge;
+        var tag = st.rouge ? 'bad' : (bientot || st.verifier ? 'neg' : 'ok');
         var hist = (d.versions || []).slice().reverse().map(function (x) { return ligneVersion(d, x); }).join('<br>');
         var fichier = v ? '<div class="et-note" data-fichier-nom="1">Fichier : ' + e(M.nomFichierVersion(v)) + '</div>' : '<div class="et-note">Toutes les versions sont annulées : déposer une nouvelle version.</div>';
         rows += '<tr data-type="' + T.cle + '" data-coffre-etat="' + st.etat + '" data-coffre-id="' + e(d.id) + '"><td>' + e(T.l) + '</td><td><b>' + e(d.libelle || T.l) + '</b>' + (d.marche_ref ? '<div class="et-note">Marché ' + e(d.marche_ref) + '</div>' : '') + fichier + '</td>' +
-          '<td>' + (v && v.date_emission ? 'Émis le ' + e(M.dateFR(v.date_emission)) : 'Date d\'émission non renseignée') + '<br><span class="et-tag ' + tag + '">' + e(st.libelle) + '</span>' + (v && v.date_validite_source === 'ia' ? '<div class="et-note" data-source-ia="1">Fin de validité relevée par l\'IA, à confirmer (bouton Modifier)</div>' : '') + blocIa(d, v, opts) + '</td>' +
+          '<td>' + (v && v.date_emission && v.date_emission_source !== 'ia' ? 'Émis le ' + e(M.dateFR(v.date_emission)) : 'Date d\'émission non renseignée') + (v && v.emetteur && v.emetteur_source !== 'ia' ? ' par ' + e(v.emetteur) : '') + '<br><span class="et-tag ' + tag + '">' + e(st.libelle) + '</span>' + blocIa(d, v, opts) + '</td>' +
           '<td style="font-size:13px">' + hist + '</td><td style="min-width:170px"><div class="et-btns" style="flex-direction:column;align-items:stretch;white-space:nowrap"><button class="et-btn sm" data-modifier-coffre="' + e(d.id) + '">Modifier</button><button class="et-btn sm" data-nouvelle-version="' + e(d.id) + '">Nouvelle version</button><button class="et-btn sm" data-annuler-coffre="' + e(d.id) + '">Annuler le document</button></div></td></tr>';
       }
     }
@@ -476,7 +490,7 @@
     return cssTag() + '<div class="et-wrap" data-ecran="coffre">' + alertes + '<section class="et-card"><h2>Documents de la société <small>coffre privé : liens de lecture valables 10 minutes, rien n\'est public</small></h2>' +
       '<div class="et-btns" style="margin-bottom:10px"><button class="et-btn pri" data-deposer="">Déposer un document</button>' + (filtre ? '<button class="et-btn" data-filtre-coffre="">Voir tous les types</button>' : '') + '</div>' +
       '<div class="et-tbl"><table><thead><tr><th>Type</th><th>Document</th><th>Validité</th><th>Versions</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
-      '<p class="et-note">Ces pièces sont jointes au dossier de réponse, jamais envoyées avec l\'étude du DCE. ' + (opts.analyse_ia ? 'Au dépôt, l\'IA lit une fois le document (PDF, JPEG ou PNG, un appel séparé) pour relever la date de fin de validité : une date laissée vide est remplie et marquée « relevée par l\'IA », une date saisie n\'est jamais remplacée sans votre accord. ' : 'La lecture des dates par l\'IA est désactivée (Paramètres). ') +
+      '<p class="et-note">Ces pièces sont jointes au dossier de réponse, jamais envoyées avec l\'étude du DCE. ' + (opts.analyse_ia ? 'Au dépôt, l\'IA lit une fois le document (PDF, JPEG ou PNG, un appel séparé) et PROPOSE les dates et l\'organisme émetteur : rien n\'est acquis sans votre confirmation. ' : 'La lecture des dates par l\'IA est désactivée (Paramètres). ') + 'La validité de chaque type suit sa règle (Paramètres) : sans règle ni date confirmée, la pièce est « validité à renseigner » et le dossier d\'AO la marque « à vérifier ». ' +
       'Rappel de renouvellement ' + jours + ' jours avant la fin de validité, ici et sur le tableau de bord. Une pièce expirée ou qui expire avant la date de dépôt sort en rouge dans le dossier de l\'AO.</p></section>' + sAtt + sa + '</div>';
   }
 
@@ -589,6 +603,19 @@
   }
 
   /* ---------- Paramètres : étude d'AO ---------- */
+  /* DG 20/12/2026 : règle de validité par type de document (aucune durée supposée) et seuils des rappels d'échéance. */
+  function reglesTable(pa, estDg) {
+    var R = pa.coffre_validite || {}, dis = estDg ? '' : ' disabled';
+    var rows = M.COFFRE_TYPES.filter(function (t) { return t.validite !== 'sans_objet'; }).map(function (t) {
+      var r = R[t.cle] || {};
+      return '<tr data-regle-type="' + t.cle + '"><td>' + e(t.l) + '</td><td><select class="fc" data-regle="' + t.cle + '"' + dis + ' style="font-size:14px"><option value="">Non renseignée (pièce « validité à renseigner »)</option>' +
+        M.COFFRE_REGLES.map(function (x) { return '<option value="' + x.cle + '"' + (r.regle === x.cle ? ' selected' : '') + '>' + e(x.l) + '</option>'; }).join('') + '</select></td>' +
+        '<td><input class="fc" type="number" min="1" max="3650" data-regle-jours="' + t.cle + '" value="' + (r.jours || '') + '" placeholder="jours"' + dis + ' style="max-width:110px;font-size:14px"></td></tr>';
+    }).join('');
+    return '<div style="margin-top:14px;font-size:14px"><b>Validité des documents de la société</b> — règle par type ; aucune durée n\'est supposée : sans règle ni date confirmée, la pièce est « validité à renseigner » (rubrique à traiter) et « à vérifier » dans le dossier d\'un AO.</div>' +
+      '<div class="et-tbl" data-regles-validite="1"><table><thead><tr><th>Type de document</th><th>Règle</th><th>Durée (jours)</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+      '<label style="display:flex;flex-direction:column;gap:3px;font-size:13px;color:var(--charte-encre2);margin-top:8px">Rappels d\'échéance d\'un AO en étude : jours avant le dépôt, du plus lointain au plus proche (inventaire des pièces, pièces obligatoires manquantes, revue finale)<input class="fc" id="ep-rappels-ao" value="' + e((pa.rappels_ao_jours || M.RAPPELS_AO_JOURS).join(', ')) + '"' + dis + ' style="font-size:14px;max-width:200px"></label>';
+  }
   function htmlParams(p, estDg) {
     var pa = p.params || {};
     var sc = (p.scores || []).slice().sort(function (a, b) { return a - b; });
@@ -606,6 +633,7 @@
       champ('ep-ma', 'Marge sur les équipements actifs', Math.round(((pa.marges || M.MARGES_DEFAUT).active) * 100), '%') + champ('ep-mp', 'Marge sur le passif (câblage, baies, prises)', Math.round(((pa.marges || M.MARGES_DEFAUT).passive) * 100), '%') + champ('ep-ms', 'Marge sur les services (pose, études, mise en service)', Math.round(((pa.marges || M.MARGES_DEFAUT).service) * 100), '%') + champ('ep-coef', 'Coefficient sur le prix d\x27achat (1 = tarif, 0,75 = remise négociée)', pa.coef_pa == null ? M.COEF_PA_DEFAUT : pa.coef_pa) + champ('ep-rappel', 'Rappel de renouvellement des documents de la société', pa.coffre_rappel_jours == null ? M.COFFRE_RAPPEL_JOURS : pa.coffre_rappel_jours, 'jours avant la fin de validité') +
       '<label style="display:flex;gap:6px;align-items:center;font-size:13px;color:#4a5672"><input type="checkbox" id="ep-actif"' + (pa.pre_etude_active !== false ? ' checked' : '') + (estDg ? '' : ' disabled') + '> Pré-étude automatique active</label>' +
       '<label style="display:flex;gap:6px;align-items:center;font-size:13px;color:var(--charte-encre2)"><input type="checkbox" id="ep-ia"' + (pa.coffre_analyse_ia !== false ? ' checked' : '') + (estDg ? '' : ' disabled') + '> Lecture des dates par l\'IA au dépôt d\'un document de la société (un appel par document, jamais avec l\'étude)</label></div>' +
+      reglesTable(pa, estDg) +
       '<div class="et-note">Distribution des scores de la veille (' + sc.length + ' AO) : médiane ' + q(0.5) + ', 3e quartile ' + q(0.75) + '. Au seuil ' + e(pa.seuil_pre_etude) + ', ' + nb(pa.seuil_pre_etude) + ' AO sur ' + sc.length + ' auraient eu leur pré-étude.</div>' +
       (estDg ? '<div style="margin-top:8px"><button class="btn btn-sm btn-prim" onclick="etudeEnregistrerParams()">Enregistrer</button></div>' : '<div class="et-note">Modification réservée au DG.</div>') +
       '<div style="margin-top:12px;font-size:14px"><b>Consommation de MP seule, ' + e(p.mois || 'mois en cours') + ' : ' + (p.conso_mois_usd || 0).toFixed(2) + ' USD</b> sur ' + e(pa.plafond_mois_usd) + ' USD · ' + (p.etudes_mois || []).length + ' étude(s) · ' + mil(totE) + ' jetons en entrée, ' + mil(totS) + ' en sortie</div>' +
@@ -833,15 +861,15 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
   }
 
   /* ---------- Coffre ---------- */
-  var K = { docs: null, filtre: null, rappel: null, ia: false };
+  var K = { docs: null, filtre: null, rappel: null, ia: false, regles: {} };
   function chargerCoffre() {
-    return api('/api/coffre').then(function (r) { K.docs = (r && r.documents) || []; K.rappel = r && r.rappel_jours != null ? r.rappel_jours : null; K.ia = !!(r && r.analyse_ia); window.S.coffreDocs = K.docs; window.S.coffreRappel = K.rappel; if (window.S.page === 'coffre') dessinerCoffre(); return K.docs; })
+    return api('/api/coffre').then(function (r) { K.docs = (r && r.documents) || []; K.rappel = r && r.rappel_jours != null ? r.rappel_jours : null; K.ia = !!(r && r.analyse_ia); K.regles = (r && r.regles) || {}; window.S.coffreDocs = K.docs; window.S.coffreRappel = K.rappel; window.S.coffreRegles = K.regles; if (window.S.page === 'coffre') dessinerCoffre(); return K.docs; })
       .catch(function (x) { if (window.S.page === 'coffre') pb().innerHTML = '<div class="info-box info-amber">Coffre illisible : ' + window.esc(x.message) + '</div>'; });
   }
   function dessinerCoffre() {
     var el = pb(); if (!el) return;
     if (!K.docs) { el.innerHTML = '<div style="padding:20px;font-size:14px">Chargement du coffre…</div>'; return; }
-    try { el.innerHTML = U.htmlCoffre(K.docs, Date.now(), K.filtre, { rappel_jours: K.rappel, analyse_ia: K.ia }); } catch (x) { el.innerHTML = '<div class="info-box info-amber">Documents de la société : affichage impossible (' + window.esc(x.message) + ').</div>'; }
+    try { el.innerHTML = U.htmlCoffre(K.docs, Date.now(), K.filtre, { rappel_jours: K.rappel, analyse_ia: K.ia, regles: K.regles || {} }); } catch (x) { el.innerHTML = '<div class="info-box info-amber">Documents de la société : affichage impossible (' + window.esc(x.message) + ').</div>'; }
   }
   function voirCoffre(id, v) {
     api('/api/coffre-lien?id=' + encodeURIComponent(id) + (v ? '&v=' + encodeURIComponent(v) : '')).then(function (r) { window.open(r.url, '_blank', 'noopener'); }).catch(function (x) { msg('Lien impossible : ' + x.message); });
@@ -851,8 +879,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
     var doc = docId ? (K.docs || []).filter(function (d) { return d.id === docId; })[0] : null;
     var types = M.COFFRE_TYPES.map(function (t) { return '<option value="' + t.cle + '"' + (((doc && doc.type) || type) === t.cle ? ' selected' : '') + '>' + t.l + '</option>'; }).join('');
     var h = (doc ? '<div style="font-size:14px;margin-bottom:8px">Nouvelle version de : <b>' + window.esc(doc.libelle || M.libelleDe(M.COFFRE_TYPES, doc.type)) + '</b> (les versions précédentes restent dans l\'historique)</div>' :
-      '<div class="fg"><label>Type</label><select class="fc" id="cf-type">' + types + '</select></div><div class="fg"><label>Libellé</label><input class="fc" id="cf-lib" placeholder="ex. Attestation fiscale 2026" value="' + window.esc(prefill.libelle || '') + '"></div><div class="fg"><label>Marché (pour une attestation de bonne exécution)</label><input class="fc" id="cf-marche" placeholder="référence du marché" value="' + window.esc(prefill.marche_ref || '') + '"></div>') +
+      '<div class="fg"><label>Type</label><select class="fc" id="cf-type">' + types + '</select></div><div class="fg"><label>Libellé</label><input class="fc" id="cf-lib" placeholder="ex. Attestation fiscale 2026 ; pour un RIB : la banque (un RIB par banque)" value="' + window.esc(prefill.libelle || '') + '"></div><div class="fg"><label>Marché (pour une attestation de bonne exécution)</label><input class="fc" id="cf-marche" placeholder="référence du marché" value="' + window.esc(prefill.marche_ref || '') + '"></div>') +
       '<div class="fr2"><div class="fg"><label>Date d\'émission</label><input class="fc" id="cf-em" type="date"></div><div class="fg"><label>Date de fin de validité' + (K.ia ? ' (vide : l\'IA la relève sur le PDF ou l\'image)' : '') + '</label><input class="fc" id="cf-val" type="date"></div></div>' +
+      '<div class="fg"><label>Organisme émetteur (facultatif : l\'IA le propose à la lecture)</label><input class="fc" id="cf-org" value="' + window.esc(prefill.emetteur || '') + '"></div>' +
       '<div class="fg"><label>Fichier (PDF, JPEG, PNG ou Word, 15 Mo au plus)</label><input class="fc" id="cf-fic" type="file" accept=".pdf,.jpg,.jpeg,.png,.docx"></div>';
     window.openMod(doc ? 'Nouvelle version' : 'Déposer un document de la société', h, function () {
       var f = document.getElementById('cf-fic').files[0];
@@ -861,7 +890,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
       rd.onload = function () {
         var b64 = String(rd.result).split(',')[1];
         var body = { id: doc ? doc.id : null, type: doc ? doc.type : document.getElementById('cf-type').value, libelle: doc ? null : document.getElementById('cf-lib').value, marche_ref: doc ? null : (document.getElementById('cf-marche').value || null),
-          date_emission: document.getElementById('cf-em').value || null, date_validite: document.getElementById('cf-val').value || null, nom_fichier: f.name, mime: f.type, contenu: b64 };
+          date_emission: document.getElementById('cf-em').value || null, date_validite: document.getElementById('cf-val').value || null, emetteur: document.getElementById('cf-org').value || null, nom_fichier: f.name, mime: f.type, contenu: b64 };
         api('/api/coffre', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
           .then(function (r) {
             window.closeMod(); chargerCoffre().then(function () { if (prefill.apres) prefill.apres(); });
@@ -897,11 +926,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
     var types = M.COFFRE_TYPES.map(function (t) { return '<option value="' + t.cle + '"' + (doc.type === t.cle ? ' selected' : '') + '>' + t.l + '</option>'; }).join('');
     var h = '<div class="fg"><label>Type</label><select class="fc" id="cm-type">' + types + '</select></div><div class="fg"><label>Libellé</label><input class="fc" id="cm-lib" value="' + window.esc(doc.libelle || '') + '"></div>' +
       '<div class="fg"><label>Marché (pour une attestation de bonne exécution)</label><input class="fc" id="cm-marche" value="' + window.esc(doc.marche_ref || '') + '"></div>' +
-      (v.v ? '<div style="font-size:13px;margin:6px 0">Dates de la version courante v' + v.v + ' — ' + window.esc(M.nomFichierVersion(v)) + '</div><div class="fr2"><div class="fg"><label>Date d\'émission</label><input class="fc" id="cm-em" type="date" value="' + (v.date_emission || '') + '"></div><div class="fg"><label>Date de fin de validité</label><input class="fc" id="cm-val" type="date" value="' + (v.date_validite || '') + '"></div></div>' : '<div class="et-note">Aucune version active : les dates se saisissent au dépôt d\'une nouvelle version.</div>') +
+      (v.v ? '<div style="font-size:13px;margin:6px 0">Dates de la version courante v' + v.v + ' — ' + window.esc(M.nomFichierVersion(v)) + '</div><div class="fr2"><div class="fg"><label>Date d\'émission</label><input class="fc" id="cm-em" type="date" value="' + (v.date_emission || '') + '"></div><div class="fg"><label>Date de fin de validité</label><input class="fc" id="cm-val" type="date" value="' + (v.date_validite || '') + '"></div></div><div class="fg"><label>Organisme émetteur</label><input class="fc" id="cm-org" value="' + window.esc(v.emetteur || '') + '"></div>' : '<div class="et-note">Aucune version active : les dates se saisissent au dépôt d\'une nouvelle version.</div>') +
       '<div class="et-note">Pour remplacer le fichier : « Nouvelle version ». Pour retirer un document erroné : « Annuler le document ». Chaque modification est journalisée.</div>';
     window.openMod('Modifier le document', h, function () {
       var body = { id: doc.id, action: 'modifier', type: g('cm-type'), libelle: g('cm-lib'), marche_ref: g('cm-marche') || null };
-      if (v.v) { body.v = v.v; body.date_emission = g('cm-em') || null; body.date_validite = g('cm-val') || null; }
+      if (v.v) { body.v = v.v; body.date_emission = g('cm-em') || null; body.date_validite = g('cm-val') || null; body.emetteur = g('cm-org') || null; }
       modifierCoffre(body, 'Document modifié');
     });
   }
@@ -1099,6 +1128,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
     var pct = function (id) { var v = Number(String(document.getElementById(id).value).replace(',', '.')); return isFinite(v) ? v / 100 : null; };
     var body = { marges: { active: pct('ep-ma'), passive: pct('ep-mp'), service: pct('ep-ms') }, coef_pa: Number(String(document.getElementById('ep-coef').value).replace(',', '.')), seuil_pre_etude: document.getElementById('ep-seuil').value, plafond_etude_usd: document.getElementById('ep-pe').value, plafond_mois_usd: document.getElementById('ep-pm').value, pre_etude_active: document.getElementById('ep-actif').checked,
       coffre_rappel_jours: document.getElementById('ep-rappel') ? document.getElementById('ep-rappel').value : null, coffre_analyse_ia: document.getElementById('ep-ia') ? document.getElementById('ep-ia').checked : null };
+    var reg = {}, sels = document.querySelectorAll('[data-regle]');
+    for (var i = 0; i < sels.length; i++) { var tc = sels[i].getAttribute('data-regle'), jr = document.querySelector('[data-regle-jours="' + tc + '"]'); if (sels[i].value) reg[tc] = { regle: sels[i].value, jours: jr && jr.value ? Number(jr.value) : null }; }
+    if (sels.length) body.coffre_validite = reg;
+    var ra = document.getElementById('ep-rappels-ao'); if (ra) body.rappels_ao_jours = ra.value.split(/[ ,;]+/).filter(function (x) { return x !== ''; }).map(Number);
     api('/api/etude-params', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
       .then(function () { msg('Paramètres de l\'étude enregistrés', true); chargerParams(); }).catch(function (x) { msg('Enregistrement impossible : ' + x.message); });
   };
@@ -1109,7 +1142,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
 
   /* ---------- Délégation des clics ---------- */
   document.addEventListener('click', function (ev) {
-    var t = ev.target && ev.target.closest ? ev.target.closest('[data-src],[data-onglet],[data-action],[data-fichier],[data-valider],[data-coffre],[data-voir-coffre],[data-deposer],[data-nouvelle-version],[data-filtre-coffre],[data-modifier-coffre],[data-annuler-coffre],[data-annuler-version],[data-retablir-coffre],[data-lire-ia],[data-appliquer-ia],[data-garder-saisie],[data-ouvrir],[data-ref-ajouter],[data-ref-importer],[data-ref-modifier],[data-ref-annuler],[data-ref-retablir],[data-deposer-attestation],[data-cert-ajouter],[data-cert-importer],[data-cert-modifier],[data-cert-annuler],[data-cert-retablir],[data-cert-voir],[data-telecharger-url],[data-ref-scanner],[data-ref-confirmer],[data-dce-fichier],[data-apercu],tr[data-veille]') : null;
+    var t = ev.target && ev.target.closest ? ev.target.closest('[data-src],[data-onglet],[data-action],[data-fichier],[data-valider],[data-coffre],[data-voir-coffre],[data-deposer],[data-nouvelle-version],[data-filtre-coffre],[data-modifier-coffre],[data-annuler-coffre],[data-annuler-version],[data-retablir-coffre],[data-lire-ia],[data-appliquer-ia],[data-confirmer-ia],[data-garder-saisie],[data-ouvrir],[data-ref-ajouter],[data-ref-importer],[data-ref-modifier],[data-ref-annuler],[data-ref-retablir],[data-deposer-attestation],[data-cert-ajouter],[data-cert-importer],[data-cert-modifier],[data-cert-annuler],[data-cert-retablir],[data-cert-voir],[data-telecharger-url],[data-ref-scanner],[data-ref-confirmer],[data-dce-fichier],[data-apercu],tr[data-veille]') : null;
     if (!t || !pb() || !pb().contains(t)) return;
     if (t.hasAttribute('data-ouvrir')) { window.etudeOuvrir(t.getAttribute('data-ouvrir')); return; }
     if (t.hasAttribute('data-veille')) { window.etudeOuvrir(t.getAttribute('data-veille')); return; }
@@ -1147,6 +1180,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
     if (t.hasAttribute('data-cert-voir')) { voirCertificat(t.getAttribute('data-cert-voir')); return; }
     if (t.hasAttribute('data-telecharger-url')) { telecharger(null, t.getAttribute('data-telecharger-url')); return; }
     if (t.hasAttribute('data-garder-saisie')) { modifierCoffre({ id: t.getAttribute('data-garder-saisie'), action: 'garder_saisie', v: +t.getAttribute('data-v') }, 'Date saisie conservée'); return; }
+    if (t.hasAttribute('data-confirmer-ia')) { modifierCoffre({ id: t.getAttribute('data-confirmer-ia'), action: 'confirmer_ia', v: +t.getAttribute('data-v'), champs: [t.getAttribute('data-champ')] }, 'Donnée lue par l\'IA confirmée'); return; }
     var act = t.getAttribute('data-action');
     if (act === 'lancer') lancer();
     else if (act === 'completer') completer();
@@ -1169,14 +1203,24 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
   };
   /* Tableau de bord : rubrique « à traiter » des documents qui expirent. */
   var dashAvant = window.pgDash;
+  /* DG 20/12/2026 : coffre (expirations, validité à renseigner), pièces expirant avant un dépôt, échéances J-x des AO en étude, additifs — même source que le courrier au DG (/api/etudes?quoi=a_traiter). */
   if (dashAvant) window.pgDash = function () {
-    var h = dashAvant();
+    var h = dashAvant(), at = window.S.aTraiter, boxes = '';
     var jours = window.S.coffreRappel == null ? M.COFFRE_RAPPEL_JOURS : window.S.coffreRappel;
-    var al = M.alertesCoffre(window.S.coffreDocs || [], new Date().toISOString().slice(0, 10), jours);
-    if (!al.length) return h;
-    return '<div class="ai-box ai-r" data-a-traiter-coffre="' + al.length + '" style="cursor:pointer" onclick="nav(\'coffre\')"><div class="ai-t">À traiter : ' + al.length + ' document(s) de la société expiré(s) ou expirant sous ' + jours + ' jours : renouvellement à lancer</div><div class="ai-s">' +
-      al.map(function (a) { return window.esc(a.libelle) + ' — ' + window.esc(a.texte); }).join(' · ') + '</div></div>' + h;
+    var al = at && at.coffre ? at.coffre : M.alertesCoffre(window.S.coffreDocs || [], new Date().toISOString().slice(0, 10), jours, window.S.coffreRegles || {});
+    function box(attr, n, titre, sous, onclick) { return '<div class="ai-box ai-r" ' + attr + '="' + n + '" style="cursor:pointer" onclick="' + onclick + '"><div class="ai-t">' + titre + '</div><div class="ai-s">' + sous + '</div></div>'; }
+    function ouvrir(id) { return "etudeOuvrir('" + window.esc(id) + "')"; }
+    if (at) {
+      (at.avant_depot || []).forEach(function (x) { boxes += box('data-a-traiter-avant-depot', 1, 'À traiter : ' + window.esc(x.libelle) + ' expire avant le dépôt de l\'AO ' + window.esc(x.ref), window.esc(x.texte), ouvrir(x.veilleId)); });
+      (at.echeances || []).forEach(function (x) { boxes += box('data-a-traiter-echeance', x.jours, 'À traiter : ' + window.esc(x.titre), window.esc(x.textes[0] || '') + ' · dépôt le ' + window.esc(M.dateFR(x.date_limite)) + (x.heure_limite ? ' à ' + window.esc(x.heure_limite) : ''), ouvrir(x.veilleId)); });
+      (at.additifs || []).forEach(function (x) { boxes += box('data-a-traiter-additif', 1, 'À traiter : additif au DCE de l\'AO ' + window.esc(x.ref), window.esc(x.texte), ouvrir(x.veilleId)); });
+    }
+    if (al.length) boxes += box('data-a-traiter-coffre', al.length, 'À traiter : ' + al.length + ' document(s) de la société expiré(s), expirant sous ' + jours + ' jours, ou à validité à renseigner', al.map(function (a) { return window.esc(a.libelle) + ' — ' + window.esc(a.texte); }).join(' · '), "nav('coffre')");
+    return boxes + h;
   };
+  function chargerATraiter() {
+    return api('/api/etudes?quoi=a_traiter').then(function (r) { window.S.aTraiter = r || null; if (window.S.page === 'dashboard' && window.render) window.render(); }).catch(function () { window.S.aTraiter = null; });
+  }
   function lienNav() {
     if (document.querySelector('.ni[data-page="coffre"]')) return;
     var ao = document.querySelector('.ni[data-page="ao"]'); if (!ao) return;
@@ -1198,6 +1242,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
     apres.parentNode.insertBefore(m, apres.nextSibling);
     m.addEventListener('click', function () { window.etudesOuvrir(); });
   }
-  function init() { lienNav(); chargerCoffre(); api('/api/etudes-tick').catch(function () { return null; }); }
+  function init() { lienNav(); chargerCoffre(); chargerATraiter(); api('/api/etudes-tick').catch(function () { return null; }); }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { setTimeout(init, 50); }); else setTimeout(init, 50);
 })();

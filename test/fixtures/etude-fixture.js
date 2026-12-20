@@ -125,8 +125,17 @@ var FICHE = { id: 'ao_fixture', ref: '00/TEST/2026', objet: 'Travaux de précâb
 var VEILLE = { id: 'veille_fixture', reference_ao: '00/TEST/2026', objet: FICHE.objet, acheteur: FICHE.maitre_ouvrage, dce_status: 'ready', dce_blob_name: 'fixture.zip', date_limite: '13/11/2026', heure_limite: '10:00', score: 70 };
 var COFFRE = [
   { id: 'coffre_fiscale', type: 'attestation_fiscale', libelle: 'Attestation fiscale 2026', versions: [{ v: 1, ext: 'pdf', nom_fichier: 'Attestation fiscale 2026.pdf', taille: 184320, date_emission: '2026-09-01', date_validite: '2027-03-12', depose_le: '2026-09-02T10:00:00Z' }] },
-  { id: 'coffre_cnss', type: 'cnss', libelle: 'Attestation CNSS', versions: [{ v: 1, ext: 'pdf', nom_fichier: 'Attestation CNSS juillet 2026.pdf', taille: 96000, date_emission: '2026-07-20', date_validite: '2026-10-20', depose_le: '2026-07-21T10:00:00Z' }] }
+  { id: 'coffre_cnss', type: 'cnss', libelle: 'Attestation CNSS', versions: [{ v: 1, ext: 'pdf', nom_fichier: 'Attestation CNSS juillet 2026.pdf', taille: 96000, date_emission: '2026-07-20', date_validite: '2026-10-20', depose_le: '2026-07-21T10:00:00Z' }] },
+  /* DG 20/12/2026 : sans date de fin ni règle du type → « validité à renseigner » (rubrique à traiter). */
+  { id: 'coffre_statuts', type: 'statuts', libelle: 'Statuts', versions: [{ v: 1, ext: 'pdf', nom_fichier: 'Statuts.pdf', taille: 50000, depose_le: '2026-09-02T10:00:00Z' }] }
 ];
+/* Additif (DG 20/12/2026) : le CPS a changé après l'étude ; les éléments cités dans le CPS portent « à revoir ». */
+function additifFixture(r) {
+  var ad = M.detecterAdditif([{ fichier: 'Fixture/RC fictif.pdf', taille: 100 }, { fichier: 'Fixture/CPS fictif.pdf', taille: 200 }, { fichier: 'Fixture/BPDE fictif.xlsx', taille: 300 }],
+    [{ fichier: 'Fixture v2/RC fictif.pdf', taille: 100 }, { fichier: 'Fixture v2/CPS fictif.pdf', taille: 260 }, { fichier: 'Fixture v2/BPDE fictif.xlsx', taille: 300 }, { fichier: 'Fixture v2/Additif 1.pdf', taille: 40 }]);
+  var m = M.marquerARevoir(r, ad);
+  return Object.assign({ blob: 'fixture-v2.zip', telecharge_le: '2026-11-02T09:00:00Z', detecte_le: '2026-11-02T09:05:00Z', a_revoir: m.nombre, elements: m.elements }, ad);
+}
 
 /* Réponse de GET /api/etudes telle que l'écran la reçoit. */
 function reponseApi(opts) {
@@ -134,12 +143,13 @@ function reponseApi(opts) {
   var r = etudeComplete();
   var faits = r.faits;
   var est = FICHE.budget_estime;
+  var additif = opts.additif ? additifFixture(r) : null;
   return {
-    veille: VEILLE, fiche: opts.sansFiche ? null : FICHE, coffre: COFFRE, cle_configuree: true,
+    veille: VEILLE, fiche: opts.sansFiche ? null : FICHE, coffre: COFFRE, regles: {}, cle_configuree: true,
     versions: [{ version: 1, type: 'complete', statut: 'prete' }],
     courante: {
       id: 'etude_veille_fixture_v1', veilleId: 'veille_fixture', type_doc: 'etude', version: 1, type: 'complete', statut: 'prete', statut_libelle: 'Étude prête',
-      cree_le: '2026-11-01T08:10:00Z', terminee_le: '2026-11-01T08:20:00Z', cout_usd: 0.42, validations: {},
+      cree_le: '2026-11-01T08:10:00Z', terminee_le: '2026-11-01T08:20:00Z', cout_usd: 0.42, validations: {}, additif: additif,
       dce: { telecharge_le: '2026-10-29T11:00:00Z', fichiers: [
         { fichier: 'Fixture/RC fictif.pdf', classe: 'rc', lecture: 'texte', pages_total: 2 },
         { fichier: 'Fixture/CPS fictif.pdf', classe: 'cps', lecture: 'texte', pages_total: 2 },

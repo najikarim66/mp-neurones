@@ -53,8 +53,13 @@ check('compteurs : 1 exigée, 3 hors compteurs nommées (sans objet)', c2.exigee
 console.log('\n=== Alerte 15 jours ===');
 var docs = [doc('2026-11-10'), { id: 'c2', type: 'rib', versions: [{ v: 1, date_validite: '2026-12-31' }] }, { id: 'c3', type: 'statuts', versions: [{ v: 1 }] }];
 var al = M.alertesCoffre(docs, '2026-11-01', 15);
-check('expire le 10/11 (sous 15 jours) : alerte', al.length === 1 && al[0].id === 'c1', JSON.stringify(al));
-check("expire le 31/12 : pas d'alerte ; sans validité : pas d'alerte", al.length === 1);
+check('expire le 10/11 (sous 15 jours) : alerte « expire_bientot »', al.length === 2 && al[0].id === 'c1' && al[0].genre === 'expire_bientot', JSON.stringify(al));
+check("expire le 31/12 : pas d'alerte ; SANS validité ni règle du type (DG 20/12/2026) : « validité à renseigner », dans la rubrique à traiter", al.length === 2 && al[1].id === 'c3' && al[1].genre === 'a_renseigner' && /Validité à renseigner/.test(al[1].texte));
+check('statuts avec règle « sans expiration » : aucune alerte', M.alertesCoffre(docs, '2026-11-01', 15, { statuts: { regle: 'sans_expiration' } }).length === 1);
+check('règle « durée » 180 jours depuis l\'émission : date de fin calculée, alerte quand elle approche', M.etatPieceCoffre({ type: 'cnss', versions: [{ v: 1, date_emission: '2026-06-01' }] }, null, '2026-12-01', { cnss: { regle: 'duree', jours: 180 } }).etat === 'expire' && M.etatPieceCoffre({ type: 'cnss', versions: [{ v: 1, date_emission: '2026-06-01' }] }, null, '2026-12-01', { cnss: { regle: 'duree', jours: 365 } }).libelle === "Valide jusqu'au 01/06/2027 (durée du type)");
+check('règle « durée » sans date d\'émission : à renseigner, pas de durée supposée', M.etatPieceCoffre({ type: 'cnss', versions: [{ v: 1 }] }, null, '2026-11-20', { cnss: { regle: 'duree', jours: 180 } }).etat === 'a_renseigner');
+check('date « ia » non confirmée = proposition, pas une validité acquise', M.etatPieceCoffre({ type: 'cnss', versions: [{ v: 1, date_validite: '2027-01-01', date_validite_source: 'ia' }] }, null, '2026-11-20').etat === 'a_renseigner' && M.etatPieceCoffre({ type: 'cnss', versions: [{ v: 1, date_validite: '2027-01-01', date_validite_source: 'ia_confirmee' }] }, null, '2026-11-20').etat === 'valide');
+check('attestation de bonne exécution : sans validité par nature, jamais « à renseigner »', M.alertesCoffre([{ id: 'a', type: 'attestation_reference', versions: [{ v: 1 }] }], '2026-11-01', 15).length === 0);
 check('déjà expiré : alerte « Expiré le »', M.alertesCoffre([doc('2026-10-20')], '2026-11-01', 15)[0].texte === 'Expiré le 20/10/2026');
 
 console.log('\n=== Écrans rendus ===');
@@ -63,7 +68,7 @@ var row = (html.match(/<tr data-piece="cnss"[^>]*>(?:(?!<\/tr>).)*<\/tr>/) || ['
 check('dossier : ligne CNSS rendue « Expirée » en rouge', /data-etat="expiree"/.test(row) && /et-tag bad">Expirée/.test(row), row.slice(0, 300));
 check('dossier : bouton « Demander la nouvelle »', /Demander la nouvelle<\/button>/.test(row));
 var hc = U.htmlCoffre(F.COFFRE, Date.parse('2026-11-01T09:00:00Z'));
-check('coffre : rubrique « À traiter » avec 1 document', /data-a-traiter="1"/.test(hc) && /Attestation CNSS — Expiré le 20\/10\/2026/.test(hc), (hc.match(/data-a-traiter="\d+"/) || [''])[0]);
+check('coffre : rubrique « À traiter » avec 2 documents (CNSS expirée, statuts à validité à renseigner — DG 20/12/2026)', /data-a-traiter="2"/.test(hc) && /Attestation CNSS — Expiré le 20\/10\/2026/.test(hc) && /Statuts — Validité à renseigner/.test(hc), (hc.match(/data-a-traiter="\d+"/) || [''])[0]);
 check('coffre : type absent nommé « Absent du coffre »', /Absent du coffre/.test(hc));
 
 console.log('\n=== Qualifications J et K (demande d\'Imane 03/12/2026) ===');
@@ -76,7 +81,9 @@ var qKexp = { id: 'qk2', type: 'qualification_k', libelle: 'Qualification K expi
 var ctxQ = { coffre: [qKexp, qK, qJ], dateDepot: '2026-12-20', aujourdhui: '2026-12-03' };
 check('RC : « qualification secteur J classe 3 » → la pièce J est jointe', M.ligneDossier({ dossier: 'TECHNIQUE', piece: 'Certificat de qualification et de classification secteur J classe 3' }, ctxQ).coffreId === 'qj');
 check('RC : « secteur K » → la K VALIDE, pas la K expirée', M.ligneDossier({ dossier: 'TECHNIQUE', piece: 'Qualification secteur K' }, ctxQ).coffreId === 'qk');
-check('RC sans secteur → une qualification valide est jointe', M.ligneDossier({ dossier: 'TECHNIQUE', piece: 'Certificat de qualification et de classification' }, ctxQ).etat === 'jointe');
+var lqs = M.ligneDossier({ dossier: 'TECHNIQUE', piece: 'Certificat de qualification et de classification' }, ctxQ);
+check('RC sans secteur, deux qualifications valides possibles → une valide rapprochée mais « à vérifier » (DG 20/12/2026 : rapprochement sans certitude)', lqs.etat === 'a_verifier' && lqs.coffreId && /documents du coffre peuvent répondre/.test(lqs.detail) && lqs.action === 'Vérifier dans le coffre', JSON.stringify(lqs));
+check('RC sans secteur, UNE seule qualification valide → jointe', M.ligneDossier({ dossier: 'TECHNIQUE', piece: 'Certificat de qualification et de classification' }, { coffre: [qKexp, qJ], dateDepot: '2026-12-20', aujourdhui: '2026-12-03' }).etat === 'jointe');
 check('seule une qualification expirée : « expirée » (rouge), pas « à obtenir »', M.ligneDossier({ dossier: 'TECHNIQUE', piece: 'Certificat de qualification' }, { coffre: [qKexp], dateDepot: '2026-12-20', aujourdhui: '2026-12-03' }).etat === 'expiree');
 check('document annulé ou versions toutes annulées : ignoré (« à obtenir »)', M.ligneDossier({ dossier: 'TECHNIQUE', piece: 'Certificat de qualification' }, { coffre: [Object.assign({}, qJ, { archive: true }), { id: 'x', type: 'qualification_k', versions: [{ v: 1, annulee: { le: '2026-12-01', motif: 'm' } }] }], aujourdhui: '2026-12-03' }).etat === 'a_obtenir');
 
@@ -114,7 +121,7 @@ check('ABSENT → null ; date illisible → null et signalée ; confiance haute'
 check('réponse vide : rien d\'inventé, confiance basse', M.lireReponseCoffre('').date_validite === null && M.lireReponseCoffre(null).confiance === 'basse');
 var vA = { v: 1, date_emission: null, date_validite: null };
 var apA = M.appliquerLectureCoffre(vA, rep);
-check('dates vides remplies, source « ia »', apA.appliquees.length === 2 && vA.date_validite === '2027-05-15' && vA.date_validite_source === 'ia' && apA.ecarts.length === 0);
+check('dates vides : PROPOSÉES, jamais écrites sur la version (DG 20/12/2026)', apA.appliquees.length === 0 && apA.propositions.indexOf('date_validite') >= 0 && apA.propositions.indexOf('date_emission') >= 0 && vA.date_validite == null && apA.ecarts.length === 0, JSON.stringify(apA));
 var vB = { v: 1, date_emission: '2026-11-15', date_validite: '2027-04-30', date_validite_source: 'saisie' };
 var apB = M.appliquerLectureCoffre(vB, rep);
 check('date saisie différente : JAMAIS remplacée, écart signalé ; date identique : rien', vB.date_validite === '2027-04-30' && apB.ecarts.length === 1 && apB.ecarts[0].saisie === '2027-04-30' && apB.ecarts[0].lue === '2027-05-15' && apB.appliquees.length === 0);
@@ -127,9 +134,9 @@ function texteVisible(h) { return h.replace(/<style[\s\S]*?<\/style>/g, '').repl
 var hc2 = U.htmlCoffre(F.COFFRE, Date.parse('2026-11-01T09:00:00Z'), null, { rappel_jours: 30, analyse_ia: true });
 var tv2 = texteVisible(hc2);
 check('nom du fichier de chaque document visible, avec sa taille', tv2.indexOf('Fichier : Attestation CNSS juillet 2026.pdf (94 Ko)') >= 0 && tv2.indexOf('Attestation fiscale 2026.pdf (180 Ko)') >= 0, tv2.slice(0, 300));
-check('un bouton Modifier, Nouvelle version, Annuler par document (2 documents)', (hc2.match(/data-modifier-coffre=/g) || []).length === 2 && (hc2.match(/data-annuler-coffre=/g) || []).length === 2 && (hc2.match(/data-nouvelle-version=/g) || []).length === 2);
+check('un bouton Modifier, Nouvelle version, Annuler par document (3 documents)', (hc2.match(/data-modifier-coffre=/g) || []).length === 3 && (hc2.match(/data-annuler-coffre=/g) || []).length === 3 && (hc2.match(/data-nouvelle-version=/g) || []).length === 3);
 check('rubriques « secteur J » et « secteur K » présentes, absentes du coffre', /data-type="qualification_j"[^<]*<td>[^<]*secteur J/.test(hc2) && /data-type="qualification_k"/.test(hc2));
-check('lecture IA proposée sur un PDF jamais relu ; délai de 30 jours affiché', (hc2.match(/data-lire-ia=/g) || []).length === 2 && /sous 30 jours/.test(tv2) && /Aucun document annulé/.test(tv2));
+check('lecture IA proposée sur un PDF jamais relu ; délai de 30 jours affiché', (hc2.match(/data-lire-ia=/g) || []).length === 3 && /sous 30 jours/.test(tv2) && /Aucun document annulé/.test(tv2));
 check('aucun identifiant technique dans le texte visible (doctrine §1)', tv2.indexOf('coffre_fiscale') < 0 && tv2.indexOf('coffre_cnss') < 0);
 var hcOff = U.htmlCoffre(F.COFFRE, Date.parse('2026-11-01T09:00:00Z'), null, { rappel_jours: 15, analyse_ia: false });
 check('lecture IA coupée : aucun bouton de lecture, mention « désactivée », délai 15 jours', (hcOff.match(/data-lire-ia=/g) || []).length === 0 && /désactivée/.test(texteVisible(hcOff)) && /sous 15 jours/.test(texteVisible(hcOff)));
@@ -141,8 +148,9 @@ var docsIa = [
   { id: 'i5', type: 'pouvoirs', libelle: 'Anciens pouvoirs', archive: true, annulation: { le: '2026-12-01T10:00:00Z', par: 'utilisatrice', motif: 'signataire changé' }, versions: [{ v: 1, ext: 'pdf', nom_fichier: 'p.pdf', taille: 1000 }] }
 ];
 var hi = U.htmlCoffre(docsIa, Date.parse('2026-12-03T09:00:00Z'), null, { rappel_jours: 30, analyse_ia: true }), tvi = texteVisible(hi);
-check('écart : saisie 30/04/2027 contre lecture 15/05/2027, boutons « Appliquer la date lue » et « Garder la date saisie »', /data-ia="ecart"/.test(hi) && /saisie 30\/04\/2027, l'IA a lu 15\/05\/2027 \(confiance haute\)/.test(tvi) && /data-appliquer-ia="i1"[^>]*data-val="2027-05-15"/.test(hi) && /data-garder-saisie="i1"/.test(hi));
-check('date remplie par l\'IA : signalée « à confirmer » et « Lu par l\'IA … fin de validité 15/05/2027 »', /data-source-ia="1"/.test(hi) && /Lu par l'IA \(confiance moyenne\) : Attestation CNSS, CNSS, fin de validité 15\/05\/2027 \(date remplie par l'IA, à confirmer\)/.test(tvi));
+check('écart : saisie 30/04/2027 contre lecture 15/05/2027, boutons « Appliquer la date lue » et « Garder la date saisie »', /data-ia="ecart"/.test(hi) && /saisie 30\/04\/2027, l'IA a lu 15\/05\/2027 \(confiance haute\)/.test(tvi) && /data-confirmer-ia="i1"[^>]*data-champ="date_validite"/.test(hi) && /data-garder-saisie="i1"/.test(hi));
+check('ancienne date « ia » non confirmée (DG 20/12/2026) : PROPOSITION avec bouton Confirmer, pièce « validité à renseigner », rien d\'acquis', /data-ia="proposition"[^>]*data-champ="date_validite"/.test(hi) && /L'IA propose la date de fin de validité : 15\/05\/2027 \(confiance moyenne\) — à confirmer/.test(tvi) && /data-confirmer-ia="i2"[^>]*data-champ="date_validite"/.test(hi) && /Validité à renseigner \(l'IA propose 15\/05\/2027, à confirmer\)/.test(tvi), tvi.slice(tvi.indexOf('CNSS'), tvi.indexOf('CNSS') + 300));
+check('l\'émetteur lu (CNSS) est proposé lui aussi, confirmable', /data-ia="proposition"[^>]*data-champ="emetteur"/.test(hi) && /L'IA propose la organisme émetteur : CNSS/.test(tvi) && /data-confirmer-ia="i2"[^>]*data-champ="emetteur"/.test(hi));
 check('Word : motif de non-lecture affiché ; version annulée barrée avec son motif, la v1 reste courante', /dates à saisir à la main/.test(tvi) && /data-version-annulee="2"/.test(hi) && /<s>v2 déposée le 02\/12\/2026/.test(hi) && /doublon/.test(tvi) && /Fichier : s.docx/.test(tvi));
 check('lecture en attente nommée', /data-ia="en_attente"/.test(hi) && /en attente/.test(tvi));
 check('document annulé : section « Documents annulés » avec date, auteur, motif et bouton Rétablir ; hors du tableau principal', /data-annules="1"/.test(hi) && /signataire changé/.test(tvi) && /data-retablir-coffre="i5"/.test(hi) && !/data-coffre-id="i5"/.test(hi));
