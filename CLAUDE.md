@@ -8,7 +8,7 @@
   `mp_config`, `mp_banques`, `mp_releves_banque`, `mp_paiements`, `mp_avenants`, `mp_avancements`, `mp_bordereau`, `mp_indices`,
   `mp_etudes_ao`, `mp_coffre_docs`, `mp_ocr_cache`, `mp_ocr_comparaisons`, `mp_mail_to`. Inventaire par `grep -rhoE "\bmp_[a-z_]+\b" api`.
 
-## Gates (40 fichiers dans `test/`, node pur, sans réseau ni base — `node test/<fichier>`)
+## Gates (42 fichiers dans `test/`, node pur, sans réseau ni base — `node test/<fichier>`)
 - Calculs métier (exécutent la logique pure, doctrine §3) : `echeances`, `cautions`, `avenant-date`, `rappr-lot`, `rapprochement-20-marches`,
   `releves-banque`, `piece-justif`, `pv-mainlevee`, `mainlevee-banque` (cycle DG 20/11, lettre PDF : `cd api && npm ci` d'abord), `dce-statut`, `acte-invariant-patch`, `apparier-acte`, `ocr-acte`, `ocr-mesure`.
 - Étude d'AO : `etude-sources`, `etude-ecarts`, `etude-coffre`, `etude-coffre-hors-api`, `etude-coffre-ia` (demande d'Imane 03/12 : coffre des documents de la
@@ -60,9 +60,12 @@
   08:00 et 14:00 UTC, dernier réussi = max de `date_derniere_mise_a_jour` dans `mp_veille_ao`) et `relance_hebdo` (lundi 08:00 UTC) ; « en retard » = dernier
   réussi antérieur au DERNIER CRÉNEAU PRÉVU échu, tolérance 90 min — jamais l'ancienneté brute ; `enRetard` racine = nombre d'automatismes en retard.
 - Échéance des cautions (DG par délégation, 21/12/2026) : `echeance-caution` — l'échéance d'une caution est une PROPOSITION à confirmer, jamais acquise :
-  module pur `public/echeance-caution.js` (MPEchCaution, copie `api/echeance-caution.js` tenue par `module-copy`) : `proposer(caution, marche, ocr)` lit
-  d'abord l'acte (champ `echeance` de l'OCR + confiance), puis, pour une RETENUE DE GARANTIE seulement, le marché (réception définitive PRONONCÉE, sinon
-  CALCULÉE, en le disant), sinon « saisie requise » avec la raison ; la proposition vit dans `date_echeance_proposee`, `date_echeance` n'est posée que par
+  module pur `public/echeance-caution.js` (MPEchCaution, copie `api/echeance-caution.js` tenue par `module-copy`) : la source est le MARCHÉ (décision 011 du
+  21/12, après la mesure : 0 échéance lisible sur 57 actes ; l'acte n'est plus lu par la route) — `proposer(caution, marche)` pour les retenues de garantie
+  ET les bonnes exécutions : `receptionDefinitive(marche)` = PRONONCÉE, sinon CALCULÉE (date enregistrée, à défaut réception provisoire + délai de garantie),
+  en le disant ; sinon « saisie requise » avec ce qui manque (« réception provisoire du marché non saisie »). La même règle affiche la réception définitive
+  calculée dans la liste des marchés et alimente la rubrique « réception définitive à demander » (une date calculée n'est jamais enregistrée comme prononcée).
+  La proposition vit dans `date_echeance_proposee`, `date_echeance` n'est posée que par
   `confirmer` (source `<origine>_confirmee`, trace par/le, proposition retirée) ou `saisir` (source `saisie`). Route `POST /api/caution-echeance`
   `{ cautionId, marcheId, action: proposer | confirmer | saisir, date? }` : une caution par appel, AUCUNE écriture en masse ; `proposer` relit l'acte
   classé (OCR, cache par hash) et n'écrit rien si rien n'est proposé ; `action: mesurer` (message 004) = LECTURE SEULE : hash lu dans le nom du blob,
@@ -86,14 +89,15 @@
   Écran : fiche marché → section « Ordres de service — pièces et dates » (Déposer et lire / Confirmer, dates dérivées), section « Contrat et délais »
   (durée, reconduction, préavis, délai du cautionnement) ; tableau de bord et écran Cautions lisent les dates CONFIRMÉES seulement. Le cockpit (forme
   convenue avec la RH) n'a pas de compteur pour ces échéances : à convenir avec la session RH avant tout ajout.
-- Lecture par l'ERP (boîte MP message 006, 21/12/2026) : `marches-erp` — `GET /api/marches-erp` (liste des marchés et contrats en cours d'exécution :
-  en_cours, suspendu) et `?id=` (fiche : référence, objet, client, type, nature contrat/marché lue sur la durée de période, montant — la matière de la
-  facture, vers le serveur de l'ERP seulement —, dates avec ORIGINE pour commencement et notification, délais, durée, reconduction, préavis, dates dérivées
-  par `MPOS.datesDerivees`, facturation connue de MP — retenue de garantie —, bordereau des prix s'il est détenu, avenants, cautions comptées) ;
-  ce que MP ne détient pas est `null` ET listé dans `non_renseigne` (jamais deviné) ; une proposition non confirmée ne sort jamais. Code `api/erp/marches.js`
-  (pur, `FORME_RESUME`, `FORME_FICHE`, `formeListeValide`, `formeFicheValide`) et `api/erp/route.js` (`traiter(req, deps)`). Garde ACTUELLE : en-tête
-  `x-mp-relance-secret` (même clé que relance-hebdo et cockpit, sans fail-open, 401 sans corps), route anonyme au niveau SWA ; la garde DÉFINITIVE est une
-  décision du directeur (options dans CC-boite\MP\006-reponse.md) : ne pas la changer sans décision écrite.
+- Lecture par l'ERP : UNE SEULE VOIE, la lecture directe de la base (voir « Contrats rattachés » ci-dessous). La route `GET /api/marches-erp`, livrée le
+  21/12 (messages 006/007) puis devenue inutile, a été RETIRÉE avec sa gate le 21/12/2026 (décision 011 : moins de surface pour des montants) ; ne pas la
+  recréer. La forme de `mp_contrats` ne change qu'avec l'accord de la session ERP.
+- Annulation tracée d'une caution (décision 011, 21/12/2026) : `caution-annulation` — une caution ne se SUPPRIME plus : `POST /api/caution-annulation`
+  (`api/cautions/annulation.js`, `traiter(req, deps)`) `annuler { cautionId, marcheId, motif }` (motif obligatoire, 5 caractères au moins) écrit d'abord une
+  ARCHIVE dans `mp_cautions_annulees` (partition `marcheId` : fiche entière, motif, qui, quand, décomptes détachés), puis retire la fiche de `mp_cautions`
+  (aucun lecteur — écrans, cockpit, relance, lecture directe de l'ERP — n'a de drapeau à connaître) ; `retablir { archiveId, marcheId }` remet la fiche telle
+  quelle avec la trace ; `lister`. La route générique de données refuse `DELETE` sur `mp_cautions` (409) ; l'écran : bouton « Annuler » (motif demandé, même
+  geste que la mainlevée manuelle) ; un marché qui porte des cautions ne se supprime pas. L'écran de rétablissement (liste des annulées) attend sa maquette.
 - Contrats rattachés à un marché (boîte MP message 008, 21/12/2026) : `contrats` — l'ERP lit MP par LECTURE DIRECTE de la base (compte Cosmos partagé
   `btp-pointage-db`, base `btp-pointage`, conteneurs `mp_marches` et `mp_cautions`, règle ERP « lecture seule ») : la voie existante sert, on n'en crée pas
   d'autre. Un contrat (maintenance, prestations récurrentes) = UNE fiche du conteneur **`mp_contrats`** (clé de partition `id`, autorisé dans `ALLOWED` pour la
@@ -105,13 +109,10 @@
   `majContrat` (préserve les pièces et origines posées par l'OS), `contratsDe`. L'ordre de service se dépose sur le contrat : `POST /api/ordre-service`
   avec `cible: 'contrat'` et `contratId` (blob `contrats/<id>/ordres-service/…`, cautions lues sur le marché d'origine) ; pièce servie par
   `/api/piece?type=ordre_service&contratId&pieceId`. Écran : fiche marché → section « Contrats rattachés » (+ Contrat rattaché, Ouvrir) ; fiche contrat =
-  formulaire + section ordres de service (cible contrat) + « ← Retour au marché ». La route `/api/marches-erp` (messages 006/007) est une seconde voie
-  devenue inutile : retrait proposé au DG, ne pas l'étendre.
+  formulaire + section ordres de service (cible contrat) + « ← Retour au marché ».
 - CI : 27 workflows « Gate … » (un par fichier, sur `pull_request` et `main`, filtrés par chemins) + le workflow Azure Static Web Apps, qui
   enchaîne AVANT le build : `node public/charte/outils/verifier-copie.cjs`, `node public/charte/outils/scan-hex.cjs --cliquet
-  test/charte-cliquet-hex.json`, `node test/front-es5.test.js`, `node test/garde-version.test.js`. Sur l'événement **pull_request**, son job « Build and Deploy » échoue par
-  intermittence à Oryx (« Could not detect the language from repo »), sur toutes les PR depuis le 09/11 : sans effet, seul le run de **main**
-  (push) déploie et doit être vert ; le job « Close Pull Request » est alors ignoré.
+  test/charte-cliquet-hex.json`, `node test/front-es5.test.js`, `node test/garde-version.test.js`. **Décision 011 (21/12/2026) : plus de déploiement de préproduction sur les PR** — sur l'événement `pull_request` ce workflow joue ses gates et s'arrête (étapes OIDC et « Build And Deploy » conditionnées à `push`) ; seul le run de **main** déploie. Tous les runs d'une PR doivent être VERTS : on ne tolère plus aucun rouge (l'ancienne tolérance « maximum number of staging environments » / Oryx est caduque).
 - Tout calcul nouveau extrait sa logique pure dans un module chargé par le navigateur ET par node (`public/echeances.js`,
   `public/cautions-calc.js`) et gagne son fichier de gate + son workflow.
 

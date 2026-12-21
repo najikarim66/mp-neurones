@@ -6,8 +6,8 @@
       "type": "httpTrigger",
       "direction": "in",
       "name": "req",
-      "methods": ["get"],
-      "route": "marches-erp"
+      "methods": ["post"],
+      "route": "caution-annulation"
     },
     {
       "type": "http",

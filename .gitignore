@@ -4,6 +4,8 @@ test-results/
 playwright-report/
 playwright/.cache/
 storageState.json
+# Scripts de diagnostic temporaires (décision 011, 21/12/2026) : jamais committés ; un diagnostic va dans le scratchpad de la session
+e2e/.tmp-*
 .vs/
 local.settings.json
 *.log

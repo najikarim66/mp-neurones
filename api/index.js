@@ -1018,6 +1018,25 @@ module.exports = async function (context, req) {
     }
   }
 
+  // Route caution-annulation : POST /api/caution-annulation (décision 011, 21/12/2026) — une caution ne se supprime plus : elle s'annule
+  // (motif obligatoire) et part dans l'archive restaurable mp_cautions_annulees. Logique dans api/cautions/annulation.js (gate
+  // test/caution-annulation.test.js). La suppression par la route générique de données est refusée pour mp_cautions.
+  if (fn === "cautionAnnulation") {
+    try {
+      const r = await require("./cautions/annulation.js").traiter(req, {
+        db: getDb(), user: getAuthenticatedUser(req),
+        preparer: async () => { await getDb().containers.createIfNotExists({ id: "mp_cautions_annulees", partitionKey: { paths: ["/marcheId"] } }); },
+        apresChangement: (marcheId) => recomputeMarcheStatut(marcheId, new Date().toISOString().slice(0, 10))
+      });
+      context.res = { status: r.status, headers: r.headers, body: r.body };
+      return;
+    } catch (e) {
+      context.log.error("cautionAnnulation error:", e.message);
+      context.res = { status: 500, body: { error: e.message } };
+      return;
+    }
+  }
+
   // Route ordre-service : POST /api/ordre-service (lot « ordre de service », boîte MP message 005, 21/12/2026).
   // Déposer l'OS (PDF/image), le lire PAGE PAR PAGE avec la même chaîne que les actes (modèle, cache par empreinte), reconnaître
   // plusieurs documents dans un même fichier, vérifier la référence du marché, PROPOSER ; confirmer pose les dates avec origine
@@ -1043,21 +1062,6 @@ module.exports = async function (context, req) {
     } catch (e) {
       context.log.error("ordreService error:", e.message);
       context.res = { status: 500, body: { error: e.message } };
-      return;
-    }
-  }
-
-  // Route marches-erp : GET /api/marches-erp (boîte MP message 006, 21/12/2026) — les marchés et contrats de MP lus par l'ERP,
-  // échange entre serveurs sur le modèle du cockpit ; garde ACTUELLE = en-tête x-mp-relance-secret (même clé), en attendant la
-  // décision du directeur sur la garde définitive. Lecture seule. Logique dans api/erp/ (gate test/marches-erp.test.js).
-  if (fn === "marchesErp") {
-    try {
-      const r = await require("./erp/route.js").traiter(req, { db: getDb(), secretAttendu: process.env.MP_RELANCE_HEBDO_SECRET });
-      context.res = r.body === undefined ? { status: r.status } : { status: r.status, headers: r.headers, body: r.body };
-      return;
-    } catch (e) {
-      context.log.error("marchesErp error:", e.message);
-      context.res = { status: 500, body: { erreur: "lecture indisponible" } };
       return;
     }
   }
@@ -1302,32 +1306,13 @@ module.exports = async function (context, req) {
         return;
       }
 
-      // proposer : acte (OCR, cache par hash : un acte déjà lu ne coûte rien) puis marché.
-      let ocr = null, ocrMotif = null, cache = false;
-      if (caution.acte && caution.acte.blob) {
-        const conn = process.env.STORAGE_CONNECTION_STRING;
-        if (!conn) ocrMotif = "stockage non configuré côté serveur";
-        else if (!MPMainlevee.ocrConfigure(process.env.ANTHROPIC_API_KEY)) ocrMotif = "OCR non configuré";
-        else {
-          try {
-            const buf = await BlobServiceClient.fromConnectionString(conn).getContainerClient(PIECE_CONTAINER).getBlockBlobClient(caution.acte.blob).downloadToBuffer();
-            const ocrLib = require("./lib/ocr-acte.js");
-            let referentiel = [];
-            try { const bs = (await getDb().container("mp_banques").items.readAll().fetchAll()).resources; referentiel = bs.map((b) => b.nom || b.name || b.libelle || "").filter(Boolean); } catch (e) { referentiel = []; }
-            let cacheC = null;
-            try { const cc = await getDb().containers.createIfNotExists({ id: "mp_ocr_cache", partitionKey: { paths: ["/id"] } }); cacheC = cc.container; } catch (e) { cacheC = null; }
-            const cacheGet = cacheC ? (cle) => cacheC.item(cle, cle).read().then((r) => r.resource).catch(() => null) : null;
-            const cacheSet = cacheC ? (cle, res) => cacheC.items.upsert({ id: cle, resultat: res, le: new Date().toISOString() }) : null;
-            const res = await ocrLib.extraireActe(buf, caution.acte.content_type || "application/pdf", referentiel, cacheGet, cacheSet);
-            if (res.configure) { ocr = res; cache = !!res.cache; } else ocrMotif = "OCR non configuré";
-          } catch (e) { ocrMotif = "acte illisible : " + String(e.message).slice(0, 120); }
-        }
-      }
+      // proposer : depuis le MARCHÉ (décision 011 du 21/12/2026). L'acte n'est plus lu : mesure du 21/12, 0 échéance lisible sur 57 actes ;
+      // retenues de garantie et bonnes exécutions : réception définitive prononcée, sinon calculée (réception provisoire + délai de garantie).
       let marche = null;
       try { marche = (await getDb().container("mp_marches").item(marcheId, marcheId).read()).resource || null; } catch (e) { marche = null; }
-      const r = MPEC.proposer(caution, marche, ocr);
+      const r = MPEC.proposer(caution, marche, null);
       if (r.proposition) await cautionsC.item(cautionId, marcheId).patch(MPEC.opsProposition(r.proposition, le));
-      context.res = { status: 200, body: { ok: true, proposition: r.proposition, raison: r.raison, ocr_motif: ocrMotif, cache: cache } };
+      context.res = { status: 200, body: { ok: true, proposition: r.proposition, raison: r.raison } };
       return;
     } catch (e) {
       context.log.error("cautionEcheance error:", e.message);
@@ -1789,6 +1774,8 @@ module.exports = async function (context, req) {
 
       // DELETE
       if (method === "DELETE" && id) {
+        /* Décision 011 (21/12/2026) : une caution ne se supprime plus, elle s'annule avec un motif et une archive restaurable. */
+        if (container === "mp_cautions") { context.res = { status: 409, body: { error: "Une caution ne se supprime pas : l'annuler avec un motif (elle est archivée et peut être rétablie)" } }; return; }
         const pk = req.query.pk || id;
         await c.item(id, pk).delete();
         context.res = { status: 204 };

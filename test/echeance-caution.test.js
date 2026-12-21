@@ -43,19 +43,24 @@ check('OCR absent → null', E.propositionDepuisActe(null) === null);
 console.log('\n=== 2. Repli marché ===');
 eq('RG + réception prononcée → réelle, avant la calculée', E.propositionDepuisMarche(rg, mReelle), { date: '2027-02-15', source: 'marche_reelle', confiance: 'haute' });
 eq('RG + calculée seule → calculée, dite estimée', E.propositionDepuisMarche(rg, mCalc), { date: '2027-03-01', source: 'marche_calculee', confiance: 'estimee' });
-check('bonne exécution : pas de repli marché', E.propositionDepuisMarche(be, mReelle) === null);
+eq('bonne exécution : même règle que la RG (décision 011)', E.propositionDepuisMarche(be, mReelle), { date: '2027-02-15', source: 'marche_reelle', confiance: 'haute' });
+check('provisoire : aucune échéance tirée du marché', E.propositionDepuisMarche({ type: 'provisoire' }, mReelle) === null);
+eq('sans date enregistrée : réception provisoire + délai de garantie, dite calculée', E.propositionDepuisMarche(rg, { id: 'm_c', date_reception_provisoire: '2026-01-31', delai_garantie_mois: 12 }), { date: '2027-01-31', source: 'marche_calculee', confiance: 'estimee' });
+eq('receptionDefinitive : raisons nommées', [E.receptionDefinitive({ id: 'x' }).raison, E.receptionDefinitive({ id: 'x', date_reception_provisoire: '2026-01-31' }).raison, E.receptionDefinitive(null).raison], ['réception provisoire du marché non saisie', 'délai de garantie du marché non renseigné', 'marché introuvable']);
+eq('receptionDefinitive : nature prononcée / calculée', [E.receptionDefinitive(mReelle).nature, E.receptionDefinitive(mCalc).nature], ['prononcee', 'calculee']);
 check('marché sans date → null', E.propositionDepuisMarche(rg, mVide) === null);
 check('prononcée sans date réelle → calculée', E.propositionDepuisMarche(rg, { reception_definitive_prononcee: true, date_reception_definitive: '2027-03-01' }).source === 'marche_calculee');
 
 console.log('\n=== 3. Ordre et raisons ===');
 eq('acte avant marché', E.proposer(rg, mReelle, ocrOk).proposition.source, 'acte');
 eq('acte muet → marché', E.proposer(rg, mReelle, ocrSans).proposition.source, 'marche_reelle');
-var r1 = E.proposer(be, mReelle, ocrSans);
-check('BE sans échéance lue : rien proposé, raison nommée', r1.proposition === null && /aucune échéance lisible/.test(r1.raison) && /pas de repli marché/.test(r1.raison) && /saisie requise/.test(r1.raison), r1.raison);
+var r1 = E.proposer({ type: 'provisoire' }, mReelle, null);
+eq('BE : proposition depuis le marché', E.proposer(be, mReelle, null).proposition.source, 'marche_reelle');
+check('provisoire : rien proposé, raison nommée', r1.proposition === null && /pas d'échéance tirée du marché/.test(r1.raison) && /saisie requise/.test(r1.raison), r1.raison);
 var r2 = E.proposer(sansActe, mVide, null);
-check('sans acte, marché vide : « acte absent ; marché sans réception définitive »', /acte absent/.test(r2.raison) && /marché sans réception définitive/.test(r2.raison), r2.raison);
+eq('marché sans réception provisoire : la raison dit ce qui manque, sans parler de l\'acte', r2.raison, 'réception provisoire du marché non saisie : saisie requise');
 var r3 = E.proposer(rg, null, null);
-check('acte présent non lu, marché introuvable', /acte non lu/.test(r3.raison) && /marché introuvable/.test(r3.raison), r3.raison);
+eq('marché introuvable', r3.raison, 'marché introuvable : saisie requise');
 
 console.log('\n=== 4. États et opérations ===');
 eq('absente', E.etatEcheance({}).etat, 'absente');
@@ -103,7 +108,7 @@ eq('vivantes / avec acte / sans acte', [ms.vivantes, ms.avecActe, ms.sansActe], 
 eq('en cache / hors cache', [ms.enCache, ms.horsCache], [2, 1]);
 eq('par type RG', ms.parType.retenue_garantie, { total: 3, avecActe: 2, enCache: 2, echeanceLisible: 1, sansEcheance: 1, horsCache: 0 });
 eq('par type BE', ms.parType.bonne_execution, { total: 2, avecActe: 1, enCache: 0, echeanceLisible: 0, sansEcheance: 0, horsCache: 1 });
-eq('repli marché des RG : 3 RG, 2 réelles (m_1), 1 aucun (m_2)', ms.repliMarche, { retenuesGarantie: 3, reelle: 2, calculee: 0, aucun: 1 });
+eq('marché comme source (RG et BE) : 5 concernées, 2 prononcées (m_1), 3 sans (m_2)', ms.repliMarche, { concernees: 5, reelle: 2, calculee: 0, aucun: 3 });
 eq('propositions : 1 acte, 1 marché, 2 saisies, 1 indéterminée (hors cache)', ms.propositions, { acte: 1, marche: 1, saisieRequise: 2, indeterminees: 1 });
 eq('confiance des échéances lues', ms.confianceActe, { lu: 1, douteux: 0, non_lu: 0 });
 check('hashDe lit le sha256 dans le nom du blob, null sinon', E.hashDe('actes/' + H1 + '.pdf') === H1 && E.hashDe('preuves/x.pdf') === null && E.hashDe(null) === null);

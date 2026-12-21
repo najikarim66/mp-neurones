@@ -1,0 +1,31 @@
+name: Gate caution annulation
+
+# Garde-fou : une caution ne se supprime plus en un clic (decision 011, 21/12/2026). Ce job EXECUTE la route d'annulation sur une
+# fausse base : motif obligatoire, archive ecrite avant le retrait, fiche entiere archivee, retablissement identique et trace,
+# suppression directe refusee par la route generique.
+
+on:
+  push:
+    paths:
+      - 'api/cautions/**'
+      - 'api/index.js'
+      - 'public/index.html'
+      - 'test/caution-annulation.test.js'
+      - '.github/workflows/caution-annulation-gate.yml'
+  pull_request:
+    paths:
+      - 'api/cautions/**'
+      - 'api/index.js'
+      - 'public/index.html'
+      - 'test/caution-annulation.test.js'
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Gate caution annulation (node, sans dependances)
+        run: node test/caution-annulation.test.js

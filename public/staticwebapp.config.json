@@ -17,10 +17,6 @@
       "allowedRoles": ["anonymous", "authenticated"]
     },
     {
-      "route": "/api/marches-erp",
-      "allowedRoles": ["anonymous", "authenticated"]
-    },
-    {
       "route": "/*",
       "allowedRoles": ["authenticated"]
     }
