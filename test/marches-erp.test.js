@@ -81,6 +81,22 @@ var SECRET = 'cle-de-test';
   var r405 = await R.traiter({ method: 'POST', headers: { 'x-mp-relance-secret': SECRET }, query: {} }, { db: fauxDb(base), secretAttendu: SECRET, now: NOW });
   eq('POST → 405 (lecture seule)', r405.status, 405);
 
+  console.log('\n=== 4. Montants : aucune réponse en cache, aucun montant dans les journaux (message 007) ===');
+  check('liste et fiche servies avec Cache-Control: no-store', rl.headers['Cache-Control'] === 'no-store' && rf.headers['Cache-Control'] === 'no-store' && r404.headers['Cache-Control'] === 'no-store');
+  var journal = [], oLog = console.log, oErr = console.error, oWarn = console.warn, oInfo = console.info;
+  console.log = console.error = console.warn = console.info = function () { journal.push(Array.prototype.slice.call(arguments).join(' ')); };
+  var rj1 = await R.traiter({ method: 'GET', headers: { 'x-mp-relance-secret': SECRET }, query: { id: 'm_1' } }, { db: fauxDb(base), secretAttendu: SECRET, now: NOW });
+  var rj2 = await R.traiter({ method: 'GET', headers: { 'x-mp-relance-secret': SECRET }, query: {} }, { db: fauxDb(base), secretAttendu: SECRET, now: NOW });
+  var rj3 = await R.traiter({ method: 'GET', headers: {}, query: { id: 'm_1' } }, { db: fauxDb(base), secretAttendu: SECRET, now: NOW });
+  console.log = oLog; console.error = oErr; console.warn = oWarn; console.info = oInfo;
+  check('la route n\'écrit RIEN dans les journaux (fiche, liste, refus)', journal.length === 0 && rj1.status === 200 && rj2.status === 200 && rj3.status === 401, JSON.stringify(journal).slice(0, 200));
+  var fs = require('fs'), path = require('path');
+  var srcRoute = fs.readFileSync(path.join(__dirname, '..', 'api', 'erp', 'route.js'), 'utf8'), srcRegle = fs.readFileSync(path.join(__dirname, '..', 'api', 'erp', 'marches.js'), 'utf8');
+  check('aucun appel de journal dans api/erp/ (console.*, context.log)', !/console\.|context\.log/.test(srcRoute) && !/console\.|context\.log/.test(srcRegle));
+  var srcIndex = fs.readFileSync(path.join(__dirname, '..', 'api', 'index.js'), 'utf8');
+  var bloc = srcIndex.slice(srcIndex.indexOf('if (fn === "marchesErp")'), srcIndex.indexOf('// Route cockpit-synthese'));
+  check('le point d\'entrée ne journalise que le message d\'erreur, jamais le corps', bloc.length > 0 && /context\.log\.error\("marchesErp error:", e\.message\)/.test(bloc) && !/log[^\n]*(body|corps|montant|fiche)/.test(bloc));
+
   console.log('\n---------------------------------------------------------------');
   if (fails.length) { console.log('ROUGE : ' + fails.length + ' / ' + count + ' échecs -> ' + fails.join(' | ')); process.exit(1); }
   console.log('VERT : ' + count + ' / ' + count + ' assertions OK'); process.exit(0);
