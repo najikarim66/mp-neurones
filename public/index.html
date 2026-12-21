@@ -1300,38 +1300,100 @@ function delMarche(id){
 /* Section du form marche : depot du PV. Seulement en EDITION (il faut un marche
    existant cote base). Le depot passe par POST /api/pv-reception : une seule
    decision serveur (Blob -> marche -> cautions), voir public/pv-mainlevee.js. */
-/* ===== Ordres de service — pièces (boîte MP message 005, 21/12/2026) : déposer le PDF de l'OS, lecture page par page côté serveur
-   (même chaîne que les actes), PROPOSITION à confirmer, dates dérivées sans ressaisie. Règles pures : MPOS (public/ordre-service.js). */
+/* ===== Ordres de service et contrats rattachés — écrans reproduits d'après les maquettes validées le 21/12/2026 (boîte MP message 012,
+   CC-boite\MP\pieces\maquette-os-lecture-2112 et maquette-contrat-rattache-2112). Lecture page par page côté serveur (même chaîne que les
+   actes), PROPOSITION à confirmer, dates dérivées sans ressaisie. Règles pures : MPOS (public/ordre-service.js). Styles : jetons de la charte. */
+var OSV_CSS='<style>'+
+  '.osv{font-size:14px;line-height:1.45;color:var(--charte-encre)}'+
+  '.osv-fil{font-size:13px;color:var(--charte-encre2);margin-bottom:6px}'+
+  '.osv h3{font-size:20px;font-weight:600;margin:0 0 4px}'+
+  '.osv-sous{font-size:14px;color:var(--charte-encre2);margin:0 0 12px}.osv-sous b{color:var(--charte-encre)}'+
+  '.osv-legende{font-size:13px;color:var(--charte-encre2);background:var(--charte-marque-fond);border:1px solid var(--charte-marque-bord);border-radius:6px;padding:10px 12px;margin:0 0 12px}'+
+  '.osv-grille{display:grid;grid-template-columns:minmax(0,11fr) minmax(0,9fr);gap:16px;align-items:start}'+
+  '.osv-deux{display:grid;grid-template-columns:1fr 1fr;gap:14px}'+
+  '.osv-carte{background:var(--charte-carte);border:1px solid var(--charte-bord);border-radius:8px;padding:14px;margin-bottom:14px}'+
+  '.osv-carte h4{font-size:16px;font-weight:600;margin:0 0 10px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}'+
+  '.osv-muet{font-size:12px;color:var(--charte-encre2);font-weight:400}'+
+  '.osv-onglets{display:flex;gap:6px;margin-bottom:10px;flex-wrap:wrap}'+
+  '.osv-onglet{border:1px solid var(--charte-bord);background:var(--charte-fond);border-radius:999px;padding:5px 12px;font-size:13px;color:var(--charte-encre2);cursor:pointer;font-family:inherit}'+
+  '.osv-onglet.actif{background:var(--charte-marque);border-color:var(--charte-marque);color:var(--nav-texte)}'+
+  '.osv-feuille{display:block;width:100%;height:560px;border:1px solid var(--charte-bord);background:var(--charte-carte)}'+
+  '.osv-champ{display:grid;grid-template-columns:26px minmax(0,1fr);gap:10px;padding:10px 0;border-top:1px solid var(--charte-bord)}'+
+  '.osv-champ:first-child{border-top:0}'+
+  '.osv-num{width:22px;height:22px;border-radius:50%;background:var(--charte-marque);color:var(--nav-texte);font-size:12px;font-weight:600;display:flex;align-items:center;justify-content:center;margin-top:2px}'+
+  '.osv-num.douteux{background:var(--charte-statut-alerte-texte)}'+
+  '.osv-champ label{display:block;font-size:12px;color:var(--charte-encre2);margin-bottom:3px}'+
+  '.osv-val{display:flex;gap:8px;align-items:center;flex-wrap:wrap}'+
+  '.osv-val .fc{flex:1 1 170px;min-width:0}'+
+  '.osv-chip{display:inline-block;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:600;border:1px solid var(--charte-bord);white-space:nowrap;color:var(--charte-statut-desactive-texte);background:var(--charte-statut-desactive-fond)}'+
+  '.osv-chip.succes{color:var(--charte-statut-succes-texte);background:var(--charte-statut-succes-fond);border-color:var(--charte-statut-succes-bord)}'+
+  '.osv-chip.alerte{color:var(--charte-statut-alerte-texte);background:var(--charte-statut-alerte-fond);border-color:var(--charte-statut-alerte-bord)}'+
+  '.osv-chip.refus{color:var(--charte-statut-refus-texte);background:var(--charte-statut-refus-fond);border-color:var(--charte-statut-refus-bord)}'+
+  '.osv-chip.marque{color:var(--charte-marque);background:var(--charte-marque-fond);border-color:var(--charte-marque-bord)}'+
+  '.osv-note{font-size:12px;color:var(--charte-encre2);margin-top:4px}'+
+  '.osv-fera{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border-radius:6px;background:var(--charte-statut-succes-fond);border:1px solid var(--charte-statut-succes-bord);font-size:13px;margin:12px 0}'+
+  '.osv-fera b{color:var(--charte-statut-succes-texte)}'+
+  '.osv-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px;align-items:center}'+
+  '.osv-lien{border:0;background:transparent;color:var(--charte-marque);text-decoration:underline;cursor:pointer;font:inherit;font-size:14px;padding:0}'+
+  '.osv-entete{display:flex;gap:16px;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;margin-bottom:14px}'+
+  '.osv-identite{font-size:14px;color:var(--charte-encre2);margin-top:4px}.osv-identite b{color:var(--charte-encre)}'+
+  '.osv-badges{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}'+
+  '.osv-frise{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));position:relative;margin:6px 0 4px}'+
+  '.osv-frise:before{content:"";position:absolute;left:4%;right:4%;top:15px;height:2px;background:var(--charte-bord)}'+
+  '.osv-jalon{position:relative;padding:0 10px;text-align:center}'+
+  '.osv-jalon .pt{width:14px;height:14px;border-radius:50%;background:var(--charte-carte);border:3px solid var(--charte-marque);margin:9px auto 8px;position:relative;z-index:1}'+
+  '.osv-jalon.attente .pt{border-color:var(--charte-statut-alerte-texte);border-style:dashed}'+
+  '.osv-jalon .quoi{font-size:12px;color:var(--charte-encre2)}'+
+  '.osv-jalon .quand{font-size:17px;font-weight:600;margin:2px 0;font-variant-numeric:tabular-nums}'+
+  '.osv-jalon.attente .quand{font-size:14px;color:var(--charte-statut-alerte-texte);font-style:italic}'+
+  '.osv-jalon .origine{font-size:12px;color:var(--charte-encre2)}'+
+  '.osv-caution{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:10px 12px;border-radius:6px;background:var(--charte-statut-alerte-fond);border:1px solid var(--charte-statut-alerte-bord);margin-top:12px}'+
+  '.osv-caution.neutre{background:var(--charte-fond);border-color:var(--charte-bord)}'+
+  '.osv-ligne{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr);gap:10px;padding:8px 0;border-top:1px solid var(--charte-bord);font-size:14px;align-items:center}'+
+  '.osv-ligne:first-of-type{border-top:0}'+
+  '.osv-ligne .k{color:var(--charte-encre2);font-size:13px}'+
+  '.osv-ligne .v i{color:var(--charte-statut-alerte-texte);font-style:italic}'+
+  '.osv-piece{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:12px;align-items:center;padding:10px 0;border-top:1px solid var(--charte-bord)}'+
+  '.osv-piece .ic{width:36px;height:44px;border:1px solid var(--charte-bord);border-radius:3px;background:var(--charte-carte);position:relative}'+
+  '.osv-piece .ic:after{content:"";position:absolute;left:6px;right:6px;top:8px;height:4px;background:var(--charte-bord);box-shadow:0 8px 0 var(--charte-bord),0 16px 0 var(--charte-bord)}'+
+  '.osv-piece .t .osv-muet{display:block}'+
+  '.osv-depot{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:end;margin-top:10px}'+
+  '.osv-depot label{display:block;font-size:12px;color:var(--charte-encre2);margin-bottom:3px}'+
+  '@media (max-width:760px){.osv-grille,.osv-deux{grid-template-columns:1fr}.osv-feuille{height:360px}.osv-frise{grid-template-columns:1fr}.osv-frise:before{left:16px;right:auto;top:8px;bottom:8px;width:2px;height:auto}.osv-jalon{text-align:left;padding:8px 0 8px 40px}.osv-jalon .pt{position:absolute;left:10px;top:12px;margin:0}.osv-ligne,.osv-depot{grid-template-columns:1fr}.osv-entete{flex-direction:column}.osv-actions{position:sticky;bottom:0;background:var(--charte-carte);padding:10px 0;border-top:1px solid var(--charte-bord)}}'+
+  '</style>';
+function osOrigine(t){ return esc(String(t==null?'':t)).replace(/\d{4}-\d{2}-\d{2}/g,function(d){return fdat(d);}); }
+function _osFiche(id,cible){ var arr=(cible==='contrat'?S.contrats:S.marches)||[]; return arr.find(function(x){return String(x.id)===String(id);})||null; }
+function _osRetour(id,cible){ if(cible==='contrat') ouvrirContrat(id); else editMarche(id); }
+function _osLienPiece(m,p,cible){ return '/api/piece?type=ordre_service&'+(cible==='contrat'?'contratId':'marcheId')+'='+encodeURIComponent(m.id)+'&pieceId='+encodeURIComponent(p.id); }
+/* Section « Ordres de service — pièces » d'une fiche (marché ou contrat). Sur un marché, les dates dérivées restent dans la section
+   (écran non refondu) ; sur un contrat, elles sont dans la frise de la fiche. */
 function osPiecesSectionHTML(m,cible){
   if(!m||!m.id) return '';
   cible=cible||'marche';
-  var pieces=m.os_pieces||[];
-  /* Les cautions d'un contrat vivent sur son marché d'origine ; aucun avenant sur un contrat. */
-  var dd=MPOS.datesDerivees(cible==='contrat'?Object.assign({},m,{id:m.marche_id}):m,S.cautions,cible==='contrat'?0:getAvenantsDelaiSup(m.id));
-  function dItem(cle,lbl,it){return '<div data-derivee="'+cle+'"><span style="color:var(--ink-muted);font-size:12px">'+esc(lbl)+'</span> : '+(it.date?('<b>'+fdat(it.date)+'</b>'+(it.jours!=null?' <span style="font-size:12px;color:var(--ink-muted)">('+(it.jours<0?'dépassée de '+(-it.jours)+' j':'dans '+it.jours+' j')+')</span>':'')):'<span style="color:var(--terra);font-style:italic">'+esc(it.raison||'non renseignée')+'</span>')+'</div>';}
-  var lc=dd.limite_caution_definitive;
-  var derivees='<div style="display:grid;gap:4px;margin:6px 0">'+dItem('fin_execution','Fin du délai d\'exécution',dd.fin_execution)+dItem('fin_periode','Fin de la période en cours'+(dd.reconduction_tacite?' (reconduction tacite)':''),dd.fin_periode)+dItem('limite_denonciation','Date limite de dénonciation (préavis)',dd.limite_denonciation)+dItem('limite_caution_definitive','Dépôt du cautionnement définitif'+(lc.date?(lc.deposee?' — déposé':' — non déposé'):''),lc)+'</div>';
-  var origine=m.date_commencement?('<div style="font-size:12px;color:var(--ink-muted)" data-origine-commencement>Date de commencement '+fdat(m.date_commencement)+' — origine : '+esc(m.date_commencement_source||'saisie')+(m.date_commencement_confirme_le?(' (confirmée le '+fdat(m.date_commencement_confirme_le)+')'):'')+'</div>'):'<div style="font-size:12px;color:var(--terra);font-style:italic" data-origine-commencement>Date de commencement non renseignée</div>';
-  var notif=m.date_notification?('<div style="font-size:12px;color:var(--ink-muted)">Notification '+fdat(m.date_notification)+' — origine : '+esc(m.date_notification_source||'saisie')+'</div>'):'';
-  var liste=pieces.length?pieces.map(function(p){return osPieceHTML(m,p,cible);}).join(''):'<div style="font-size:12px;color:var(--ink-muted)">Aucun ordre de service déposé.</div>';
-  return '<div class="sec" id="os-pieces" data-os-pieces="'+pieces.length+'" data-os-cible="'+cible+'"><div class="sec-t">Ordres de service — pièces et dates</div>'+origine+notif+'<div style="font-size:12px;font-weight:600;margin-top:8px">Dates dérivées</div>'+derivees+'<div class="info-box info-blue">Déposer l\'ordre de service (PDF ou image). Le fichier est lu page par page ; un fichier qui contient aussi la lettre de notification est reconnu. Ce qui est lu est une proposition : rien n\'est posé sur la fiche avant « Confirmer ».</div>'+liste+'<div class="fr2" style="margin-top:8px"><div class="fg"><label>Fichier de l\'ordre de service (PDF, JPG ou PNG) *</label><input class="fc" id="os_file" type="file" accept="application/pdf,image/jpeg,image/png"></div><div class="fg" style="display:flex;align-items:flex-end"><button class="btn btn-sm btn-prim" id="os_btn" data-action="lire-os" onclick="lireOrdreService(\''+esc(m.id)+'\',\''+cible+'\')">Déposer et lire l\'ordre de service</button></div></div><div id="os_status" style="font-size:12px;color:var(--ink-muted);margin-top:4px"></div></div>';
+  var pieces=m.os_pieces||[], avant='';
+  if(cible!=='contrat'){
+    var dd=MPOS.datesDerivees(m,S.cautions,getAvenantsDelaiSup(m.id));
+    var dItem=function(cle,lbl,it){return '<div data-derivee="'+cle+'"><span style="color:var(--ink-muted);font-size:12px">'+esc(lbl)+'</span> : '+(it.date?('<b>'+fdat(it.date)+'</b>'+(it.jours!=null?' <span style="font-size:12px;color:var(--ink-muted)">('+(it.jours<0?'dépassée de '+(-it.jours)+' j':'dans '+it.jours+' j')+')</span>':'')):'<span style="color:var(--terra);font-style:italic">'+esc(it.raison||'non renseignée')+'</span>')+'</div>';};
+    var lc=dd.limite_caution_definitive;
+    avant=(m.date_commencement?('<div style="font-size:12px;color:var(--ink-muted)" data-origine-commencement>Date de commencement '+fdat(m.date_commencement)+' — origine : '+osOrigine(m.date_commencement_source||'saisie')+(m.date_commencement_confirme_le?(' (confirmée le '+fdat(m.date_commencement_confirme_le)+')'):'')+'</div>'):'<div style="font-size:12px;color:var(--terra);font-style:italic" data-origine-commencement>Date de commencement non renseignée</div>')+
+      (m.date_notification?('<div style="font-size:12px;color:var(--ink-muted)">Notification '+fdat(m.date_notification)+' — origine : '+osOrigine(m.date_notification_source||'saisie')+'</div>'):'')+
+      '<div style="font-size:12px;font-weight:600;margin-top:8px">Dates dérivées</div><div style="display:grid;gap:4px;margin:6px 0">'+dItem('fin_execution','Fin du délai d\'exécution',dd.fin_execution)+dItem('fin_periode','Fin de la période en cours'+(dd.reconduction_tacite?' (reconduction tacite)':''),dd.fin_periode)+dItem('limite_denonciation','Date limite de dénonciation (préavis)',dd.limite_denonciation)+dItem('limite_caution_definitive','Dépôt du cautionnement définitif'+(lc.date?(lc.deposee?' — déposé':' — non déposé'):''),lc)+'</div>';
+  }
+  var liste=pieces.length?pieces.map(function(p){return osPieceHTML(m,p,cible);}).join(''):'<div class="osv-muet" style="padding:6px 0">Aucun ordre de service déposé.</div>';
+  return OSV_CSS+'<div class="osv osv-carte" id="os-pieces" data-os-pieces="'+pieces.length+'" data-os-cible="'+cible+'"><h4>Ordres de service — pièces</h4>'+avant+
+    '<div class="osv-legende">Déposer l\'ordre de service (PDF ou image). Il est lu page par page ; la lettre de notification jointe est reconnue. Ce qui est lu est une proposition, en regard de la page, à confirmer.</div>'+liste+
+    '<div class="osv-depot"><div><label for="os_file">Fichier de l\'ordre de service (PDF, JPG ou PNG)</label><input class="fc" id="os_file" type="file" accept="application/pdf,image/jpeg,image/png"></div><button class="btn btn-prim" id="os_btn" data-action="lire-os" onclick="lireOrdreService(\''+esc(m.id)+'\',\''+cible+'\')">Déposer et lire</button></div>'+
+    '<div id="os_status" style="font-size:13px;color:var(--charte-encre2);margin-top:6px"></div></div>';
 }
 function osPieceHTML(m,p,cible){
   cible=cible||'marche';
-  var L=p.lecture||{}, c=p.confirme||{}, est=p.statut==='confirme', id=esc(p.id);
-  var lien='<a href="/api/piece?type=ordre_service&'+(cible==='contrat'?'contratId':'marcheId')+'='+encodeURIComponent(m.id)+'&pieceId='+encodeURIComponent(p.id)+'" target="_blank" rel="noopener" style="color:var(--charte-marque);text-decoration:underline">Voir la pièce'+(p.pages>1?' ('+p.pages+' pages)':'')+'</a>';
-  if(est){
-    return '<div data-os-piece="confirme" style="padding:8px 0;border-top:1px solid var(--charte-bord);font-size:13px"><span class="badge bs" style="font-size:12px">Confirmé</span> <b>'+esc(MPOS.LIBELLES_OS[p.type_os]||p.type_os)+'</b>'+(c.numero?' n° '+esc(c.numero):'')+(c.date?' du '+fdat(c.date):'')+(c.date_commencement?' — commencement le <b>'+fdat(c.date_commencement)+'</b>':'')+(c.date_notification?' — notification du '+fdat(c.date_notification):'')+' · '+lien+'<div style="font-size:12px;color:var(--ink-muted)">confirmé le '+fdat(p.confirme_le)+'</div></div>';
-  }
-  var cf=L.confiances||{}; function conf(k){return cf[k]?' <span style="font-size:12px;color:var(--ink-muted)">('+esc(MPOS.libelleConfiance(cf[k]))+')</span>':'';}
-  var typeOpts=MPOS.TYPES_OS.map(function(t){return '<option value="'+t+'"'+(L.type_os===t?' selected':'')+'>'+esc(MPOS.LIBELLES_OS[t])+'</option>';}).join('');
-  var n=L.notification||null;
-  return '<div data-os-piece="propose" style="padding:8px 0;border-top:1px solid var(--charte-bord)"><span class="charte-statut charte-statut--alerte">Proposition à confirmer</span> '+lien+(L.deduction?'<div style="font-size:12px;color:var(--ink-muted)">Date déduite du texte : '+esc(L.deduction)+'</div>':'')+
-    '<div class="fr2" style="margin-top:6px"><div class="fg"><label style="font-size:12px">Type'+conf('nature')+'</label><select class="fc" id="osp_type_'+id+'">'+typeOpts+'</select></div><div class="fg"><label style="font-size:12px">N° de l\'ordre de service'+conf('numero')+'</label><input class="fc" id="osp_num_'+id+'" value="'+esc(L.numero||'')+'"></div></div>'+
-    '<div class="fr2"><div class="fg"><label style="font-size:12px">Date de l\'ordre de service'+conf('date')+'</label><input class="fc" type="date" id="osp_date_'+id+'" value="'+esc(L.date||'')+'"></div><div class="fg"><label style="font-size:12px">Date de commencement *'+conf('date_commencement')+'</label><input class="fc" type="date" id="osp_dc_'+id+'" value="'+esc(L.date_commencement||'')+'"></div></div>'+
-    '<div class="fr2"><div class="fg"><label style="font-size:12px">Référence de la lettre de notification'+(n?'':' (non lue)')+'</label><input class="fc" id="osp_refn_'+id+'" value="'+esc(n&&n.reference?n.reference:'')+'"></div><div class="fg"><label style="font-size:12px">Date de notification'+(n?'':' (non lue)')+'</label><input class="fc" type="date" id="osp_dn_'+id+'" value="'+esc(n&&n.date?n.date:'')+'"></div></div>'+
-    '<div style="font-size:12px;color:var(--ink-muted)">Référence du marché lue sur le document : '+esc(L.marche_reference_lue||'')+' — cohérente avec la fiche.</div>'+
-    '<div style="display:flex;gap:6px;margin-top:6px;align-items:center"><button class="btn btn-sm btn-prim" data-action="confirmer-os" onclick="confirmerOrdreService(\''+esc(m.id)+'\',\''+id+'\',\''+cible+'\')">Confirmer</button><span style="font-size:12px;color:var(--ink-muted)">Corriger : modifier les champs ci-dessus, puis Confirmer.</span></div></div>';
+  var L=p.lecture||{}, c=p.confirme||{}, est=p.statut==='confirme';
+  var nom=p.piece&&p.piece.nom_original?p.piece.nom_original:'pièce déposée';
+  var titre=est?('<b>'+esc(MPOS.LIBELLES_OS[p.type_os]||'Ordre de service')+(c.numero?' n° '+esc(c.numero):'')+'</b>'+(c.date?' du '+fdat(c.date):'')+(c.date_commencement?' · commencement le '+fdat(c.date_commencement):'')+(c.date_notification?' · lettre de notification du '+fdat(c.date_notification):''))
+    :('<b>'+esc(MPOS.LIBELLES_OS[L.type_os]||'Ordre de service')+(L.numero?' n° '+esc(L.numero):'')+'</b>'+(L.date?' du '+fdat(L.date):'')+(L.date_commencement?' · commencement lu : '+fdat(L.date_commencement):''));
+  var meta=esc(nom)+' · '+(p.pages||1)+' page'+((p.pages||1)>1?'s':'')+(est&&p.confirme_le?' · confirmé le '+fdat(p.confirme_le):'')+' · <a href="'+_osLienPiece(m,p,cible)+'" target="_blank" rel="noopener" style="color:var(--charte-marque);text-decoration:underline">Voir la pièce</a>';
+  var droite=est?'<span class="osv-chip succes">Confirmé</span>':'<span class="osv-chip alerte">Proposition à confirmer</span> <button class="btn btn-sm btn-prim" data-action="ouvrir-lecture-os" onclick="ouvrirLectureOS(\''+esc(m.id)+'\',\''+esc(p.id)+'\',\''+cible+'\')">Vérifier et confirmer</button>';
+  return '<div class="osv-piece" data-os-piece="'+(est?'confirme':'propose')+'"><div class="ic" aria-hidden="true"></div><div class="t">'+titre+'<span class="osv-muet">'+meta+'</span></div><div>'+droite+'</div></div>';
 }
 function _osRafraichir(marcheId,cible){
   cible=cible||'marche';
@@ -1341,10 +1403,10 @@ function _osRafraichir(marcheId,cible){
     if(!S[ckey]) S[ckey]=[];
     var mm=S[ckey].find(function(x){return String(x.id)===String(marcheId);});
     if(mm){Object.keys(srv).forEach(function(k){mm[k]=srv[k];});} else {S[ckey].push(srv);mm=srv;}
-    var cont=document.getElementById('os-pieces');
-    if(cont&&mm){cont.outerHTML=osPiecesSectionHTML(mm,cible);}
+    return mm;
   });
 }
+var OS_REFUS={autre_marche:'autre marché',reference_non_lue:'référence non lue',date_illisible:'date illisible',sans_os:'pas d\'ordre de service',ocr_non_configure:'lecture indisponible'};
 function lireOrdreService(marcheId,cible){
   cible=cible||'marche';
   var fileEl=document.getElementById('os_file'),statusEl=document.getElementById('os_status'),btn=document.getElementById('os_btn');
@@ -1358,11 +1420,58 @@ function lireOrdreService(marcheId,cible){
     var res=String(reader.result||''); var b64=res.indexOf(',')>=0?res.split(',')[1]:res;
     apiFetch('/api/ordre-service',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'lire',cible:cible,marcheId:String(marcheId),nom_original:file.name,content_type:file.type,data_base64:b64})}).then(function(r){
       r=r||{};
-      if(!r.ok){ if(statusEl)statusEl.innerHTML='<span style="color:var(--terra)" data-os-refus="'+esc(r.refus||'')+'">Rien proposé — '+esc(r.raison||'motif non renseigné')+(r.reference_lue?' (référence lue : '+esc(r.reference_lue)+')':'')+'</span>'; if(btn)btn.disabled=false; toast('Rien proposé — '+(r.raison||''),false); return; }
-      return _osRafraichir(marcheId,cible).then(function(){toast('Document lu ('+(r.pages||1)+' page(s)) — proposition à confirmer');});
+      if(!r.ok){
+        if(statusEl)statusEl.innerHTML='<span class="osv-chip refus" data-os-refus="'+esc(r.refus||'')+'">'+esc(OS_REFUS[r.refus]||'rien proposé')+'</span> '+esc(r.raison||'motif non renseigné')+(r.reference_lue?' (référence lue : '+esc(r.reference_lue)+')':'')+'. Rien n\'est proposé, rien n\'est classé.';
+        if(btn)btn.disabled=false; toast('Rien proposé — '+(r.raison||''),false); return;
+      }
+      return _osRafraichir(marcheId,cible).then(function(){toast('Document lu ('+(r.pages||1)+' page(s)) — proposition à confirmer'); ouvrirLectureOS(marcheId,r.piece&&r.piece.id,cible);});
     }).catch(function(e){ if(btn)btn.disabled=false; if(statusEl)statusEl.textContent=''; toast('Lecture impossible : '+e.message,false); });
   };
   reader.readAsDataURL(file);
+}
+/* Vue « lecture en regard de la page » (maquette-os-lecture-2112) : la page à gauche, ce que MP a lu à droite, chaque valeur avec son
+   repère et sa confiance ; rien n'est posé avant « Confirmer ». */
+function ouvrirLectureOS(ficheId,pieceId,cible){
+  cible=cible||'marche';
+  var m=_osFiche(ficheId,cible); if(!m){toast('Fiche introuvable',false);return;}
+  var p=(m.os_pieces||[]).find(function(x){return String(x.id)===String(pieceId);}); if(!p){_osRetour(ficheId,cible);return;}
+  var L=p.lecture||{}, n=L.notification||null, cf=L.confiances||{}, cfn=(n&&n.confiances)||{}, id=esc(p.id);
+  var marcheOrigine=cible==='contrat'?(S.marches.find(function(x){return x.id===m.marche_id;})||{ref:m.marche_ref,titre:''}):m;
+  var lien=_osLienPiece(m,p,cible);
+  var pageOs=(L.pages&&L.pages[0])||1, pageNotif=n&&n.pages&&n.pages[0]?n.pages[0]:null;
+  function chip(c){ return c==='lu'?'<span class="osv-chip succes">lecture sûre</span>':(c==='douteux'?'<span class="osv-chip alerte">lecture douteuse</span>':'<span class="osv-chip">non lu</span>'); }
+  function champ(num,lbl,inner,c,note){ return '<div class="osv-champ"><span class="osv-num'+(c==='douteux'?' douteux':'')+'">'+num+'</span><div><label>'+lbl+'</label><div class="osv-val">'+inner+chip(c)+'</div>'+(note?'<div class="osv-note">'+note+'</div>':'')+'</div></div>'; }
+  var typeOpts=MPOS.TYPES_OS.map(function(t){return '<option value="'+t+'"'+(L.type_os===t?' selected':'')+'>'+esc(MPOS.LIBELLES_OS[t])+'</option>';}).join('');
+  var onglets=(pageNotif?'<button type="button" class="osv-onglet" data-os-onglet="'+pageNotif+'" onclick="osLecturePage(this,'+pageNotif+')">Page '+pageNotif+' — Lettre de notification</button>':'')+'<button type="button" class="osv-onglet actif" data-os-onglet="'+pageOs+'" onclick="osLecturePage(this,'+pageOs+')">Page '+pageOs+' — Ordre de service'+(L.numero?' n° '+esc(L.numero):'')+'</button>';
+  var fera='date de commencement '+(L.date_commencement?fdat(L.date_commencement):'saisie ci-dessus')+' posée sur '+(cible==='contrat'?'le contrat':'le marché')+' avec l\'origine « ordre de service'+(L.numero?' n° '+esc(L.numero):'')+(L.date?' du '+fdat(L.date):'')+' »'+(n&&n.date?', date de notification '+fdat(n.date)+' avec l\'origine « lettre de notification'+(n.reference?' réf. '+esc(n.reference):'')+' »':'')+', pièce classée, échéances recalculées. Qui a confirmé et quand sera écrit sur la fiche.';
+  var html=OSV_CSS+'<div class="osv" data-vue="lecture-os" data-os-cible="'+cible+'">'+
+    '<div class="osv-fil">Marchés › '+esc(marcheOrigine.ref||'')+(marcheOrigine.titre?' — '+esc(marcheOrigine.titre):'')+(cible==='contrat'?' › Contrat '+esc(m.ref||''):'')+' › Ordre de service</div>'+
+    '<h3>Ordre de service — lecture en regard de la page</h3>'+
+    '<p class="osv-sous">Fichier déposé : <b>'+esc(p.piece&&p.piece.nom_original?p.piece.nom_original:'pièce déposée')+'</b> · '+(p.pages||1)+' page'+((p.pages||1)>1?'s':'')+' · lu page par page. Chaque valeur lue porte son repère et sa confiance ; rien n\'est posé sur la fiche avant « Confirmer ».</p>'+
+    '<div class="osv-legende">'+(n?'Deux documents reconnus dans le fichier : <b>lettre de notification</b> (page '+pageNotif+') et <b>ordre de service'+(L.numero?' n° '+esc(L.numero):'')+' — '+esc(String(MPOS.LIBELLES_OS[L.type_os]||'').replace('Ordre de service de ','').replace('Ordre de service ',''))+'</b> (page '+pageOs+').':'Un document reconnu dans le fichier : <b>ordre de service'+(L.numero?' n° '+esc(L.numero):'')+'</b> (page '+pageOs+').')+' La référence du marché lue sur le document correspond à la fiche.</div>'+
+    '<div class="osv-grille">'+
+      '<section class="osv-carte" aria-label="La page lue"><h4>La page <span class="osv-chip succes">cohérente avec la fiche</span></h4><div class="osv-onglets">'+onglets+'</div>'+
+        '<iframe class="osv-feuille" id="osv_feuille" data-src="'+lien+'" src="'+lien+'#page='+pageOs+'" title="Aperçu de la page '+pageOs+' du fichier déposé"></iframe>'+
+        '<p class="osv-muet" style="margin:8px 0 0">Aperçu du fichier déposé. Les repères numérotés à droite renvoient à la page affichée. Ouvrir la pièce en grand : <a href="'+lien+'" target="_blank" rel="noopener" style="color:var(--charte-marque)">Voir la pièce</a>.</p></section>'+
+      '<section class="osv-carte" aria-label="Ce que MP a lu" data-os-piece="propose"><h4>Ce que MP a lu — proposition à confirmer</h4><div>'+
+        champ(1,'N° de l\'ordre de service','<input class="fc" id="osp_num_'+id+'" value="'+esc(L.numero||'')+'">',cf.numero)+
+        champ(2,'Date de l\'ordre de service','<input class="fc" type="date" id="osp_date_'+id+'" value="'+esc(L.date||'')+'">',cf.date)+
+        champ(3,'Référence du marché citée','<input class="fc" readonly value="'+esc(L.marche_reference_lue||'')+'">',cf.marche_reference||'lu','Correspond à la fiche '+esc(marcheOrigine.ref||m.ref||'')+' — vérifié avant de proposer.')+
+        champ(4,'Date de commencement des prestations *','<input class="fc" type="date" id="osp_dc_'+id+'" value="'+esc(L.date_commencement||'')+'">',cf.date_commencement,L.deduction?('Date déduite du texte : '+esc(L.deduction)+'. À vérifier sur la page avant de confirmer.'):'')+
+        champ(5,'Nature','<select class="fc" id="osp_type_'+id+'">'+typeOpts+'</select>',cf.nature)+
+      '</div><h4 style="margin-top:16px;font-size:14px">Lettre de notification'+(pageNotif?' — page '+pageNotif:' — non trouvée dans le fichier')+'</h4><div>'+
+        champ(6,'Référence de la lettre','<input class="fc" id="osp_refn_'+id+'" value="'+esc(n&&n.reference?n.reference:'')+'">',n?cfn.reference:null)+
+        champ(7,'Date de notification','<input class="fc" type="date" id="osp_dn_'+id+'" value="'+esc(n&&n.date?n.date:'')+'">',n?cfn.date:null)+
+      '</div><div class="osv-fera"><span>✓</span><div><b>Ce que « Confirmer » fera</b> : '+fera+'</div></div>'+
+      '<div class="osv-actions"><button class="btn btn-prim" data-action="confirmer-os" onclick="confirmerOrdreService(\''+esc(m.id)+'\',\''+id+'\',\''+cible+'\')">Confirmer</button><button class="btn" data-action="corriger-os" onclick="var el=document.getElementById(\'osp_num_'+id+'\');if(el)el.focus();">Corriger puis confirmer</button><button class="osv-lien" data-action="garder-os" onclick="_osRetour(\''+esc(m.id)+'\',\''+cible+'\')">Ne rien poser, garder la pièce</button></div></section>'+
+    '</div></div>';
+  openMod('Ordre de service — '+esc(m.ref||''),html,null);
+  document.getElementById('mbox').classList.add('large');
+  var mf=document.querySelector('#mbox .mf'); if(mf) mf.style.display='none';
+}
+function osLecturePage(btn,page){
+  var f=document.getElementById('osv_feuille'); if(f){ f.src='about:blank'; f.src=f.getAttribute('data-src')+'#page='+page; f.title='Aperçu de la page '+page+' du fichier déposé'; }
+  var tous=document.querySelectorAll('.osv-onglet'); for(var i=0;i<tous.length;i++){ tous[i].className='osv-onglet'+(tous[i]===btn?' actif':''); }
 }
 function confirmerOrdreService(marcheId,pieceId,cible){
   cible=cible||'marche';
@@ -1372,14 +1481,14 @@ function confirmerOrdreService(marcheId,pieceId,cible){
   apiFetch('/api/ordre-service',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'confirmer',cible:cible,marcheId:String(marcheId),pieceId:String(pieceId),saisie:saisie})}).then(function(r){
     r=r||{};
     return _osRafraichir(marcheId,cible).then(function(){
-      var el=document.getElementById(cible==='contrat'?'ct_dcom':'mdcom'); if(el&&r.date_commencement){el.value=r.date_commencement; if(cible==='marche'&&typeof updateDFC==='function')updateDFC();}
-      var en=document.getElementById(cible==='contrat'?'ct_dnotif':null); if(en&&r.date_notification){en.value=r.date_notification;}
-      sbStats(); toast('Confirmé — commencement le '+fdat(r.date_commencement)+(r.date_fin_calculee?', fin calculée le '+fdat(r.date_fin_calculee):''));
+      sbStats(); _osRetour(marcheId,cible);
+      toast('Confirmé — commencement le '+fdat(r.date_commencement)+(r.date_fin_calculee?', fin calculée le '+fdat(r.date_fin_calculee):''));
     });
   }).catch(function(e){toast('Confirmation impossible : '+e.message,false);});
 }
-/* ===== Contrats rattachés à un marché (boîte MP message 008, 21/12/2026) : un contrat = une fiche (mp_contrats) rattachée à son marché
-   d'origine, lisible par l'ERP par la voie existante. Règles pures : MPOS.validerContrat / nouveauContrat / majContrat. */
+/* ===== Contrats rattachés à un marché (boîte MP message 008 ; fiche reproduite d'après maquette-contrat-rattache-2112, validée le 21/12/2026) :
+   un contrat = une fiche (mp_contrats) rattachée à son marché d'origine, lisible par l'ERP par la voie existante.
+   Règles pures : MPOS.validerContrat / nouveauContrat / majContrat. Aucune valeur par défaut : ce qui n'est pas saisi reste vide. */
 function contratsSectionHTML(m){
   if(!m||!m.id) return '';
   var cs=MPOS.contratsDe(S.contrats,m.id);
@@ -1389,44 +1498,87 @@ function contratsSectionHTML(m){
   }).join(''):'';
   return '<div class="sec" id="contrats-rattaches" data-contrats="'+cs.length+'"><div class="sec-t">Contrats rattachés (maintenance, prestations récurrentes)</div><div class="info-box info-blue">Un contrat de maintenance ou de prestations récurrentes se range ici, rattaché à ce marché d\'origine : l\'ERP le lit pour facturer. L\'ordre de service de commencement se dépose dans la fiche du contrat.</div>'+(cs.length?'<table class="mini-table" style="margin-bottom:10px"><thead><tr><th>Référence</th><th>Objet</th><th>Type</th><th>Commencement</th><th>Fin de période</th><th>Facturation</th><th>Statut</th><th></th></tr></thead><tbody>'+lignes+'</tbody></table>':'<div style="font-size:12px;color:var(--ink-muted);margin-bottom:8px">Aucun contrat rattaché.</div>')+'<button class="btn btn-sm" data-action="ajouter-contrat" onclick="showAddContrat(\''+esc(m.id)+'\')">+ Contrat rattaché</button></div>';
 }
+/* Les deux cartes « Contrat » et « Facturation — lue par l'ERP » : libellé à gauche, valeur (champ) à droite. */
 function contratFormHTML(c,m){
-  c=c||{}; var f=c.facturation||{};
+  c=c||{}; var f=c.facturation||{}; m=m||{};
   var opt=function(liste,lib,val){return liste.map(function(k){return '<option value="'+k+'"'+(val===k?' selected':'')+'>'+esc(lib[k])+'</option>';}).join('');};
-  return '<div style="font-size:12px;color:var(--ink-muted);margin-bottom:6px">Marché d\'origine : <b>'+esc(m?m.ref:'')+'</b> — '+esc(m?(m.titre||''):'')+' · Client : '+esc(m?(m.maitre_ouvrage||''):'')+'</div>'+
-    '<div class="fr2"><div class="fg"><label>Référence du contrat *</label><input class="fc" id="ct_ref" value="'+esc(c.ref||'')+'" placeholder="telle qu\'écrite sur le contrat"></div><div class="fg"><label>Type *</label><select class="fc" id="ct_type">'+opt(MPOS.TYPES_CONTRAT,MPOS.LIBELLES_CONTRAT,c.type||'maintenance')+'</select></div></div>'+
-    '<div class="fg"><label>Objet *</label><input class="fc" id="ct_objet" value="'+esc(c.objet||'')+'"></div>'+
-    '<div class="fr2"><div class="fg"><label>Montant HT de la période (MAD)</label><input class="fc" id="ct_montant" type="number" min="0" value="'+(c.montant!=null?c.montant:'')+'"></div><div class="fg"><label>Statut</label><select class="fc" id="ct_statut">'+objEnts(SMM).map(function(e){return '<option value="'+e[0]+'"'+((c.statut||'en_cours')===e[0]?' selected':'')+'>'+e[1].l+'</option>';}).join('')+'</select></div></div>'+
-    '<div class="fr2"><div class="fg"><label>Date de notification</label><input class="fc" id="ct_dnotif" type="date" value="'+esc(c.date_notification||'')+'"></div><div class="fg"><label>Date de commencement</label><input class="fc" id="ct_dcom" type="date" value="'+esc(c.date_commencement||'')+'" title="Posée de préférence par l\'ordre de service déposé ci-dessous"></div></div>'+
-    '<div class="fr2"><div class="fg"><label>Durée de la période (mois)</label><input class="fc" id="ct_duree" type="number" min="1" max="240" value="'+(c.duree_mois!=null?c.duree_mois:'')+'"></div><div class="fg"><label>Reconduction tacite</label><select class="fc" id="ct_recond"><option value="non"'+(c.reconduction_tacite===true?'':' selected')+'>Non</option><option value="oui"'+(c.reconduction_tacite===true?' selected':'')+'>Oui</option></select></div></div>'+
-    '<div class="fr2"><div class="fg"><label>Préavis de dénonciation (jours)</label><input class="fc" id="ct_preavis" type="number" min="0" max="365" value="'+(c.preavis_denonciation_jours!=null?c.preavis_denonciation_jours:'')+'"></div><div class="fg"><label>Délai de dépôt du cautionnement définitif après notification (jours)</label><input class="fc" id="ct_delaicaut" type="number" min="0" max="365" value="'+(c.delai_caution_definitive_jours!=null?c.delai_caution_definitive_jours:'')+'"></div></div>'+
-    '<div class="sec"><div class="sec-t">Conditions de facturation (lues par l\'ERP)</div><div class="fr2"><div class="fg"><label>Périodicité</label><select class="fc" id="ct_period"><option value=""'+(f.periodicite?'':' selected')+'>non renseignée</option>'+opt(MPOS.PERIODICITES,MPOS.LIBELLES_PERIODICITE,f.periodicite||'')+'</select></div><div class="fg"><label>TVA (%)</label><input class="fc" id="ct_tva" type="number" min="0" max="100" step="0.1" value="'+(f.tva_pct!=null?f.tva_pct:'')+'" placeholder="ex. 20"></div></div><div class="fg"><label>Mentions exigées sur la facture</label><input class="fc" id="ct_mentions" value="'+esc(f.mentions_facture||'')+'" placeholder="ex. référence du contrat, n° d\'engagement"></div><div class="fg"><label>Pièces à joindre à la facture</label><input class="fc" id="ct_pieces" value="'+esc(f.pieces_a_joindre||'')+'" placeholder="ex. PV de service fait, attestation"></div></div>';
+  function ligne(k,v){ return '<div class="osv-ligne"><div class="k">'+k+'</div><div class="v">'+v+'</div></div>'; }
+  var nonMP='<i>non renseigné dans MP</i>';
+  return '<div class="osv-deux">'+
+    '<section class="osv-carte" aria-label="Contrat"><h4>Contrat</h4>'+
+      ligne('Référence *','<input class="fc" id="ct_ref" value="'+esc(c.ref||'')+'" placeholder="telle qu\'écrite sur le contrat">')+
+      ligne('Objet *','<input class="fc" id="ct_objet" value="'+esc(c.objet||'')+'">')+
+      ligne('Type','<select class="fc" id="ct_type">'+opt(MPOS.TYPES_CONTRAT,MPOS.LIBELLES_CONTRAT,c.type||'maintenance')+'</select>')+
+      ligne('Marché d\'origine',esc(m.ref||'')+(m.titre?' — '+esc(m.titre):''))+
+      ligne('Client (maître d\'ouvrage)',m.maitre_ouvrage?esc(m.maitre_ouvrage):nonMP)+
+      ligne('Montant HT de la période (MAD)','<input class="fc" id="ct_montant" type="number" min="0" value="'+(c.montant!=null?c.montant:'')+'">')+
+      ligne('Durée de la période (mois)','<input class="fc" id="ct_duree" type="number" min="1" max="240" value="'+(c.duree_mois!=null?c.duree_mois:'')+'">')+
+      ligne('Reconduction tacite','<select class="fc" id="ct_recond"><option value="non"'+(c.reconduction_tacite===true?'':' selected')+'>non</option><option value="oui"'+(c.reconduction_tacite===true?' selected':'')+'>oui</option></select>')+
+      ligne('Préavis de dénonciation (jours)','<input class="fc" id="ct_preavis" type="number" min="0" max="365" value="'+(c.preavis_denonciation_jours!=null?c.preavis_denonciation_jours:'')+'">')+
+      ligne('Date de notification','<input class="fc" id="ct_dnotif" type="date" value="'+esc(c.date_notification||'')+'">')+
+      ligne('Date de commencement','<input class="fc" id="ct_dcom" type="date" value="'+esc(c.date_commencement||'')+'" title="Posée de préférence par l\'ordre de service déposé plus bas">')+
+      ligne('Délai de dépôt du cautionnement définitif (jours après notification)','<input class="fc" id="ct_delaicaut" type="number" min="0" max="365" value="'+(c.delai_caution_definitive_jours!=null?c.delai_caution_definitive_jours:'')+'">')+
+      ligne('Statut','<select class="fc" id="ct_statut">'+objEnts(SMM).map(function(e){return '<option value="'+e[0]+'"'+((c.statut||'en_cours')===e[0]?' selected':'')+'>'+e[1].l+'</option>';}).join('')+'</select>')+
+      ligne('Cotraitants',nonMP)+
+    '</section>'+
+    '<section class="osv-carte" aria-label="Facturation lue par l\'ERP"><h4>Facturation <span class="osv-muet">— lue par l\'ERP</span></h4>'+
+      ligne('Périodicité','<select class="fc" id="ct_period"><option value=""'+(f.periodicite?'':' selected')+'>non renseignée</option>'+opt(MPOS.PERIODICITES,MPOS.LIBELLES_PERIODICITE,f.periodicite||'')+'</select>')+
+      ligne('TVA (%)','<input class="fc" id="ct_tva" type="number" min="0" max="100" step="0.1" value="'+(f.tva_pct!=null?f.tva_pct:'')+'">')+
+      ligne('Mentions exigées sur la facture','<input class="fc" id="ct_mentions" value="'+esc(f.mentions_facture||'')+'">')+
+      ligne('Pièces à joindre','<input class="fc" id="ct_pieces" value="'+esc(f.pieces_a_joindre||'')+'">')+
+      ligne('Bordereau des prix','<i>non détenu par MP</i> — l\'ERP le dit si c\'est chez lui')+
+      ligne('Retenue de garantie',(m.garantie!=null&&m.garantie!=='')?(esc(String(m.garantie))+' % (règle du marché d\'origine)'):'<i>non renseignée sur le marché d\'origine</i>')+
+    '</section></div>';
+}
+/* Frise des quatre dates du contrat et alerte du cautionnement définitif : chaque jalon porte son état et son origine. */
+function contratDatesHTML(c){
+  var dd=MPOS.datesDerivees(Object.assign({},c,{id:c.marche_id}),S.cautions,0);
+  function jalon(cle,quoi,date,origine,raison){ return '<div class="osv-jalon'+(date?'':' attente')+'" data-jalon="'+cle+'"><div class="pt"></div><div class="quoi">'+quoi+'</div><div class="quand">'+(date?fdat(date):esc(raison||'à renseigner'))+'</div><div class="origine">'+(date?origine:'')+'</div></div>'; }
+  function dans(j){ return j==null?'':(j<0?' · dépassée de '+(-j)+' jours':' · dans '+j+' jours'); }
+  var fp=dd.fin_periode, ld=dd.limite_denonciation, lc=dd.limite_caution_definitive;
+  var frise='<div class="osv-frise">'+
+    jalon('notification','Notification',c.date_notification,osOrigine(c.date_notification_source||'saisie'),'à confirmer')+
+    jalon('commencement','Commencement',c.date_commencement,osOrigine(c.date_commencement_source||'saisie')+(c.date_commencement_confirme_le?' — confirmé le '+fdat(c.date_commencement_confirme_le):''),'à confirmer')+
+    jalon('fin_periode','Fin de la période'+(c.duree_mois?' ('+esc(String(c.duree_mois))+' mois'+(c.reconduction_tacite===true?', reconduction tacite':'')+')':''),fp.date,'calculée : commencement + '+esc(String(c.duree_mois))+' mois − 1 jour',fp.raison)+
+    jalon('limite_denonciation','Date limite de dénonciation'+(c.preavis_denonciation_jours!=null?' (préavis '+esc(String(c.preavis_denonciation_jours))+' jours)':''),ld.date,'calculée : fin de période − '+esc(String(c.preavis_denonciation_jours))+' jours'+dans(ld.jours),ld.raison)+'</div>';
+  var caution;
+  if(lc.date&&!lc.deposee) caution='<div class="osv-caution" data-caution-def="a-deposer"><span class="osv-chip alerte">Cautionnement définitif à déposer</span><span>Date limite <b>'+fdat(lc.date)+'</b> (notification + '+esc(String(c.delai_caution_definitive_jours))+' jours) · <b>non déposé</b> : aucune caution définitive sur le marché d\'origine'+(lc.jours<0?' · en retard de '+(-lc.jours)+' jours':' · dans '+lc.jours+' jours')+'.</span></div>';
+  else if(lc.date) caution='<div class="osv-caution neutre" data-caution-def="deposee"><span class="osv-chip succes">Cautionnement définitif déposé</span><span>Date limite '+fdat(lc.date)+' · une caution définitive existe sur le marché d\'origine.</span></div>';
+  else caution='<div class="osv-caution neutre" data-caution-def="sans-date"><span class="osv-chip">Cautionnement définitif</span><span>'+esc(lc.raison||'date non calculable')+'.</span></div>';
+  return '<section class="osv-carte" aria-label="Dates du contrat" id="contrat-dates"><h4>Dates du contrat <span class="osv-muet">— ce qui vient d\'une pièce porte son origine ; ce qui manque est dit, jamais deviné</span></h4>'+frise+caution+'</section>';
 }
 function _contratSaisie(marcheId){
   return {marche_id:String(marcheId),ref:v('ct_ref'),type:v('ct_type'),objet:v('ct_objet'),montant:v('ct_montant'),statut:v('ct_statut'),date_notification:v('ct_dnotif')||null,date_commencement:v('ct_dcom')||null,duree_mois:v('ct_duree'),reconduction_tacite:v('ct_recond')==='oui',preavis_denonciation_jours:v('ct_preavis'),delai_caution_definitive_jours:v('ct_delaicaut'),periodicite:v('ct_period')||null,tva_pct:v('ct_tva'),mentions_facture:v('ct_mentions'),pieces_a_joindre:v('ct_pieces')};
 }
 function showAddContrat(marcheId){
   var m=S.marches.find(function(x){return x.id===marcheId;});if(!m)return;
-  openMod('Nouveau contrat rattaché - '+m.ref,contratFormHTML(null,m),function(){
+  var html=OSV_CSS+'<div class="osv"><div class="osv-fil">Marchés › '+esc(m.ref||'')+(m.titre?' — '+esc(m.titre):'')+' › Nouveau contrat rattaché</div><div class="osv-entete"><div><h3>Nouveau contrat rattaché</h3><div class="osv-identite">Rattaché au marché <b>'+esc(m.ref||'')+'</b>'+(m.maitre_ouvrage?' · Client <b>'+esc(m.maitre_ouvrage)+'</b>':'')+'</div></div><div><button class="btn" data-action="retour-marche" onclick="editMarche(\''+esc(m.id)+'\')">← Retour au marché</button></div></div>'+contratFormHTML(null,m)+'</div>';
+  openMod('Nouveau contrat rattaché - '+esc(m.ref||''),html,function(){
     var val=MPOS.validerContrat(_contratSaisie(marcheId));
     if(val.erreur){alert(val.erreur);return;}
     var doc=MPOS.nouveauContrat(m,val.valeurs,nidStr('ctr'),null,new Date().toISOString());
     if(!S.contrats)S.contrats=[];
     saveItem('contrats',doc).then(function(){toast('Contrat créé — rattaché au marché '+m.ref);ouvrirContrat(doc.id);}).catch(function(e){toast('Erreur : '+e.message,false);});
   });
+  document.getElementById('mbox').classList.add('large');
 }
 function ouvrirContrat(id){
   var c=(S.contrats||[]).find(function(x){return String(x.id)===String(id);});if(!c)return;
   var m=S.marches.find(function(x){return x.id===c.marche_id;})||{ref:c.marche_ref,titre:'',maitre_ouvrage:c.client};
-  var html='<div style="margin-bottom:8px"><button class="btn btn-sm" data-action="retour-marche" onclick="editMarche(\''+esc(c.marche_id)+'\')">← Retour au marché</button></div>'+contratFormHTML(c,m)+osPiecesSectionHTML(c,'contrat');
-  openMod('Contrat '+(c.ref||''),html,function(){
+  var html=OSV_CSS+'<div class="osv" data-vue="contrat">'+
+    '<div class="osv-fil">Marchés › '+esc(m.ref||'')+(m.titre?' — '+esc(m.titre):'')+' › Contrat '+esc(c.ref||'')+'</div>'+
+    '<div class="osv-entete"><div><h3>Contrat '+esc(c.ref||'')+(c.objet?' — '+esc(c.objet):'')+'</h3><div class="osv-identite">Rattaché au marché <b>'+esc(m.ref||'')+'</b>'+(m.maitre_ouvrage?' · Client <b>'+esc(m.maitre_ouvrage)+'</b>':'')+' · Type <b>'+esc(MPOS.LIBELLES_CONTRAT[c.type]||'Contrat')+'</b></div><div class="osv-badges"><span class="osv-chip'+((c.statut||'en_cours')==='en_cours'?' succes':'')+'">'+esc((SMM[c.statut||'en_cours']||{l:c.statut}).l)+'</span><span class="osv-chip marque">Lu par l\'ERP pour la facturation</span></div></div><div><button class="btn" data-action="retour-marche" onclick="editMarche(\''+esc(c.marche_id)+'\')">← Retour au marché</button></div></div>'+
+    contratDatesHTML(c)+contratFormHTML(c,m)+osPiecesSectionHTML(c,'contrat')+'</div>';
+  openMod('Contrat '+esc(c.ref||''),html,function(){
     var val=MPOS.validerContrat(_contratSaisie(c.marche_id));
     if(val.erreur){alert(val.erreur);return;}
     /* Re-lecture serveur : les pièces et origines posées par /api/ordre-service ne sont jamais écrasées par le formulaire. */
     apiGetOne('contrats',c.id,c.id).then(function(srv){
       var base=srv||c; var maj=MPOS.majContrat(base,val.valeurs);
       return saveItem('contrats',maj);
-    }).then(function(){toast('Contrat enregistré');render();}).catch(function(e){toast('Erreur enregistrement : '+e.message,false);});
+    }).then(function(){toast('Contrat enregistré');ouvrirContrat(c.id);}).catch(function(e){toast('Erreur enregistrement : '+e.message,false);});
   });
+  document.getElementById('mbox').classList.add('large');
 }
 /* Bloc de l'écran Cautions : date limite de dépôt du cautionnement définitif (notification confirmée + délai du contrat), état déposé ou non. */
 function blocCautionDefinitiveHTML(){
@@ -1989,7 +2141,7 @@ function pgCautions(){
 
   // Plancher 12px scope a l'ecran (sans toucher aux tokens globaux des autres ecrans).
   var floor12='<style>.cauv2 th{font-size:12px}.cauv2 .kl{font-size:12px}.cauv2 .kf{font-size:12px}.cauv2 .badge{font-size:12px}.cauv2 .act{font-size:12px}.cauv2 .charte-statut{display:inline-block;padding:2px 8px;border-radius:9999px;font-size:12px;font-weight:600;border:1px solid var(--charte-bord);background:var(--charte-carte);color:var(--charte-encre)}.cauv2 .charte-statut--alerte{background:var(--charte-statut-alerte-fond);border-color:var(--charte-statut-alerte-bord);color:var(--charte-statut-alerte-texte)}</style>';
-  return floor12+'<div class="cauv2">'+blocCautionDefinitiveHTML()+blocLiberationsAJustifierHTML(ajust)+blocADemanderBanqueHTML(adb)+blocEnAttenteBanqueHTML(eab)+restBand+hero+tiles+kpis+toolbar+table+details+'</div>';
+  return floor12+'<div class="cauv2">'+blocCautionDefinitiveHTML()+blocLiberationsAJustifierHTML(ajust)+blocADemanderBanqueHTML(adb)+blocEnAttenteBanqueHTML(eab)+restBand+hero+tiles+kpis+toolbar+table+details+blocCautionsAnnuleesHTML()+'</div>';
 }
 
 /* ===== OCR acte de caution (incrément A) — lecture assistée, validation humaine
@@ -2428,18 +2580,61 @@ function editCaution(id){
     }).then(function(){sbStats();render();toast('Caution mise a jour');checkAutoTermine(c.marche_id);}).catch(function(e){toast('Erreur enregistrement: '+e.message,false);});
   });
 }
-/* Décision 011 (21/12/2026) : une caution ne se supprime plus en un clic. Elle s'ANNULE avec un motif obligatoire (même geste que la
-   mainlevée manuelle) ; le serveur l'archive entière (qui, quand, pourquoi), détache les décomptes, et elle peut être rétablie. */
+/* Décision 011 puis maquette-cautions-annulees-2112 validée le 21/12/2026 (message 012) : une caution ne se supprime plus. Elle s'ANNULE
+   dans une fenêtre de la page (motif obligatoire, plus d'invite du navigateur) ; le serveur l'archive entière (qui, quand, pourquoi),
+   détache les décomptes, et elle se rétablit depuis le bloc replié « Cautions annulées ». La fenêtre se pose AU-DESSUS de la fiche ouverte. */
 function annulerCaution(id, apres){
-  var cdel=S.cautions.find(function(c){return String(c.id)===String(id);});if(!cdel){toast('Caution introuvable',false);return;}
-  var motif=prompt('Motif de l\'annulation (OBLIGATOIRE, texte libre) — ex. « saisie en double », « erreur de marché ».\n\nCaution '+(cdel.referenceBanque||cdel.num||'')+'. Elle quitte les listes et les totaux ; elle est archivée avec ce motif et peut être rétablie.');
-  if(motif===null)return; /* abandon */
-  if(!motif||motif.trim().length<5){toast('Motif obligatoire (5 caractères au moins)',false);return;}
-  apiFetch('/api/caution-annulation',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'annuler',cautionId:String(id),marcheId:String(cdel.marche_id),motif:motif})})
-  .then(function(r){r=r||{};return Promise.all([apiList('cautions'),apiList('paiements'),apiList('marches')]).then(function(rr){S.cautions=rr[0];S.paiements=rr[1];S.marches=rr[2];sbStats();if(apres)apres();else render();toast('Caution '+(r.caution||'')+' annulée — archivée, elle peut être rétablie');});})
-  .catch(function(e){toast('Annulation impossible : '+e.message,false);});
+  var c=S.cautions.find(function(x){return String(x.id)===String(id);});if(!c){toast('Caution introuvable',false);return;}
+  var m=gm(c.marche_id)||{};
+  var nbDec=S.paiements.filter(function(p){return String(p.caution_rg_id||'')===String(id);}).length;
+  var ancien=document.getElementById('ann-ov'); if(ancien&&ancien.parentNode) ancien.parentNode.removeChild(ancien);
+  var ov=document.createElement('div'); ov.id='ann-ov';
+  ov.setAttribute('style','position:fixed;top:0;left:0;right:0;bottom:0;background:var(--nav-voile);z-index:1200;display:flex;align-items:center;justify-content:center;padding:16px');
+  ov.innerHTML=OSV_CSS+'<div class="osv" role="dialog" aria-modal="true" aria-label="Annuler la caution" data-vue="annuler-caution" style="background:var(--charte-carte);border:1px solid var(--charte-bord);border-radius:8px;padding:14px;max-width:560px;width:100%;box-shadow:0 6px 24px var(--nav-voile)">'+
+    '<h3 style="font-size:16px;margin:0 0 6px">Annuler la caution '+esc(c.referenceBanque||c.num||'')+'</h3>'+
+    '<div class="osv-muet">'+esc(typeLabelCaution(c.type))+(c.banque?' · '+esc(c.banque):'')+' · marché '+esc(m.ref||'')+(m.titre?' — '+esc(m.titre):'')+'</div>'+
+    '<label for="ann_motif" style="display:block;font-size:12px;color:var(--charte-encre2);margin:10px 0 3px">Motif de l\'annulation (obligatoire)</label>'+
+    '<textarea id="ann_motif" class="fc" style="width:100%;min-height:68px"></textarea>'+
+    '<div id="ann_err" style="font-size:12px;color:var(--charte-statut-refus-texte);min-height:16px"></div>'+
+    '<div style="font-size:13px;color:var(--charte-encre2);background:var(--charte-statut-alerte-fond);border:1px solid var(--charte-statut-alerte-bord);border-radius:6px;padding:8px 10px;margin-top:4px">La caution quitte les listes et les totaux. Sa fiche entière, son acte et ses pièces sont archivés avec ce motif, votre nom et l\'heure. Elle peut être rétablie depuis « Cautions annulées ».'+(nbDec?' '+nbDec+' décompte'+(nbDec>1?'s':'')+' rattaché'+(nbDec>1?'s':'')+' sera détaché, et rattaché de nouveau si vous rétablissez.':'')+'</div>'+
+    '<div class="osv-actions" style="justify-content:flex-end"><button class="btn" data-action="ne-pas-annuler">Ne pas annuler</button><button class="btn" data-action="confirmer-annulation" style="color:var(--charte-statut-refus-texte);border-color:var(--charte-statut-refus-bord);background:var(--charte-statut-refus-fond);font-weight:600">Annuler la caution</button></div></div>';
+  document.body.appendChild(ov);
+  function fermer(){ if(ov.parentNode) ov.parentNode.removeChild(ov); }
+  ov.querySelector('[data-action="ne-pas-annuler"]').onclick=fermer;
+  ov.querySelector('[data-action="confirmer-annulation"]').onclick=function(){
+    var motif=document.getElementById('ann_motif').value;
+    if(!motif||motif.trim().length<5){document.getElementById('ann_err').textContent='Motif obligatoire (5 caractères au moins).';document.getElementById('ann_motif').focus();return;}
+    var b=this; b.disabled=true;
+    apiFetch('/api/caution-annulation',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'annuler',cautionId:String(id),marcheId:String(c.marche_id),motif:motif})})
+    .then(function(r){r=r||{};fermer();S._annulees=null;return Promise.all([apiList('cautions'),apiList('paiements'),apiList('marches')]).then(function(rr){S.cautions=rr[0];S.paiements=rr[1];S.marches=rr[2];sbStats();if(apres)apres();else render();toast('Caution '+(r.caution||'')+' annulée — archivée, elle peut être rétablie');});})
+    .catch(function(e){b.disabled=false;document.getElementById('ann_err').textContent='Annulation impossible : '+e.message;});
+  };
+  var ta=document.getElementById('ann_motif'); if(ta) ta.focus();
 }
+function typeLabelCaution(t){ return t==='provisoire'?'Caution provisoire':((typeof TC!=='undefined'&&TC[t])||t||'Caution'); }
 function delCaution(id){ annulerCaution(id); }
+/* Bloc replié « Cautions annulées » (bas de l'écran Cautions, comme « Libérées / restituées ») : chargé à la demande, jamais compté vide sans le dire. */
+function blocCautionsAnnuleesHTML(){
+  if(S._annulees==null){ setTimeout(chargerCautionsAnnulees,0); return '<details id="cautions-annulees" data-nb="" style="border:1px solid var(--line);border-radius:5px;margin-bottom:12px;background:var(--cream)"><summary style="cursor:pointer;padding:11px 16px;font-weight:600;color:var(--forest)">Cautions annulées (lecture en cours…)</summary></details>'; }
+  if(S._annulees.erreur) return '<details id="cautions-annulees" data-nb="illisible" style="border:1px solid var(--line);border-radius:5px;margin-bottom:12px;background:var(--cream)"><summary style="cursor:pointer;padding:11px 16px;font-weight:600;color:var(--forest)">Cautions annulées (liste illisible)</summary><div style="padding:4px 16px 14px;font-size:13px">Liste illisible : '+esc(S._annulees.erreur)+'.</div></details>';
+  var L=S._annulees.liste;
+  var lignes=L.length?L.map(function(a){
+    var m=gm(a.marcheId)||{};
+    return '<div data-caution-annulee style="display:grid;grid-template-columns:minmax(0,2.2fr) minmax(0,2fr) auto;gap:14px;align-items:center;padding:12px 0;border-top:1px solid var(--charte-bord)"><div><b style="font-family:var(--FM)">'+esc(a.caution||'non renseigné')+'</b> <span class="osv-chip">Annulée</span><div class="osv-muet">'+esc(typeLabelCaution(a.type))+(a.banque?' · '+esc(a.banque):'')+(a.montant!=null?' · '+fmad(a.montant):'')+' · marché '+esc(m.ref||'non retrouvé')+'</div></div><div style="font-size:13px;color:var(--charte-encre2)">Motif : '+esc(a.motif||'non renseigné')+'<br>Annulée le '+fdat(a.annulee_le)+(a.annulee_par?' par '+esc(a.annulee_par):'')+'.</div><div><button class="btn btn-sm btn-prim" data-action="retablir-caution" onclick="retablirCaution(\''+esc(a.archiveId)+'\',\''+esc(a.marcheId)+'\')">Rétablir</button></div></div>';
+  }).join(''):'<div style="font-size:13px;color:var(--charte-encre2)" data-vide>0 caution annulée.</div>';
+  return '<details id="cautions-annulees" data-nb="'+L.length+'"'+(S._annOuvert?' open':'')+' ontoggle="S._annOuvert=this.open" style="border:1px solid var(--line);border-radius:5px;margin-bottom:12px;background:var(--cream)"><summary style="cursor:pointer;padding:11px 16px;font-weight:600;color:var(--forest)">Cautions annulées ('+L.length+')</summary><div class="osv" style="padding:4px 16px 14px">'+OSV_CSS+lignes+'<p class="osv-muet" style="margin:10px 0 0">« Rétablir » remet la fiche dans la liste, à l\'identique, avec la trace de l\'annulation et du rétablissement.</p></div></details>';
+}
+function chargerCautionsAnnulees(){
+  return apiFetch('/api/caution-annulation',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'lister'})})
+  .then(function(r){r=r||{};S._annulees=r.illisible?{erreur:r.illisible}:{liste:r.annulees||[]};})
+  .catch(function(e){S._annulees={erreur:e.message};})
+  .then(function(){var el=document.getElementById('cautions-annulees');if(el){var d=document.createElement('div');d.innerHTML=blocCautionsAnnuleesHTML();var n=d.querySelector('#cautions-annulees');if(n&&el.parentNode)el.parentNode.replaceChild(n,el);}});
+}
+function retablirCaution(archiveId,marcheId){
+  apiFetch('/api/caution-annulation',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'retablir',archiveId:String(archiveId),marcheId:String(marcheId)})})
+  .then(function(r){r=r||{};S._annulees=null;return Promise.all([apiList('cautions'),apiList('paiements'),apiList('marches')]).then(function(rr){S.cautions=rr[0];S.paiements=rr[1];S.marches=rr[2];sbStats();render();toast('Caution '+(r.caution||'')+' rétablie');});})
+  .catch(function(e){toast('Rétablissement impossible : '+e.message,false);});
+}
 
 // PAGE PAIEMENTS
 function pgPaiements(){
@@ -2582,6 +2777,7 @@ function printEtat(type){
 
 // MODAL
 function openMod(title,html,onSave){
+  document.getElementById('mbox').classList.remove('large');
   document.getElementById('mbox').classList.remove('large');
   document.getElementById('mbox').innerHTML='<div class="mh"><div class="mt">'+title+'</div><button class="mcl" onclick="closeMod()">x</button></div><div class="mb2">'+html+'</div><div class="mf"><button class="btn" onclick="closeMod()">Annuler</button>'+(onSave?'<button class="btn btn-prim" onclick="S._sv&&S._sv()">Enregistrer</button>':'<button class="btn btn-prim" onclick="closeMod()">Fermer</button>')+'</div>';
   S._sv=onSave;document.getElementById('mod').classList.add('show');

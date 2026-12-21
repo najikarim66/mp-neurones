@@ -69,8 +69,13 @@ test('fiche marché : section ordres de service, lecture → proposition, refus 
   await expect(page.locator('#osp_num_os_abc')).toHaveValue('01');
   await expect(page.locator('#osp_dn_os_abc')).toHaveValue('2026-12-01');
   await expect(page.locator('[data-os-piece="propose"]')).toContainText('lecture douteuse');
-  await expect(page.locator('[data-os-piece="propose"]')).toContainText('cohérente avec la fiche');
-  await expect(page.locator('[data-os-piece="propose"] a[href*="type=ordre_service"]')).toHaveCount(1);
+  await expect(page.locator('[data-vue="lecture-os"]')).toContainText('cohérente avec la fiche');
+  await expect(page.locator('[data-vue="lecture-os"]')).toContainText('Ce que « Confirmer » fera');
+  await expect(page.locator('.osv-onglet')).toHaveCount(2);
+  await expect(page.locator('#osv_feuille')).toHaveAttribute('src', /type=ordre_service.*#page=2$/);
+  await page.click('.osv-onglet >> nth=0');
+  await expect(page.locator('#osv_feuille')).toHaveAttribute('src', /#page=1$/);
+  await expect(page.locator('[data-vue="lecture-os"] a[href*="type=ordre_service"]')).toHaveCount(1);
 
   // Confirmation : appel avec la saisie, pièce confirmée, dates posées, formulaire mis à jour.
   await page.click('[data-action="confirmer-os"]');

@@ -1,21 +1,28 @@
 /* =========================================================================
- * GATE « ÉCRAN RENDU » — décision 011 (21/12/2026) :
- *   - Cautions : le bouton « Annuler » demande un motif (obligatoire) puis appelle POST /api/caution-annulation { action: annuler } ;
- *     sans motif, aucun appel ; plus aucun DELETE sur les cautions ;
- *   - Cautions : le bouton d'échéance dit sa source (« Proposer depuis le marché ») ;
- *   - Marchés : sans date enregistrée, la réception définitive est affichée CALCULÉE (réception provisoire + délai de garantie) et le dit ;
- *     sans réception provisoire, ce qui manque est écrit ; un marché qui porte des cautions ne se supprime pas (alerte nommée, aucun appel).
+ * GATE « ÉCRAN RENDU » — décision 011 et maquette-cautions-annulees-2112 validée le 21/12/2026 :
+ *   - Cautions : « Annuler » ouvre une FENÊTRE DE LA PAGE (plus d'invite du navigateur) avec le motif obligatoire ; sans motif, aucun
+ *     appel et l'erreur est écrite ; avec motif, POST /api/caution-annulation { action: annuler } ; jamais de DELETE ;
+ *   - bloc replié « Cautions annulées » : libellé, motif, qui, quand, bouton « Rétablir » → { action: retablir } ; « 0 caution annulée » écrit ;
+ *   - le bouton d'échéance dit sa source (« Proposer depuis le marché ») ;
+ *   - Marchés : réception définitive calculée et dite, manque écrit, marché avec caution non supprimable.
  * ========================================================================= */
 const { test, expect } = require('@playwright/test');
 
-let appels, suppressions;
+let appels, suppressions, annulees, dialogues;
 test.beforeEach(async ({ page }) => {
-  appels = []; suppressions = [];
+  appels = []; suppressions = []; dialogues = 0;
+  annulees = [{ archiveId: 'ann_1', marcheId: 'm1', caution: 'REF-0', type: 'retenue_garantie', banque: 'FINEA', montant: 50000, motif: 'saisie en double', annulee_par: 'gestionnaire', annulee_le: '2026-12-21T21:04:00Z' }];
+  page.on('dialog', (d) => { dialogues++; d.accept(); });
   await page.route('**/cdnjs.cloudflare.com/**', (r) => r.fulfill({ status: 200, contentType: 'application/javascript', body: '' }));
   await page.route('**/api/**', (r) => {
     const url = r.request().url(), method = r.request().method();
     if (method === 'DELETE') { suppressions.push(url); return r.fulfill({ status: 409, contentType: 'application/json', body: '{"error":"refus"}' }); }
-    if (url.includes('/api/caution-annulation')) { appels.push(JSON.parse(r.request().postData() || '{}')); return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, caution: 'REF-1' }) }); }
+    if (url.includes('/api/caution-annulation')) {
+      const b = JSON.parse(r.request().postData() || '{}'); appels.push(b);
+      if (b.action === 'lister') return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, annulees }) });
+      if (b.action === 'retablir') { annulees = []; return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, caution: 'REF-0' }) }); }
+      return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, caution: 'REF-1' }) });
+    }
     if (url.includes('/api/data/')) return r.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
     return r.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
   });
@@ -32,17 +39,42 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
-test('caution : « Annuler » exige un motif, appelle l\'annulation tracée, jamais de suppression ; échéance « depuis le marché »', async ({ page }) => {
+test('caution : fenêtre de motif dans la page, annulation tracée, jamais de suppression ; bloc « Cautions annulées » et rétablissement', async ({ page }) => {
   await expect(page.locator('[data-action="proposer-echeance"]')).toHaveText('Proposer depuis le marché');
-  await expect(page.locator('[data-action="annuler-caution"]')).toHaveText('Annuler');
-  page.once('dialog', (d) => d.accept('   '));
-  await page.click('[data-action="annuler-caution"]');
-  expect(appels.length).toBe(0);
-  page.once('dialog', (d) => { expect(d.message()).toContain('Motif'); d.accept('saisie en double'); });
-  await page.click('[data-action="annuler-caution"]');
-  await expect.poll(() => appels.length).toBe(1);
-  expect(appels[0]).toEqual({ action: 'annuler', cautionId: 'c1', marcheId: 'm1', motif: 'saisie en double' });
+  // Bloc replié : une annulée, avec motif, qui, quand.
+  const bloc = page.locator('#cautions-annulees');
+  await expect(bloc).toHaveAttribute('data-nb', '1');
+  await bloc.locator('summary').click();
+  await expect(bloc.locator('[data-caution-annulee]')).toContainText('REF-0');
+  await expect(bloc.locator('[data-caution-annulee]')).toContainText('Motif : saisie en double');
+  await expect(bloc.locator('[data-caution-annulee]')).toContainText('21/12/2026');
+  await expect(bloc.locator('[data-caution-annulee]')).toContainText('marché MRC-1');
+  // Annuler : fenêtre de la page, motif obligatoire.
+  await page.locator('.cauv2 table [data-action="annuler-caution"]').click();
+  const fen = page.locator('[data-vue="annuler-caution"]');
+  await expect(fen).toContainText('Annuler la caution REF-1');
+  await expect(fen).toContainText('marché MRC-1');
+  await fen.locator('[data-action="confirmer-annulation"]').click();
+  await expect(page.locator('#ann_err')).toContainText('Motif obligatoire');
+  expect(appels.filter((a) => a.action === 'annuler').length).toBe(0);
+  await fen.locator('[data-action="ne-pas-annuler"]').click();
+  await expect(fen).toHaveCount(0);
+  await page.locator('.cauv2 table [data-action="annuler-caution"]').click();
+  await page.fill('#ann_motif', 'saisie en double');
+  await page.locator('[data-action="confirmer-annulation"]').click();
+  await expect.poll(() => appels.filter((a) => a.action === 'annuler').length).toBe(1);
+  expect(appels.filter((a) => a.action === 'annuler')[0]).toEqual({ action: 'annuler', cautionId: 'c1', marcheId: 'm1', motif: 'saisie en double' });
+  await expect(page.locator('[data-vue="annuler-caution"]')).toHaveCount(0);
   expect(suppressions.length).toBe(0);
+  expect(dialogues).toBe(0); // aucune invite du navigateur
+  // Rétablir.
+  await page.evaluate(() => { document.getElementById('cautions-annulees').open = true; });
+  await page.locator('[data-action="retablir-caution"]').click();
+  await expect.poll(() => appels.filter((a) => a.action === 'retablir').length).toBe(1);
+  expect(appels.filter((a) => a.action === 'retablir')[0]).toEqual({ action: 'retablir', archiveId: 'ann_1', marcheId: 'm1' });
+  await expect(page.locator('#cautions-annulees')).toHaveAttribute('data-nb', '0');
+  await page.evaluate(() => { document.getElementById('cautions-annulees').open = true; });
+  await expect(page.locator('#cautions-annulees [data-vide]')).toHaveText('0 caution annulée.');
 });
 
 test('marchés : réception définitive calculée et dite, manque écrit, marché avec caution non supprimable', async ({ page }) => {
@@ -51,6 +83,7 @@ test('marchés : réception définitive calculée et dite, manque écrit, march�
   await expect(page.locator('tr', { has: page.locator('[data-rd="calculee"]') })).toContainText('31/01/2027');
   await expect(page.locator('[data-rd="absente"]')).toHaveText('réception provisoire du marché non saisie');
   let message = '';
+  page.removeAllListeners('dialog');
   page.once('dialog', (d) => { message = d.message(); d.accept(); });
   await page.evaluate(() => delMarche('m1'));
   expect(message).toContain('porte 1 caution');

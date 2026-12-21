@@ -53,7 +53,14 @@ test('contrat rattaché : section, création rattachée au marché, fiche contra
   expect(contrats[0].marche_id).toBe('m1'); expect(contrats[0].marche_ref).toBe('18/2026'); expect(contrats[0].client).toBe('MO'); expect(contrats[0].type_doc).toBe('contrat');
   expect(contrats[0].facturation.periodicite).toBe('trimestrielle'); expect(contrats[0].facturation.tva_pct).toBe(20); expect(contrats[0].duree_mois).toBe(12); expect(contrats[0].date_notification).toBe('2026-12-01');
   // Fiche contrat : dates dérivées (cautionnement daté par la notification + délai), ordre de service en cible contrat.
-  await expect(page.locator('[data-derivee="fin_periode"]')).toContainText('à confirmer');
+  await expect(page.locator('[data-vue="contrat"] h3')).toContainText('Contrat CM-18/2026');
+  await expect(page.locator('[data-jalon="notification"]')).toContainText('01/12/2026');
+  await expect(page.locator('[data-jalon="notification"]')).toContainText('saisie');
+  await expect(page.locator('[data-jalon="commencement"]')).toContainText('à confirmer');
+  await expect(page.locator('[data-jalon="fin_periode"]')).toContainText('à confirmer');
+  await expect(page.locator('[data-caution-def="sans-date"]')).toContainText('à renseigner');
+  await expect(page.locator('[data-vue="contrat"]')).toContainText('non renseigné dans MP');
+  await expect(page.locator('[data-vue="contrat"]')).toContainText("Lu par l'ERP pour la facturation");
   await page.setInputFiles('#os_file', { name: 'OS.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 os') });
   await page.click('[data-action="lire-os"]');
   await expect(page.locator('[data-os-refus="sans_os"]')).toBeVisible();
