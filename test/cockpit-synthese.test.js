@@ -51,7 +51,23 @@ var etudes = [
   { type: 'complete', ref: 'AO-80/2026', date_limite: '2026-12-10', heure_limite: '10:00', lignes: [{ etat: 'a_valider' }, { etat: 'a_signer' }] }, /* échue : hors décisions */
   { type: 'pre', ref: 'AO-79/2026', date_limite: '2027-01-05', lignes: null }
 ];
-var src = { veille: veille, aos: aos, cautions: cautions, marches: marches, coffre: { documents: coffreDocs, regles: {} }, etudes: etudes,
+/* Message 012 : marchés et contrats pour les deux blocs (NOW = 22/12/2026). m_3 : notification 20/12 + 5 j → à déposer le 25/12 (sous 7 j) ;
+   m_4 : notification 01/12 + 10 j → 11/12, en retard ; m_5 : sans notification confirmée → compté à part ; m_1 (fixture) : sans date non plus ;
+   m_6 : cautionnement déjà déposé (hors compte) ; contrat k1 : commencement 01/01/2026, 12 mois, préavis 5 j → dénonciation le 26/12 (sous 7 j) ;
+   contrat k2 : sans commencement confirmé → compté à part ; contrat k3 : terminé, hors compte. */
+marches = marches.concat([
+  { id: 'm_3', ref: 'M-2026-900', statut: 'en_cours', date_notification: '2026-12-20', delai_caution_definitive_jours: 5 },
+  { id: 'm_4', ref: 'M-2026-901', statut: 'en_cours', date_notification: '2026-12-01', delai_caution_definitive_jours: 10 },
+  { id: 'm_5', ref: 'M-2026-902', statut: 'en_cours', delai_caution_definitive_jours: 30 },
+  { id: 'm_6', ref: 'M-2026-903', statut: 'en_cours', date_notification: '2026-12-01', delai_caution_definitive_jours: 10 }
+]);
+cautions = cautions.concat([{ id: 'c_9', marche_id: 'm_6', type: 'bonne_execution', banque: 'ATTIJARIWAFA', num: 'C-2026-0900', montant: 45500, statut: 'active' }]);
+var contrats = [
+  { id: 'k1', marche_id: 'm_6', ref: 'CM-1', client: 'Office des Eaux', statut: 'en_cours', montant: 98000, date_commencement: '2026-01-01', duree_mois: 12, preavis_denonciation_jours: 5, date_notification: '2026-12-01', delai_caution_definitive_jours: 10 },
+  { id: 'k2', marche_id: 'm_3', ref: 'CM-2', client: 'Commune de Kénitra', statut: 'en_cours', duree_mois: 12, preavis_denonciation_jours: 60 },
+  { id: 'k3', marche_id: 'm_3', ref: 'CM-3', statut: 'termine', date_commencement: '2025-01-01', duree_mois: 12, preavis_denonciation_jours: 5 }
+];
+var src = { veille: veille, aos: aos, cautions: cautions, marches: marches, contrats: contrats, coffre: { documents: coffreDocs, regles: {} }, etudes: etudes,
   params: { rappels_ao_jours: [7, 3, 1], coffre_rappel_jours: 30 }, automatismes: { veille_ao: '2026-12-21T14:06:00Z', relance_hebdo: '2026-12-21T08:00:30Z' } };
 
 console.log('\n=== 1. Forme de la réponse, à la lettre ===');
@@ -59,7 +75,9 @@ var r = S.synthese(src, NOW);
 check('formeValide', S.formeValide(r));
 eq('clés racine', Object.keys(r), ['lu_le', 'decisions', 'echeances', 'automatismes', 'illisibles']);
 eq('clés decisions', Object.keys(r.decisions), ['aValider', 'aSigner', 'aVerifier', 'aObtenir', 'propositionsIA']);
-eq('clés echeances', Object.keys(r.echeances), ['aoVeille7', 'aoVeille30', 'aoSuivis7', 'rappelsEtude', 'cautions', 'coffre']);
+eq('clés echeances', Object.keys(r.echeances), ['aoVeille7', 'aoVeille30', 'aoSuivis7', 'rappelsEtude', 'cautions', 'coffre', 'cautionnementsDefinitifs', 'denonciations']);
+eq('clés cautionnementsDefinitifs', Object.keys(r.echeances.cautionnementsDefinitifs), ['aDeposerSous7j', 'enRetard', 'prochaineLe', 'sansDateConfirmee']);
+eq('clés denonciations', Object.keys(r.echeances.denonciations), ['sous7j', 'prochaineLe', 'sansDateConfirmee']);
 eq('clés cautions', Object.keys(r.echeances.cautions), ['mainleveeBanque', 'mainleveeClient', 'libereesSansAccuse', 'echeanceRenseignee']);
 eq('clés coffre', Object.keys(r.echeances.coffre), ['actives', 'expirees', 'expirant30', 'aRenseigner']);
 eq('clés automatismes', Object.keys(r.automatismes), ['dernierPlanifie', 'enRetard', 'detail']);
@@ -86,7 +104,7 @@ check('aucun identifiant technique (c_, m_, ao_, v_, k_)', !/"(c|m|ao|v|k)_\d+"/
   eq('feuilles : nombres, booléens, null, chaînes (dates ISO, noms techniques, raisons)', Object.keys(types).sort(), ['boolean', 'null', 'number', 'string']);
   var chaines = [];
   (function parcourir2(o, chemin) { if (o && typeof o === 'object') Object.keys(o).forEach(function (k) { parcourir2(o[k], chemin + '.' + k); }); else if (typeof o === 'string') chaines.push(chemin); })(r, 'r');
-  check('les seules chaînes sont lu_le, dernierPlanifie, dernierReussi, nom, source, raison', chaines.every(function (c) { return /\.(lu_le|dernierPlanifie|dernierReussi|nom|source|raison)$/.test(c); }), chaines.join(' '));
+  check('les seules chaînes sont lu_le, dernierPlanifie, dernierReussi, nom, source, raison, prochaineLe', chaines.every(function (c) { return /\.(lu_le|dernierPlanifie|dernierReussi|nom|source|raison|prochaineLe)$/.test(c); }), chaines.join(' '));
 })();
 
 console.log('\n=== 4. Source illisible : dite, jamais comptée zéro ===');
@@ -98,6 +116,19 @@ eq('raisons nommées', r2.illisibles.map(function (x) { return x.source + ' | ' 
 check('les autres compteurs restent calculés', r2.echeances.aoVeille30 === 2 && r2.decisions.aValider === 2);
 var r3 = S.synthese({}, NOW);
 check('aucune source : tout à null, cinq sources illisibles nommées', r3.decisions.aValider === null && r3.echeances.aoVeille7 === null && r3.illisibles.length === 5 && S.formeValide(r3));
+
+console.log('\n=== 4 bis. Cautionnements définitifs et dénonciations (message 012) : dates confirmées seulement, le reste compté à part ===');
+/* Cautionnement : m_3 sous 7 j (25/12) ; m_4 en retard ; m_1 et m_5 sans date ; m_6 déposé ; k1 → marché m_6 déposé ; k2 → marché m_3, sans notification
+   sur le contrat → à part. Dénonciation : k1 fin de période 31/12/2026 − 5 j = 26/12 (sous 7 j) ; k2 sans commencement → à part ; marchés sans durée : non concernés. */
+eq('cautionnementsDefinitifs', r.echeances.cautionnementsDefinitifs, { aDeposerSous7j: 1, enRetard: 1, prochaineLe: '2026-12-25', sansDateConfirmee: 3 });
+eq('denonciations', r.echeances.denonciations, { sous7j: 1, prochaineLe: '2026-12-26', sansDateConfirmee: 1 });
+var rSansContrats = S.synthese(Object.assign({}, src, { contrats: { erreur: 'code 503 : boom' } }), NOW);
+check('contrats illisibles : les deux blocs disent { illisible: raison }, forme valide', /contrats illisibles : code 503/.test(rSansContrats.echeances.cautionnementsDefinitifs.illisible) && /contrats illisibles/.test(rSansContrats.echeances.denonciations.illisible) && S.formeValide(rSansContrats), JSON.stringify(rSansContrats.echeances.denonciations));
+var rSansCautions = S.synthese(Object.assign({}, src, { cautions: { erreur: 'code 404 : x' } }), NOW);
+check('cautions illisibles : cautionnements illisible (déposé ou non inconnu), dénonciations calculées', /cautions illisibles/.test(rSansCautions.echeances.cautionnementsDefinitifs.illisible) && rSansCautions.echeances.denonciations.sous7j === 1 && S.formeValide(rSansCautions));
+var rVide = S.synthese(Object.assign({}, src, { marches: [], contrats: [], cautions: [] }), NOW);
+eq('rien à compter : zéros et null, pas illisible', [rVide.echeances.cautionnementsDefinitifs, rVide.echeances.denonciations], [{ aDeposerSous7j: 0, enRetard: 0, prochaineLe: null, sansDateConfirmee: 0 }, { sous7j: 0, prochaineLe: null, sansDateConfirmee: 0 }]);
+check('forme refusée si un bloc porte une clé en trop', !S.formeValide(JSON.parse(JSON.stringify(r).replace('"sous7j"', '"autre":1,"sous7j"'))));
 
 console.log('\n=== 5. Automatismes : le retard se juge au créneau prévu ===');
 eq('dernier créneau veille (mardi 10:00 → mardi 08:00)', new Date(S.dernierCreneau(S.HORAIRES.veille_ao, NOW)).toISOString(), '2026-12-22T08:00:00.000Z');
@@ -134,7 +165,7 @@ var etudesPretesDocs = [{ id: 'e_1', veilleId: 'v_1', version: 2, type: 'complet
 var base = { mp_veille_ao: veille, mp_aos: aos, mp_cautions: cautions, mp_marches: marches, mp_coffre_docs: coffreDocs,
   mp_config: [{ id: 'etude_params', coffre_validite: {}, rappels_ao_jours: [7, 3, 1], coffre_rappel_jours: 30 }],
   rh_jobs_battements: [{ id: 'battement_mp-relance-hebdo', job: 'mp-relance-hebdo', dernierSucces: '2026-12-21T08:00:30Z' }],
-  mp_etudes_ao: etudesPretesDocs };
+  mp_etudes_ao: etudesPretesDocs, mp_contrats: contrats };
 /* etudesPretes lit la base comme la vraie (api/etude/routes.js) : une base vide la rend illisible, elle n'invente pas une liste vide. */
 var deps = { etudesPretes: function (db) { return db.container('mp_etudes_ao').items.query('SELECT').fetchAll().then(function (r) { return r.resources; }); }, PARAMS_DEFAUT: { rappels_ao_jours: [7, 3, 1], coffre_rappel_jours: 30 } };
 (async function () {

@@ -25,6 +25,7 @@ var MPCaution = require('../cautions-calc.js');
 var MPMainlevee = require('../pv-mainlevee.js');
 var MPEtude = require('../etude-calc.js');
 var MPEch = require('../echeances.js');
+var MPOS = require('../ordre-service.js');
 
 var JOUR_MS = 86400000;
 var TOLERANCE_MIN = 90; /* même tolérance que la garde des passages de la veille (veille-garde.yml) */
@@ -183,20 +184,55 @@ function synthese(src, nowMs) {
     cautions.echeanceRenseignee = src.cautions.filter(function (c) { return c && c.date_echeance; }).length;
   } else marquer('cautions', src.cautions);
 
+  var blocs = echeancesContrats(src, nowMs);
   return {
     lu_le: iso(nowMs),
     decisions: decisions,
-    echeances: { aoVeille7: aoVeille7, aoVeille30: aoVeille30, aoSuivis7: aoSuivis7, rappelsEtude: rappelsEtude, cautions: cautions, coffre: coffre },
+    echeances: { aoVeille7: aoVeille7, aoVeille30: aoVeille30, aoSuivis7: aoSuivis7, rappelsEtude: rappelsEtude, cautions: cautions, coffre: coffre,
+      cautionnementsDefinitifs: blocs.cautionnementsDefinitifs, denonciations: blocs.denonciations },
     automatismes: automatismes(src.automatismes, nowMs),
     illisibles: ill
   };
 }
 
+/* Deux blocs demandés par la session RH (boîte MP message 012, 21/12/2026) : dépôt du cautionnement définitif et dénonciation des
+ * contrats, sur les marchés et les contrats rattachés EN COURS. Règle unique : MPOS.datesDerivees (ordre-service.js). Seules les dates
+ * CONFIRMÉES comptent ; une fiche concernée sans date confirmée est comptée À PART (sansDateConfirmee), jamais rangée dans zéro.
+ * Bloc incalculable (source illisible) : { illisible: "<raison>" }. Nombres et dates techniques seulement. */
+function echeancesContrats(src, nowMs) {
+  function raison(nom, s) { return nom + ' illisibles : ' + (raisonDe(s) || 'source non fournie'); }
+  var okM = Array.isArray(src.marches), okC = Array.isArray(src.contrats), okCau = Array.isArray(src.cautions);
+  var pb = !okM ? raison('marchés', src.marches) : (!okC ? raison('contrats', src.contrats) : null);
+  if (pb) return { cautionnementsDefinitifs: { illisible: pb }, denonciations: { illisible: pb } };
+  function enCours(x) { return x && x.statut !== 'termine' && x.statut !== 'resilie'; }
+  var fiches = src.marches.filter(enCours).map(function (m) { return { f: m, contrat: false }; })
+    .concat(src.contrats.filter(enCours).map(function (c) { var o = {}; Object.keys(c).forEach(function (k) { o[k] = c[k]; }); o.id = c.marche_id; return { f: o, contrat: true }; }));
+  var cd = { aDeposerSous7j: 0, enRetard: 0, prochaineLe: null, sansDateConfirmee: 0 };
+  var dn = { sous7j: 0, prochaineLe: null, sansDateConfirmee: 0 };
+  fiches.forEach(function (x) {
+    var d = MPOS.datesDerivees(x.f, okCau ? src.cautions : [], 0, nowMs);
+    var lc = d.limite_caution_definitive;
+    if (!lc.deposee) {
+      if (!lc.date) cd.sansDateConfirmee++;
+      else if (lc.jours < 0) cd.enRetard++;
+      else { if (lc.jours <= 7) cd.aDeposerSous7j++; if (!cd.prochaineLe || lc.date < cd.prochaineLe) cd.prochaineLe = lc.date; }
+    }
+    var concerne = x.contrat || parseInt(x.f.duree_mois, 10) > 0 || x.f.reconduction_tacite === true;
+    if (!concerne) return;
+    var ld = d.limite_denonciation;
+    if (!ld.date) dn.sansDateConfirmee++;
+    else if (ld.jours >= 0) { if (ld.jours <= 7) dn.sous7j++; if (!dn.prochaineLe || ld.date < dn.prochaineLe) dn.prochaineLe = ld.date; }
+  });
+  return { cautionnementsDefinitifs: okCau ? cd : { illisible: raison('cautions', src.cautions) }, denonciations: dn };
+}
+
 /* Forme de la réponse : clés exactes à chaque niveau (gate et garde au service). */
 var FORME = {
+  cautionnementsDefinitifs: ['aDeposerSous7j', 'enRetard', 'prochaineLe', 'sansDateConfirmee'],
+  denonciations: ['sous7j', 'prochaineLe', 'sansDateConfirmee'],
   racine: ['lu_le', 'decisions', 'echeances', 'automatismes', 'illisibles'],
   decisions: ['aValider', 'aSigner', 'aVerifier', 'aObtenir', 'propositionsIA'],
-  echeances: ['aoVeille7', 'aoVeille30', 'aoSuivis7', 'rappelsEtude', 'cautions', 'coffre'],
+  echeances: ['aoVeille7', 'aoVeille30', 'aoSuivis7', 'rappelsEtude', 'cautions', 'coffre', 'cautionnementsDefinitifs', 'denonciations'],
   cautions: ['mainleveeBanque', 'mainleveeClient', 'libereesSansAccuse', 'echeanceRenseignee'],
   coffre: ['actives', 'expirees', 'expirant30', 'aRenseigner'],
   automatismes: ['dernierPlanifie', 'enRetard', 'detail'],
@@ -207,6 +243,8 @@ function formeValide(r) {
   if (!memesCles(r, FORME.racine) || !memesCles(r.decisions, FORME.decisions) || !memesCles(r.echeances, FORME.echeances)) return false;
   if (!memesCles(r.echeances.cautions, FORME.cautions) || !memesCles(r.echeances.coffre, FORME.coffre) || !memesCles(r.automatismes, FORME.automatismes)) return false;
   if (!Array.isArray(r.automatismes.detail) || !Array.isArray(r.illisibles)) return false;
+  function blocOk(b, cles) { return memesCles(b, cles) || (memesCles(b, ['illisible']) && typeof b.illisible === 'string' && b.illisible.length > 0); }
+  if (!blocOk(r.echeances.cautionnementsDefinitifs, FORME.cautionnementsDefinitifs) || !blocOk(r.echeances.denonciations, FORME.denonciations)) return false;
   for (var i = 0; i < r.automatismes.detail.length; i++) if (!memesCles(r.automatismes.detail[i], FORME.detail)) return false;
   return true;
 }

@@ -23,14 +23,17 @@ async function charger(db, deps, nowMs) {
   nowMs = typeof nowMs === 'number' ? nowMs : Date.now();
   const auj = new Date(nowMs).toISOString().slice(0, 10);
 
-  const [veille, aos, cautions, marches, coffreDocs, params, battement] = await Promise.all([
+  const CHAMPS_DATES = 'c.id, c.statut, c.termine_le, c.date_notification, c.delai_caution_definitive_jours, c.date_commencement, c.duree_mois, c.reconduction_tacite, c.preavis_denonciation_jours';
+  const [veille, aos, cautions, marches, coffreDocs, params, battement, contrats] = await Promise.all([
     lire(() => requete(db, C_VEILLE, 'SELECT c.id, c.ao_id_lie, c.date_limite, c.heure_limite, c.date_derniere_mise_a_jour FROM c')),
     lire(() => requete(db, C_AOS, 'SELECT c.id, c.veille_id, c.statut, c.date_limite, c.heure_limite, c.caution_prov FROM c')),
     lire(() => requete(db, C_CAUTIONS, 'SELECT * FROM c')),
-    lire(() => requete(db, C_MARCHES, 'SELECT c.id, c.statut, c.termine_le FROM c')),
+    lire(() => requete(db, C_MARCHES, 'SELECT ' + CHAMPS_DATES + ' FROM c')),
     lire(() => requete(db, C_COFFRE, 'SELECT * FROM c')),
     lire(async () => { const r = (await db.container(C_CONFIG).item('etude_params', 'etude_params').read()).resource; return Object.assign({}, deps.PARAMS_DEFAUT || {}, r || {}); }),
-    lire(async () => { const r = (await db.container(C_BATTEMENTS_RH).item('battement_' + JOB_RELANCE, JOB_RELANCE).read()).resource; return r ? (r.dernierSucces || null) : null; })
+    lire(async () => { const r = (await db.container(C_BATTEMENTS_RH).item('battement_' + JOB_RELANCE, JOB_RELANCE).read()).resource; return r ? (r.dernierSucces || null) : null; }),
+    /* Contrats rattachés (mp_contrats) : mêmes champs de dates que les marchés, plus le marché d'origine (cautions lues sur lui). */
+    lire(() => requete(db, 'mp_contrats', 'SELECT ' + CHAMPS_DATES + ', c.marche_id FROM c'))
   ]);
 
   const regles = illisible(params) ? {} : (params.coffre_validite || {});
@@ -59,7 +62,7 @@ async function charger(db, deps, nowMs) {
   else { let max = null; veille.forEach((v) => { if (v.date_derniere_mise_a_jour && (!max || v.date_derniere_mise_a_jour > max)) max = v.date_derniere_mise_a_jour; }); veilleAo = max; }
 
   return {
-    veille, aos, cautions, marches, coffre, etudes,
+    veille, aos, cautions, marches, contrats, coffre, etudes,
     params: illisible(params) ? {} : { rappels_ao_jours: params.rappels_ao_jours, coffre_rappel_jours: params.coffre_rappel_jours },
     automatismes: { veille_ao: veilleAo, relance_hebdo: battement }
   };

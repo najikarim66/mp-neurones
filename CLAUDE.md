@@ -59,6 +59,9 @@
   `api/cockpit/route.js` (`traiter(req, deps)`). Décisions comptées sur les études COMPLÈTES dont le dépôt n'est pas passé. Automatismes : `veille_ao` (lun–ven
   08:00 et 14:00 UTC, dernier réussi = max de `date_derniere_mise_a_jour` dans `mp_veille_ao`) et `relance_hebdo` (lundi 08:00 UTC) ; « en retard » = dernier
   réussi antérieur au DERNIER CRÉNEAU PRÉVU échu, tolérance 90 min — jamais l'ancienneté brute ; `enRetard` racine = nombre d'automatismes en retard.
+  Message 012 (21/12/2026, forme demandée par la RH) : deux blocs sous `echeances` — `cautionnementsDefinitifs { aDeposerSous7j, enRetard, prochaineLe, sansDateConfirmee }`
+  et `denonciations { sous7j, prochaineLe, sansDateConfirmee }` — sur les marchés et contrats rattachés EN COURS, par `MPOS.datesDerivees` ; dates CONFIRMÉES
+  seulement, une fiche concernée sans date confirmée est comptée à part (jamais dans zéro) ; bloc incalculable : `{ illisible: "<raison>" }`.
 - Échéance des cautions (DG par délégation, 21/12/2026) : `echeance-caution` — l'échéance d'une caution est une PROPOSITION à confirmer, jamais acquise :
   module pur `public/echeance-caution.js` (MPEchCaution, copie `api/echeance-caution.js` tenue par `module-copy`) : la source est le MARCHÉ (décision 011 du
   21/12, après la mesure : 0 échéance lisible sur 57 actes ; l'acte n'est plus lu par la route) — `proposer(caution, marche)` pour les retenues de garantie
