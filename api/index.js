@@ -22,7 +22,8 @@ const ALLOWED = new Set([
   "mp_marches", "mp_aos", "mp_cautions", "mp_paiements",
   "mp_bordereau", "mp_avancements", "mp_indices", "mp_banques",
   "mp_avenants",
-  "mp_veille_ao"
+  "mp_veille_ao",
+  "mp_contrats"
 ]);
 
 // Partition key field par container
@@ -36,7 +37,8 @@ const PK_PATH = {
   "mp_indices":     "type",
   "mp_banques":     "id",
   "mp_avenants":    "marcheId",
-  "mp_veille_ao":   "source"
+  "mp_veille_ao":   "source",
+  "mp_contrats":    "id"
 };
 
 // Routes de l'étude d'AO (dossier api/etude/).
@@ -958,8 +960,10 @@ module.exports = async function (context, req) {
       // Ordre de service (lot 005, 21/12/2026) : plusieurs pièces par marché, blob LU dans marche.os_pieces (jamais un chemin fourni).
       if (type === "ordre_service") {
         const pieceId = String((req.query && req.query.pieceId) || "").trim();
-        if (!marcheId || !pieceId) { context.res = { status: 400, body: { error: "marcheId et pieceId requis" } }; return; }
-        let mOs = null; try { mOs = (await getDb().container("mp_marches").item(marcheId, marcheId).read()).resource || null; } catch (e) { mOs = null; }
+        const contratId = String((req.query && req.query.contratId) || "").trim();
+        const idOs = contratId || marcheId;
+        if (!idOs || !pieceId) { context.res = { status: 400, body: { error: "marcheId (ou contratId) et pieceId requis" } }; return; }
+        let mOs = null; try { mOs = (await getDb().container(contratId ? "mp_contrats" : "mp_marches").item(idOs, idOs).read()).resource || null; } catch (e) { mOs = null; }
         const pOs = ((mOs && mOs.os_pieces) || []).filter((p) => p.id === pieceId)[0];
         if (!pOs || !pOs.piece || !pOs.piece.blob) { context.res = { status: 404, body: { error: "Pièce introuvable" } }; return; }
         const connOs = process.env.STORAGE_CONNECTION_STRING;

@@ -1,0 +1,31 @@
+name: Gate contrats
+
+# Garde-fou : contrats rattaches a un marche (boite MP message 008, 21/12/2026) — un contrat = une fiche mp_contrats rattachee a son
+# marche d'origine, lisible par l'ERP par la voie existante. Ce job EXECUTE la validation, la creation et la mise a jour de la fiche
+# (rien devine, pieces de l'ordre de service preservees) et verifie que l'API autorise le conteneur.
+
+on:
+  push:
+    paths:
+      - 'public/ordre-service.js'
+      - 'api/ordre-service.js'
+      - 'api/index.js'
+      - 'test/contrats.test.js'
+      - '.github/workflows/contrats-gate.yml'
+  pull_request:
+    paths:
+      - 'public/ordre-service.js'
+      - 'api/ordre-service.js'
+      - 'api/index.js'
+      - 'test/contrats.test.js'
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Gate contrats (node, sans dependances)
+        run: node test/contrats.test.js

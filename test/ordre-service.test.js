@@ -128,6 +128,19 @@ var PDF_B64 = Buffer.from('%PDF-1.4 fictif').toString('base64');
   eq('type de fichier refusé → 400', r7.status, 400);
   check('réponses sans identifiant technique de marché', JSON.stringify([r1.body, r2.body, r3.body, r4.body]).indexOf('"m_7"') < 0 && JSON.stringify([r1.body, r4.body]).indexOf('m_8') < 0);
 
+  console.log('\n=== 6. Cible « contrat » (message 008) : l\'OS se dépose sur la fiche contrat (mp_contrats), cautions du marché d\'origine ===');
+  var contrat = { id: 'ctr_1', type_doc: 'contrat', marche_id: 'm_7', marche_ref: '18/2026', ref: '18/2026', objet: 'Maintenance', statut: 'en_cours', duree_mois: 12, reconduction_tacite: true, preavis_denonciation_jours: 60, delai_caution_definitive_jours: 30, os_pieces: [], ordres_service: [] };
+  var dbC = fauxDb([marche]); dbC.store.ctr_1 = JSON.parse(JSON.stringify(contrat));
+  var depsC = fauxDeps(dbC, pagesDeux);
+  var rc1 = await R.traiter({ method: 'POST', body: { action: 'lire', cible: 'contrat', contratId: 'ctr_1', nom_original: 'OS.pdf', content_type: 'application/pdf', data_base64: PDF_B64 } }, depsC);
+  check('contrat : lecture → proposition, fichier classé sous contrats/<id>/ordres-service, fiche contrat écrite', rc1.status === 200 && rc1.body.ok === true && /^contrats\/ctr_1\/ordres-service\//.test(depsC.blobs[0].nom) && dbC.store.ctr_1.os_pieces.length === 1 && dbC.store.m_7.os_pieces === undefined, JSON.stringify(depsC.blobs));
+  var rc2 = await R.traiter({ method: 'POST', body: { action: 'confirmer', cible: 'contrat', contratId: 'ctr_1', pieceId: rc1.body.piece.id, saisie: { type_os: 'commencement', numero: '01', date: '2026-12-10', date_commencement: '2026-12-15', date_notification: '2026-12-01' } } }, depsC);
+  check('contrat : confirmation → dates posées sur le contrat, fin de période et dénonciation dérivées, cautionnement définitif daté', rc2.status === 200 && dbC.store.ctr_1.date_commencement === '2026-12-15' && dbC.store.ctr_1.date_notification === '2026-12-01' && rc2.body.dates.fin_periode.date === '2027-12-14' && rc2.body.dates.limite_denonciation.date === '2027-10-15' && rc2.body.dates.limite_caution_definitive.date === '2026-12-31', JSON.stringify(rc2.body).slice(0, 300));
+  var rc3 = await R.traiter({ method: 'POST', body: { action: 'lire', cible: 'contrat', contratId: 'inconnu', content_type: 'application/pdf', data_base64: PDF_B64 } }, depsC);
+  check('contrat inconnu → 404 nommé', rc3.status === 404 && /Contrat/.test(rc3.body.error));
+  var rc4 = await R.traiter({ method: 'POST', body: { action: 'lire', cible: 'autre', marcheId: 'm_7', content_type: 'application/pdf', data_base64: PDF_B64 } }, depsC);
+  eq('cible inconnue → 400', rc4.status, 400);
+
   console.log('\n---------------------------------------------------------------');
   if (fails.length) { console.log('ROUGE : ' + fails.length + ' / ' + count + ' échecs -> ' + fails.join(' | ')); process.exit(1); }
   console.log('VERT : ' + count + ' / ' + count + ' assertions OK'); process.exit(0);

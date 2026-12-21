@@ -176,7 +176,70 @@
 
   function libelleConfiance(c) { return c === 'lu' ? 'lecture sûre' : (c === 'douteux' ? 'lecture douteuse' : 'non lu'); }
 
+  /* ---------- Contrat rattaché à un marché (boîte MP message 008, 21/12/2026) ----------
+   * Un contrat (maintenance, prestations récurrentes) = UNE fiche rattachée à son marché d'origine, conteneur mp_contrats, lisible par
+   * l'ERP par la voie existante (lecture directe de la base). Les champs de dates portent les mêmes noms que la fiche marché : l'ordre de
+   * service de commencement s'y dépose et datesDerivees s'y applique telle quelle. Ce que MP ne tient pas reste null (jamais deviné). */
+  var PERIODICITES = ['mensuelle', 'bimestrielle', 'trimestrielle', 'semestrielle', 'annuelle', 'a_la_prestation'];
+  var LIBELLES_PERIODICITE = { mensuelle: 'mensuelle', bimestrielle: 'bimestrielle', trimestrielle: 'trimestrielle', semestrielle: 'semestrielle', annuelle: 'annuelle', a_la_prestation: 'à la prestation' };
+  var TYPES_CONTRAT = ['maintenance', 'prestations', 'autre'];
+  var LIBELLES_CONTRAT = { maintenance: 'Contrat de maintenance', prestations: 'Contrat de prestations récurrentes', autre: 'Contrat (autre)' };
+  function entierOuNull(v, min, max) { if (v === null || v === undefined || v === '') return null; var n = parseInt(v, 10); return (isNaN(n) || n < min || (max != null && n > max)) ? undefined : n; }
+  function nombreOuNull(v, min) { if (v === null || v === undefined || v === '') return null; var n = +v; return (isNaN(n) || n < min) ? undefined : n; }
+  /* Valide la saisie d'un contrat : { ok, valeurs } ou { erreur }. */
+  function validerContrat(s) {
+    s = s || {};
+    var ref = texte(s.ref), objet = texte(s.objet);
+    if (!texte(s.marche_id)) return { erreur: 'marché d\'origine requis' };
+    if (!ref) return { erreur: 'référence du contrat requise' };
+    if (!objet) return { erreur: 'objet du contrat requis' };
+    var type = TYPES_CONTRAT.indexOf(s.type) >= 0 ? s.type : 'maintenance';
+    var periodicite = s.periodicite ? (PERIODICITES.indexOf(s.periodicite) >= 0 ? s.periodicite : undefined) : null;
+    if (periodicite === undefined) return { erreur: 'périodicité de facturation inconnue' };
+    var duree = entierOuNull(s.duree_mois, 1, 240), preavis = entierOuNull(s.preavis_denonciation_jours, 0, 365), delaiCaut = entierOuNull(s.delai_caution_definitive_jours, 0, 365);
+    if (duree === undefined) return { erreur: 'durée de la période (mois) illisible' };
+    if (preavis === undefined) return { erreur: 'préavis de dénonciation (jours) illisible' };
+    if (delaiCaut === undefined) return { erreur: 'délai de dépôt du cautionnement (jours) illisible' };
+    var montant = nombreOuNull(s.montant, 0), tva = nombreOuNull(s.tva_pct, 0);
+    if (montant === undefined) return { erreur: 'montant illisible' };
+    if (tva === undefined || tva > 100) return { erreur: 'taux de TVA illisible' };
+    var dn = s.date_notification ? dateISO(s.date_notification) : null, dc = s.date_commencement ? dateISO(s.date_commencement) : null;
+    if (s.date_notification && !dn) return { erreur: 'date de notification illisible (AAAA-MM-JJ attendu)' };
+    if (s.date_commencement && !dc) return { erreur: 'date de commencement illisible (AAAA-MM-JJ attendu)' };
+    return { ok: true, valeurs: { marche_id: String(s.marche_id), ref: ref, objet: objet, type: type, periodicite: periodicite, duree_mois: duree, reconduction_tacite: s.reconduction_tacite === true || s.reconduction_tacite === 'oui',
+      preavis_denonciation_jours: preavis, delai_caution_definitive_jours: delaiCaut, montant: montant, tva_pct: tva, mentions_facture: texte(s.mentions_facture), pieces_a_joindre: texte(s.pieces_a_joindre),
+      date_notification: dn, date_commencement: dc, statut: ['en_cours', 'termine', 'resilie', 'suspendu'].indexOf(s.statut) >= 0 ? s.statut : 'en_cours' } };
+  }
+  /* Nouvelle fiche contrat (id fourni par l'appelant). Le client et la référence du marché sont recopiés du marché d'origine pour la lecture ERP. */
+  function nouveauContrat(marche, valeurs, id, par, le) {
+    var v = valeurs || {};
+    return {
+      id: String(id), type_doc: 'contrat', type: v.type || 'maintenance', marche_id: String(v.marche_id), marche_ref: texte(marche && marche.ref), client: texte(marche && marche.maitre_ouvrage),
+      ref: v.ref, objet: v.objet, statut: v.statut || 'en_cours',
+      montant: v.montant, montant_nature: v.montant == null ? null : 'HT',
+      date_notification: v.date_notification, date_notification_source: v.date_notification ? 'saisie' : null,
+      date_commencement: v.date_commencement, date_commencement_source: v.date_commencement ? 'saisie' : null,
+      duree_mois: v.duree_mois, reconduction_tacite: v.reconduction_tacite === true, preavis_denonciation_jours: v.preavis_denonciation_jours, delai_caution_definitive_jours: v.delai_caution_definitive_jours,
+      facturation: { periodicite: v.periodicite, tva_pct: v.tva_pct, mentions_facture: v.mentions_facture, pieces_a_joindre: v.pieces_a_joindre },
+      bordereau: null, os_pieces: [], ordres_service: [],
+      cree_le: le || null, cree_par: par || null
+    };
+  }
+  /* Met à jour une fiche existante avec des valeurs validées ; les champs posés par l'ordre de service (os_pieces, origines) sont préservés. */
+  function majContrat(contrat, valeurs) {
+    var c = JSON.parse(JSON.stringify(contrat || {})), v = valeurs || {};
+    ['ref', 'objet', 'type', 'statut', 'montant', 'duree_mois', 'reconduction_tacite', 'preavis_denonciation_jours', 'delai_caution_definitive_jours'].forEach(function (k) { c[k] = v[k]; });
+    c.montant_nature = v.montant == null ? null : 'HT';
+    c.facturation = { periodicite: v.periodicite, tva_pct: v.tva_pct, mentions_facture: v.mentions_facture, pieces_a_joindre: v.pieces_a_joindre };
+    if ((v.date_notification || null) !== (c.date_notification || null)) { c.date_notification = v.date_notification; c.date_notification_source = v.date_notification ? 'saisie' : null; }
+    if ((v.date_commencement || null) !== (c.date_commencement || null)) { c.date_commencement = v.date_commencement; c.date_commencement_source = v.date_commencement ? 'saisie' : null; }
+    return c;
+  }
+  function contratsDe(contrats, marcheId) { return (contrats || []).filter(function (c) { return String(c.marche_id) === String(marcheId); }); }
+
   return {
+    PERIODICITES: PERIODICITES, LIBELLES_PERIODICITE: LIBELLES_PERIODICITE, TYPES_CONTRAT: TYPES_CONTRAT, LIBELLES_CONTRAT: LIBELLES_CONTRAT,
+    validerContrat: validerContrat, nouveauContrat: nouveauContrat, majContrat: majContrat, contratsDe: contratsDe,
     TYPES_OS: TYPES_OS, LIBELLES_OS: LIBELLES_OS, TYPES_DOC: TYPES_DOC, LIBELLES_DOC: LIBELLES_DOC, CHAMPS_OS_MARCHE: CHAMPS_OS_MARCHE,
     dateISO: dateISO, normaliserRef: normaliserRef, refsCorrespondent: refsCorrespondent, assemblerDocuments: assemblerDocuments,
     proposer: proposer, dateFin: dateFin, confirmer: confirmer, datesDerivees: datesDerivees, echeancesCautionDefinitive: echeancesCautionDefinitive,

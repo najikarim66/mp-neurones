@@ -8,7 +8,7 @@
   `mp_config`, `mp_banques`, `mp_releves_banque`, `mp_paiements`, `mp_avenants`, `mp_avancements`, `mp_bordereau`, `mp_indices`,
   `mp_etudes_ao`, `mp_coffre_docs`, `mp_ocr_cache`, `mp_ocr_comparaisons`, `mp_mail_to`. Inventaire par `grep -rhoE "\bmp_[a-z_]+\b" api`.
 
-## Gates (39 fichiers dans `test/`, node pur, sans réseau ni base — `node test/<fichier>`)
+## Gates (40 fichiers dans `test/`, node pur, sans réseau ni base — `node test/<fichier>`)
 - Calculs métier (exécutent la logique pure, doctrine §3) : `echeances`, `cautions`, `avenant-date`, `rappr-lot`, `rapprochement-20-marches`,
   `releves-banque`, `piece-justif`, `pv-mainlevee`, `mainlevee-banque` (cycle DG 20/11, lettre PDF : `cd api && npm ci` d'abord), `dce-statut`, `acte-invariant-patch`, `apparier-acte`, `ocr-acte`, `ocr-mesure`.
 - Étude d'AO : `etude-sources`, `etude-ecarts`, `etude-coffre`, `etude-coffre-hors-api`, `etude-coffre-ia` (demande d'Imane 03/12 : coffre des documents de la
@@ -94,7 +94,20 @@
   (pur, `FORME_RESUME`, `FORME_FICHE`, `formeListeValide`, `formeFicheValide`) et `api/erp/route.js` (`traiter(req, deps)`). Garde ACTUELLE : en-tête
   `x-mp-relance-secret` (même clé que relance-hebdo et cockpit, sans fail-open, 401 sans corps), route anonyme au niveau SWA ; la garde DÉFINITIVE est une
   décision du directeur (options dans CC-boite\MP\006-reponse.md) : ne pas la changer sans décision écrite.
-- CI : 26 workflows « Gate … » (un par fichier, sur `pull_request` et `main`, filtrés par chemins) + le workflow Azure Static Web Apps, qui
+- Contrats rattachés à un marché (boîte MP message 008, 21/12/2026) : `contrats` — l'ERP lit MP par LECTURE DIRECTE de la base (compte Cosmos partagé
+  `btp-pointage-db`, base `btp-pointage`, conteneurs `mp_marches` et `mp_cautions`, règle ERP « lecture seule ») : la voie existante sert, on n'en crée pas
+  d'autre. Un contrat (maintenance, prestations récurrentes) = UNE fiche du conteneur **`mp_contrats`** (clé de partition `id`, autorisé dans `ALLOWED` pour la
+  route générique de données) rattachée à son marché d'origine : `marche_id`, `marche_ref` et `client` recopiés (lecture ERP sans jointure), `type_doc:'contrat'`,
+  `type` (maintenance | prestations | autre), `ref`, `objet`, `statut`, `montant` (+ `montant_nature` HT), dates aux MÊMES noms que la fiche marché
+  (`date_notification(+_source)`, `date_commencement(+_source, _confirme_par/le)`, `duree_mois`, `reconduction_tacite`, `preavis_denonciation_jours`,
+  `delai_caution_definitive_jours`), `facturation { periodicite, tva_pct, mentions_facture, pieces_a_joindre }` (null = non renseigné, jamais deviné),
+  `bordereau` (null tant que MP ne le détient pas), `os_pieces[]`, `ordres_service[]`. Règles pures dans `MPOS` : `validerContrat`, `nouveauContrat`,
+  `majContrat` (préserve les pièces et origines posées par l'OS), `contratsDe`. L'ordre de service se dépose sur le contrat : `POST /api/ordre-service`
+  avec `cible: 'contrat'` et `contratId` (blob `contrats/<id>/ordres-service/…`, cautions lues sur le marché d'origine) ; pièce servie par
+  `/api/piece?type=ordre_service&contratId&pieceId`. Écran : fiche marché → section « Contrats rattachés » (+ Contrat rattaché, Ouvrir) ; fiche contrat =
+  formulaire + section ordres de service (cible contrat) + « ← Retour au marché ». La route `/api/marches-erp` (messages 006/007) est une seconde voie
+  devenue inutile : retrait proposé au DG, ne pas l'étendre.
+- CI : 27 workflows « Gate … » (un par fichier, sur `pull_request` et `main`, filtrés par chemins) + le workflow Azure Static Web Apps, qui
   enchaîne AVANT le build : `node public/charte/outils/verifier-copie.cjs`, `node public/charte/outils/scan-hex.cjs --cliquet
   test/charte-cliquet-hex.json`, `node test/front-es5.test.js`, `node test/garde-version.test.js`. Sur l'événement **pull_request**, son job « Build and Deploy » échoue par
   intermittence à Oryx (« Could not detect the language from repo »), sur toutes les PR depuis le 09/11 : sans effet, seul le run de **main**
