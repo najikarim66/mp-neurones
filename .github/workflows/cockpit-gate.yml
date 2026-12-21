@@ -1,0 +1,36 @@
+name: Gate cockpit synthese
+
+# Garde-fou : GET /api/cockpit-synthese (DG 21/12/2026) sert au cockpit du directeur sur rh.neurones.ma,
+# par echange entre serveurs. Ce job EXECUTE la synthese sur une fixture piegee (noms, montants, numeros)
+# et echoue si la reponse n'a pas la forme convenue, si un nom ou un montant fuit, si une source illisible
+# est comptee zero, si la route repond sans la cle, ou si le retard d'un automatisme se juge mal.
+
+on:
+  push:
+    paths:
+      - 'api/cockpit/**'
+      - 'api/cautions-calc.js'
+      - 'public/cautions-calc.js'
+      - 'api/etude-calc.js'
+      - 'api/pv-mainlevee.js'
+      - 'test/cockpit-synthese.test.js'
+      - '.github/workflows/cockpit-gate.yml'
+  pull_request:
+    paths:
+      - 'api/cockpit/**'
+      - 'api/cautions-calc.js'
+      - 'public/cautions-calc.js'
+      - 'api/etude-calc.js'
+      - 'api/pv-mainlevee.js'
+      - 'test/cockpit-synthese.test.js'
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Gate cockpit synthese (node, sans dependances)
+        run: node test/cockpit-synthese.test.js

@@ -998,6 +998,23 @@ module.exports = async function (context, req) {
     }
   }
 
+  // Route cockpit-synthese : GET /api/cockpit-synthese (DG 21/12/2026, « echange entre serveurs »)
+  // Synthese « A traiter aujourd'hui » pour le cockpit du directeur sur rh.neurones.ma : nombres et dates
+  // techniques seulement, meme garde par en-tete que relance-hebdo (MP_RELANCE_HEBDO_SECRET, sans fail-open),
+  // refus 401 sans indice. Logique dans api/cockpit/ (gate test/cockpit-synthese.test.js). Lecture seule.
+  if (fn === "cockpitSynthese") {
+    try {
+      const interne = require("./etude/routes.js")._interne;
+      const r = await require("./cockpit/route.js").traiter(req, { db: getDb(), secretAttendu: process.env.MP_RELANCE_HEBDO_SECRET, etudesPretes: interne.etudesPretes, PARAMS_DEFAUT: interne.PARAMS_DEFAUT });
+      context.res = r.body === undefined ? { status: r.status } : { status: r.status, headers: r.headers, body: r.body };
+      return;
+    } catch (e) {
+      context.log.error("cockpitSynthese error:", e.message);
+      context.res = { status: 500, body: { erreur: "synthese indisponible" } };
+      return;
+    }
+  }
+
   // Route relance-hebdo : GET /api/relance-hebdo
   // Voie A du mail du lundi : la DECISION vit ici (logique unique, gatee), le job
   // timer (dans rh-neurones-api-fc, depot btp-pointage) ne fait qu'appeler puis

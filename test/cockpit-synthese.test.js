@@ -1,0 +1,177 @@
+/* =========================================================================
+ * Gate : GET /api/cockpit-synthese (DG 21/12/2026, cockpit du directeur sur rh.neurones.ma, « échange entre serveurs »).
+ * EXÉCUTE la synthèse (api/cockpit/synthese.js), le chargeur (api/cockpit/charger.js sur une fausse base) et la route
+ * (api/cockpit/route.js) sur une fixture PIÉGÉE : noms de banques, de clients et de personnes, montants, numéros de caution et de
+ * marché. Échoue si : la forme convenue n'est pas respectée à la lettre ; un nom, un montant ou un numéro fuit dans la réponse ;
+ * une source illisible est comptée zéro ; la route répond sans la clé ou avec un secret attendu vide ; le retard d'un
+ * automatisme se juge à l'ancienneté brute au lieu du créneau prévu. Node pur, sans réseau ni base : node test/cockpit-synthese.test.js
+ * ========================================================================= */
+'use strict';
+var S = require('../api/cockpit/synthese.js');
+var C = require('../api/cockpit/charger.js');
+var R = require('../api/cockpit/route.js');
+
+var fails = [], count = 0;
+function check(name, cond, detail) { count++; if (cond) console.log('  OK   ' + name); else { console.log('  FAIL ' + name + (detail ? '  -> ' + detail : '')); fails.push(name); } }
+function eq(name, a, b) { check(name, JSON.stringify(a) === JSON.stringify(b), JSON.stringify(a) + ' ≠ ' + JSON.stringify(b)); }
+
+/* Mardi 22/12/2026 10:00 UTC : créneau veille 08:00 échu depuis 2 h (tolérance 90 min dépassée) ; dernier lundi 21/12 08:00. */
+var NOW = Date.UTC(2026, 11, 22, 10, 0, 0);
+var PIEGES = ['BANQUE POPULAIRE', 'ATTIJARIWAFA', 'Commune de Kénitra', 'Office des Eaux', 'EL AMRANI', 'C-2024-0017', 'RG-2025-88', 'M-2026-041', 'AO-77/2026', '123456.78', '98000', '45500', 'Statuts SARL Neurones'];
+
+var cautions = [
+  { id: 'c_1', marche_id: 'm_1', type: 'definitive', banque: 'BANQUE POPULAIRE', num: 'C-2024-0017', montant: 123456.78, statut: 'piece_recue', piece_liberation: { type: 'mainlevee_client', date: '2026-12-01', scan: 'x.pdf' }, date_echeance: '2027-03-31' },
+  { id: 'c_2', marche_id: 'm_1', type: 'rg', banque: 'ATTIJARIWAFA', num: 'RG-2025-88', montant: 98000, statut: 'mainlevee_demandee', date_demande_mainlevee: '2026-11-10' },
+  { id: 'c_3', marche_id: 'm_2', type: 'definitive', banque: 'ATTIJARIWAFA', num: 'C-2023-0003', montant: 45500, statut: 'liberee', date_liberation_effective: '2026-10-02' },
+  { id: 'c_4', marche_id: 'm_2', type: 'definitive', banque: 'BANQUE POPULAIRE', num: 'C-2026-0101', montant: 10000, statut: 'active' }
+];
+var marches = [{ id: 'm_1', ref: 'M-2026-041', maitre_ouvrage: 'Commune de Kénitra', statut: 'en_cours' }, { id: 'm_2', ref: 'M-2025-007', maitre_ouvrage: 'Office des Eaux', statut: 'termine', termine_le: '2026-10-05' }];
+var aos = [
+  { id: 'ao_1', veille_id: 'v_1', ref: 'AO-77/2026', statut: 'en_cours', date_limite: '2026-12-26', heure_limite: '10:00', maitre_ouvrage: 'Commune de Kénitra', caution_prov: { num: 'P-1', banque: 'BANQUE POPULAIRE', montant: 20000, statut: 'active' } },
+  { id: 'ao_2', veille_id: 'v_2', ref: 'AO-78/2026', statut: 'en_cours', date_limite: '2027-01-30', heure_limite: '10:00' },
+  { id: 'ao_3', veille_id: 'v_9', ref: 'AO-01/2026', statut: 'perdu', date_limite: '2026-12-23', heure_limite: '10:00' }
+];
+var veille = [
+  { id: 'v_1', reference_ao: 'AO-77/2026', acheteur: 'Commune de Kénitra', date_limite: '26/12/2026', heure_limite: '10:00', date_derniere_mise_a_jour: '2026-12-21T14:06:00Z' },
+  { id: 'v_2', reference_ao: 'AO-78/2026', date_limite: '30/01/2027', heure_limite: '10:00', date_derniere_mise_a_jour: '2026-12-21T08:05:00Z' },
+  { id: 'v_3', reference_ao: 'AO-79/2026', date_limite: '05/01/2027', heure_limite: '10:00', date_derniere_mise_a_jour: '2026-12-18T14:05:00Z' },
+  { id: 'v_4', reference_ao: 'AO-80/2026', date_limite: '10/12/2026', heure_limite: '10:00', date_derniere_mise_a_jour: '2026-12-18T14:05:00Z' },
+  { id: 'v_5', reference_ao: 'AO-81/2026', date_limite: null, heure_limite: null, date_derniere_mise_a_jour: '2026-12-18T14:05:00Z' }
+];
+var coffreDocs = [
+  { id: 'k_1', type: 'attestation_fiscale', libelle: 'Attestation fiscale', versions: [{ v: 1, nom_fichier: 'fiscale.pdf', date_emission: '2026-09-01', date_validite: '2027-03-12', depose_le: '2026-09-02T10:00:00Z' }] },
+  { id: 'k_2', type: 'cnss', libelle: 'Attestation CNSS', versions: [{ v: 1, nom_fichier: 'cnss.pdf', date_emission: '2026-07-20', date_validite: '2026-10-20', depose_le: '2026-07-21T10:00:00Z' }] },
+  { id: 'k_3', type: 'registre_commerce', libelle: 'Registre de commerce', versions: [{ v: 1, nom_fichier: 'rc.pdf', date_validite: '2027-01-10', depose_le: '2026-07-21T10:00:00Z' }] },
+  { id: 'k_4', type: 'statuts', libelle: 'Statuts SARL Neurones', versions: [{ v: 1, nom_fichier: 'statuts.pdf', depose_le: '2026-09-02T10:00:00Z', analyse: { etat: 'lue', emetteur: 'EL AMRANI notaire', confiance: 'haute' } }] },
+  { id: 'k_5', type: 'cnss', libelle: 'Ancienne CNSS', archive: true, versions: [{ v: 1, nom_fichier: 'old.pdf', date_validite: '2025-01-01', depose_le: '2025-01-01T10:00:00Z' }] }
+];
+var lignesEtude = [{ etat: 'a_valider' }, { etat: 'a_valider' }, { etat: 'a_signer' }, { etat: 'a_verifier' }, { etat: 'a_obtenir' }, { etat: 'jointe' }];
+var etudes = [
+  { type: 'complete', ref: 'AO-77/2026', date_limite: '2026-12-26', heure_limite: '10:00', lignes: lignesEtude },
+  { type: 'complete', ref: 'AO-80/2026', date_limite: '2026-12-10', heure_limite: '10:00', lignes: [{ etat: 'a_valider' }, { etat: 'a_signer' }] }, /* échue : hors décisions */
+  { type: 'pre', ref: 'AO-79/2026', date_limite: '2027-01-05', lignes: null }
+];
+var src = { veille: veille, aos: aos, cautions: cautions, marches: marches, coffre: { documents: coffreDocs, regles: {} }, etudes: etudes,
+  params: { rappels_ao_jours: [7, 3, 1], coffre_rappel_jours: 30 }, automatismes: { veille_ao: '2026-12-21T14:06:00Z', relance_hebdo: '2026-12-21T08:00:30Z' } };
+
+console.log('\n=== 1. Forme de la réponse, à la lettre ===');
+var r = S.synthese(src, NOW);
+check('formeValide', S.formeValide(r));
+eq('clés racine', Object.keys(r), ['lu_le', 'decisions', 'echeances', 'automatismes', 'illisibles']);
+eq('clés decisions', Object.keys(r.decisions), ['aValider', 'aSigner', 'aVerifier', 'aObtenir', 'propositionsIA']);
+eq('clés echeances', Object.keys(r.echeances), ['aoVeille7', 'aoVeille30', 'aoSuivis7', 'rappelsEtude', 'cautions', 'coffre']);
+eq('clés cautions', Object.keys(r.echeances.cautions), ['mainleveeBanque', 'mainleveeClient', 'libereesSansAccuse', 'echeanceRenseignee']);
+eq('clés coffre', Object.keys(r.echeances.coffre), ['actives', 'expirees', 'expirant30', 'aRenseigner']);
+eq('clés automatismes', Object.keys(r.automatismes), ['dernierPlanifie', 'enRetard', 'detail']);
+eq('lu_le = instant injecté', r.lu_le, '2026-12-22T10:00:00Z');
+check('une clé en trop est refusée par formeValide', !S.formeValide(Object.assign({}, r, { extra: 1 })));
+
+console.log('\n=== 2. Compteurs ===');
+eq('décisions (étude échue exclue, pré-étude sans dossier)', r.decisions, { aValider: 2, aSigner: 1, aVerifier: 1, aObtenir: 1, propositionsIA: 1 });
+eq('AO veille 7 j (26/12 seul ; 10/12 échu, 05/01 hors 7 j, sans date ignoré)', r.echeances.aoVeille7, 1);
+eq('AO veille 30 j (26/12, 05/01 ; 30/01 hors 30 j)', r.echeances.aoVeille30, 2);
+eq('AO suivis 7 j (en cours seulement : l\'AO perdu du 23/12 ne compte pas)', r.echeances.aoSuivis7, 1);
+eq('rappels d\'échéance (dépôt 26/12 = J-4 → palier 7 ; pré-étude et échue sans rappel)', r.echeances.rappelsEtude, 1);
+eq('cautions', r.echeances.cautions, { mainleveeBanque: 1, mainleveeClient: 1, libereesSansAccuse: 1, echeanceRenseignee: 1 });
+eq('coffre (archivée exclue ; CNSS expirée ; RC expire le 10/01 < 30 j ; statuts à renseigner)', r.echeances.coffre, { actives: 4, expirees: 1, expirant30: 1, aRenseigner: 1 });
+eq('aucune source illisible', r.illisibles, []);
+
+console.log('\n=== 3. Aucun nom, montant ni numéro dans la réponse ===');
+var json = JSON.stringify(r);
+PIEGES.forEach(function (p) { check('absent de la réponse : « ' + p + ' »', json.indexOf(p) < 0); });
+check('aucun identifiant technique (c_, m_, ao_, v_, k_)', !/"(c|m|ao|v|k)_\d+"/.test(json));
+(function () {
+  var types = {};
+  (function parcourir(o) { if (o && typeof o === 'object') { Object.keys(o).forEach(function (k) { parcourir(o[k]); }); } else types[o === null ? 'null' : typeof o] = true; })(r);
+  eq('feuilles : nombres, booléens, null, chaînes (dates ISO, noms techniques, raisons)', Object.keys(types).sort(), ['boolean', 'null', 'number', 'string']);
+  var chaines = [];
+  (function parcourir2(o, chemin) { if (o && typeof o === 'object') Object.keys(o).forEach(function (k) { parcourir2(o[k], chemin + '.' + k); }); else if (typeof o === 'string') chaines.push(chemin); })(r, 'r');
+  check('les seules chaînes sont lu_le, dernierPlanifie, dernierReussi, nom, source, raison', chaines.every(function (c) { return /\.(lu_le|dernierPlanifie|dernierReussi|nom|source|raison)$/.test(c); }), chaines.join(' '));
+})();
+
+console.log('\n=== 4. Source illisible : dite, jamais comptée zéro ===');
+var r2 = S.synthese(Object.assign({}, src, { cautions: { erreur: 'code 429 : Request rate is large' }, coffre: { erreur: 'code 404' } }), NOW);
+check('formeValide avec sources illisibles', S.formeValide(r2));
+eq('cautions à null (pas 0)', r2.echeances.cautions, { mainleveeBanque: null, mainleveeClient: null, libereesSansAccuse: null, echeanceRenseignee: null });
+eq('coffre à null, propositions IA à null', [r2.echeances.coffre, r2.decisions.propositionsIA], [{ actives: null, expirees: null, expirant30: null, aRenseigner: null }, null]);
+eq('raisons nommées', r2.illisibles.map(function (x) { return x.source + ' | ' + x.raison; }), ['coffre | code 404', 'cautions | code 429 : Request rate is large']);
+check('les autres compteurs restent calculés', r2.echeances.aoVeille30 === 2 && r2.decisions.aValider === 2);
+var r3 = S.synthese({}, NOW);
+check('aucune source : tout à null, cinq sources illisibles nommées', r3.decisions.aValider === null && r3.echeances.aoVeille7 === null && r3.illisibles.length === 5 && S.formeValide(r3));
+
+console.log('\n=== 5. Automatismes : le retard se juge au créneau prévu ===');
+eq('dernier créneau veille (mardi 10:00 → mardi 08:00)', new Date(S.dernierCreneau(S.HORAIRES.veille_ao, NOW)).toISOString(), '2026-12-22T08:00:00.000Z');
+eq('dernier créneau veille un dimanche (20/12 12:00 → vendredi 18/12 14:00)', new Date(S.dernierCreneau(S.HORAIRES.veille_ao, Date.UTC(2026, 11, 20, 12))).toISOString(), '2026-12-18T14:00:00.000Z');
+eq('dernier créneau relance (mardi → lundi 21/12 08:00)', new Date(S.dernierCreneau(S.HORAIRES.relance_hebdo, NOW)).toISOString(), '2026-12-21T08:00:00.000Z');
+var A = r.automatismes;
+eq('veille : dernier réussi lundi 14:06 < créneau mardi 08:00, tolérance dépassée → en retard', A.detail[0].enRetard, true);
+eq('relance : réussie lundi 08:00:30 ≥ créneau lundi 08:00 → à l\'heure', A.detail[1].enRetard, false);
+eq('enRetard = nombre d\'automatismes en retard', A.enRetard, 1);
+eq('dernierPlanifie = créneau prévu le plus récent', A.dernierPlanifie, '2026-12-22T08:00:00Z');
+eq('noms techniques', A.detail.map(function (d) { return d.nom; }), ['veille_ao', 'relance_hebdo']);
+var A2 = S.automatismes({ veille_ao: '2026-12-21T14:06:00Z', relance_hebdo: '2026-12-21T08:00:30Z' }, Date.UTC(2026, 11, 22, 9, 0));
+eq('à 09:00, créneau 08:00 en cours (tolérance 90 min) : pas en retard, raison dite', [A2.detail[0].enRetard, A2.detail[0].raison], [false, 'créneau en cours (tolérance 90 min)']);
+var A3 = S.automatismes({ veille_ao: '2026-12-18T14:05:00Z', relance_hebdo: null }, Date.UTC(2026, 11, 20, 12, 0));
+eq('dimanche : dernier réussi vendredi 14:05 ≥ créneau vendredi 14:00 → pas en retard malgré 2 jours d\'ancienneté', A3.detail[0].enRetard, false);
+eq('dernier réussi inconnu : enRetard null et raison', [A3.detail[1].enRetard, A3.detail[1].raison], [null, 'dernier passage réussi inconnu']);
+var A4 = S.automatismes({ veille_ao: { erreur: 'code 403' }, relance_hebdo: { erreur: 'code 404' } }, NOW);
+eq('source illisible : null + raison, jamais « à l\'heure »', A4.detail.map(function (d) { return [d.enRetard, d.raison]; }), [[null, 'code 403'], [null, 'code 404']]);
+
+console.log('\n=== 6. Chargeur sur fausse base (lecture seule) ===');
+function fauxDb(data, casse) {
+  return { container: function (nom) {
+    var docs = data[nom];
+    return {
+      item: function (id) { return { read: function () { if (casse && casse[nom]) return Promise.reject(Object.assign(new Error('boom'), { code: 404 })); var d = (docs || []).filter(function (x) { return x.id === id; })[0]; return Promise.resolve({ resource: d || null }); } }; },
+      items: {
+        query: function () { return { fetchAll: function () { if ((casse && casse[nom]) || !docs) return Promise.reject(Object.assign(new Error('introuvable'), { code: 404 })); return Promise.resolve({ resources: docs }); } }; },
+        upsert: function () { throw new Error('ECRITURE INTERDITE'); }, create: function () { throw new Error('ECRITURE INTERDITE'); }
+      }
+    };
+  } };
+}
+var etudesPretesDocs = [{ id: 'e_1', veilleId: 'v_1', version: 2, type: 'complete', ref: 'AO-77/2026', validations: {}, pieces: [{ dossier: 'administratif', piece: 'Attestation fiscale' }, { dossier: 'administratif', piece: 'Attestation CNSS' }, { dossier: 'offre', piece: 'CPS paraphé et signé' }, { dossier: 'technique', piece: 'Références similaires' }] }];
+var base = { mp_veille_ao: veille, mp_aos: aos, mp_cautions: cautions, mp_marches: marches, mp_coffre_docs: coffreDocs,
+  mp_config: [{ id: 'etude_params', coffre_validite: {}, rappels_ao_jours: [7, 3, 1], coffre_rappel_jours: 30 }],
+  rh_jobs_battements: [{ id: 'battement_mp-relance-hebdo', job: 'mp-relance-hebdo', dernierSucces: '2026-12-21T08:00:30Z' }],
+  mp_etudes_ao: etudesPretesDocs };
+/* etudesPretes lit la base comme la vraie (api/etude/routes.js) : une base vide la rend illisible, elle n'invente pas une liste vide. */
+var deps = { etudesPretes: function (db) { return db.container('mp_etudes_ao').items.query('SELECT').fetchAll().then(function (r) { return r.resources; }); }, PARAMS_DEFAUT: { rappels_ao_jours: [7, 3, 1], coffre_rappel_jours: 30 } };
+(async function () {
+  var ch = await C.charger(fauxDb(base), deps, NOW);
+  check('veille, aos, cautions, marches lus', Array.isArray(ch.veille) && Array.isArray(ch.aos) && Array.isArray(ch.cautions) && Array.isArray(ch.marches));
+  eq('dernier passage veille = max de date_derniere_mise_a_jour', ch.automatismes.veille_ao, '2026-12-21T14:06:00Z');
+  eq('battement RH lu (dernierSucces)', ch.automatismes.relance_hebdo, '2026-12-21T08:00:30Z');
+  eq('étude prête : date de dépôt de la fiche AO, lignes du dossier calculées', [ch.etudes[0].date_limite, ch.etudes[0].lignes.map(function (L) { return L.etat; })], ['2026-12-26', ['jointe', 'expiree', 'a_signer', 'a_valider']]);
+  var rc = S.synthese(ch, NOW);
+  check('synthèse depuis la fausse base : forme valide, aucune source illisible', S.formeValide(rc) && rc.illisibles.length === 0, JSON.stringify(rc.illisibles));
+  eq('décisions depuis la fausse base', rc.decisions, { aValider: 1, aSigner: 1, aVerifier: 0, aObtenir: 0, propositionsIA: 1 });
+  eq('automatismes depuis la fausse base', [rc.automatismes.detail[0].enRetard, rc.automatismes.detail[1].enRetard], [true, false]);
+  PIEGES.forEach(function (p) { check('fausse base : absent de la réponse : « ' + p + ' »', JSON.stringify(rc).indexOf(p) < 0); });
+
+  var ch2 = await C.charger(fauxDb(base, { mp_cautions: true, rh_jobs_battements: true }), deps, NOW);
+  var rc2 = S.synthese(ch2, NOW);
+  eq('cautions illisibles → null et raison avec le code', [rc2.echeances.cautions.mainleveeBanque, rc2.illisibles[0].source, /code 404/.test(rc2.illisibles[0].raison)], [null, 'cautions', true]);
+  eq('battement RH illisible → relance : enRetard null, raison avec le code', [rc2.automatismes.detail[1].enRetard, /code 404/.test(rc2.automatismes.detail[1].raison)], [null, true]);
+  var ch3 = await C.charger(fauxDb({}), deps, NOW);
+  var rc3 = S.synthese(ch3, NOW);
+  check('base vide : tout illisible, rien compté zéro', rc3.echeances.aoVeille7 === null && rc3.echeances.coffre.actives === null && rc3.decisions.aValider === null && rc3.illisibles.length >= 5 && S.formeValide(rc3));
+
+  console.log('\n=== 7. Route : refus sans clé, sans indice ===');
+  var okDeps = Object.assign({ db: fauxDb(base), secretAttendu: 'attendu-de-test', now: NOW }, deps);
+  var sans = await R.traiter({ headers: {} }, okDeps);
+  eq('sans en-tête : 401 sans corps', [sans.status, sans.body], [401, undefined]);
+  var faux = await R.traiter({ headers: { 'x-mp-relance-secret': 'autre' } }, okDeps);
+  eq('mauvaise clé : 401 sans corps', [faux.status, faux.body], [401, undefined]);
+  var vide = await R.traiter({ headers: { 'x-mp-relance-secret': '' } }, Object.assign({}, okDeps, { secretAttendu: '' }));
+  eq('secret attendu vide : 401 (sans fail-open)', [vide.status, vide.body], [401, undefined]);
+  var bon = await R.traiter({ headers: { 'x-mp-relance-secret': 'attendu-de-test' } }, okDeps);
+  check('bonne clé : 200, forme valide, no-store', bon.status === 200 && S.formeValide(bon.body) && bon.headers['Cache-Control'] === 'no-store');
+  check('la clé ne figure pas dans la réponse', JSON.stringify(bon).indexOf('attendu-de-test') < 0);
+  var bonMaj = await R.traiter({ headers: { 'X-MP-Relance-Secret': 'attendu-de-test' } }, okDeps);
+  eq('en-tête en casse majuscule accepté', bonMaj.status, 200);
+
+  console.log('\n---------------------------------------------------------------');
+  if (fails.length) { console.log('ROUGE : ' + fails.length + ' / ' + count + ' assertion(s) en échec'); fails.forEach(function (f) { console.log('  - ' + f); }); process.exit(1); }
+  console.log('VERT : ' + count + ' / ' + count + ' assertions OK');
+})().catch(function (e) { console.log('ROUGE : exception ' + e.stack); process.exit(1); });

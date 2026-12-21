@@ -8,7 +8,7 @@
   `mp_config`, `mp_banques`, `mp_releves_banque`, `mp_paiements`, `mp_avenants`, `mp_avancements`, `mp_bordereau`, `mp_indices`,
   `mp_etudes_ao`, `mp_coffre_docs`, `mp_ocr_cache`, `mp_ocr_comparaisons`, `mp_mail_to`. Inventaire par `grep -rhoE "\bmp_[a-z_]+\b" api`.
 
-## Gates (34 fichiers dans `test/`, node pur, sans réseau ni base — `node test/<fichier>`)
+## Gates (35 fichiers dans `test/`, node pur, sans réseau ni base — `node test/<fichier>`)
 - Calculs métier (exécutent la logique pure, doctrine §3) : `echeances`, `cautions`, `avenant-date`, `rappr-lot`, `rapprochement-20-marches`,
   `releves-banque`, `piece-justif`, `pv-mainlevee`, `mainlevee-banque` (cycle DG 20/11, lettre PDF : `cd api && npm ci` d'abord), `dce-statut`, `acte-invariant-patch`, `apparier-acte`, `ocr-acte`, `ocr-mesure`.
 - Étude d'AO : `etude-sources`, `etude-ecarts`, `etude-coffre`, `etude-coffre-hors-api`, `etude-coffre-ia` (demande d'Imane 03/12 : coffre des documents de la
@@ -49,9 +49,19 @@
   plafonds | `VERSION_ESTIMATION`, et le tick ne la relance que si la clé ou le DCE change — `motifDejaEtudie` ; constat DG 01/12/2026 : 87 versions en boucle ;
   purge DG `POST /api/etude-purger { veilleId, apply }` : versions refusées sans coût seulement, dry-run par défaut, archive Blob `mp-etudes/archives/purge-refusees/` avant suppression, audit `type_doc: purge` ; **automatique** au tick (DG 01/12) : une tranche par tick sans pré-étude lancée, `etudesAPurgerAuto` garde la
   dernière version refusée car elle porte la clé anti-boucle).
+- Cockpit du directeur (DG 21/12/2026, « échange entre serveurs ») : `cockpit-synthese` — `GET /api/cockpit-synthese` sert au cockpit « À traiter aujourd'hui »
+  de rh.neurones.ma (NAMS lot 1) une synthèse en NOMBRES et DATES TECHNIQUES seulement (aucun nom, montant, numéro ni identifiant) ; garde par en-tête
+  `x-mp-relance-secret` = la MÊME clé que `/api/relance-hebdo` (`MP_RELANCE_HEBDO_SECRET`, sans fail-open), refus 401 sans corps ; route anonyme au niveau
+  SWA (l'en-tête est la garde) ; lecture seule. Code : `api/cockpit/synthese.js` (pur : forme `{ lu_le, decisions, echeances{cautions, coffre}, automatismes{detail},
+  illisibles }`, `formeValide`, règles empruntées sans duplication à MPCaution / MPMainlevee / MPEtude / MPEch — d'où les copies `api/cautions-calc.js` et
+  `api/echeances.js` tenues par `module-copy`), `api/cockpit/charger.js` (lectures Cosmos par source, projections ; une source illisible devient
+  `{ erreur }` → compteurs `null` + raison dans `illisibles`, jamais zéro ; lit en lecture seule `rh_jobs_battements/battement_mp-relance-hebdo` de la RH),
+  `api/cockpit/route.js` (`traiter(req, deps)`). Décisions comptées sur les études COMPLÈTES dont le dépôt n'est pas passé. Automatismes : `veille_ao` (lun–ven
+  08:00 et 14:00 UTC, dernier réussi = max de `date_derniere_mise_a_jour` dans `mp_veille_ao`) et `relance_hebdo` (lundi 08:00 UTC) ; « en retard » = dernier
+  réussi antérieur au DERNIER CRÉNEAU PRÉVU échu, tolérance 90 min — jamais l'ancienneté brute ; `enRetard` racine = nombre d'automatismes en retard.
 - Front et livraison : `front-es5` (ES5 strict), `garde-version`, `garde-toggle`, `garde-rearm`, `module-copy`, `no-autolink-bundle.js`,
   `no-truncated-write.js`.
-- CI : 21 workflows « Gate … » (un par fichier, sur `pull_request` et `main`, filtrés par chemins) + le workflow Azure Static Web Apps, qui
+- CI : 22 workflows « Gate … » (un par fichier, sur `pull_request` et `main`, filtrés par chemins) + le workflow Azure Static Web Apps, qui
   enchaîne AVANT le build : `node public/charte/outils/verifier-copie.cjs`, `node public/charte/outils/scan-hex.cjs --cliquet
   test/charte-cliquet-hex.json`, `node test/front-es5.test.js`, `node test/garde-version.test.js`. Sur l'événement **pull_request**, son job « Build and Deploy » échoue par
   intermittence à Oryx (« Could not detect the language from repo »), sur toutes les PR depuis le 09/11 : sans effet, seul le run de **main**

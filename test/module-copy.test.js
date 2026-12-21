@@ -46,6 +46,21 @@ if (okSrc2 && okCpy2) {
     'tailles ' + a2.length + ' vs ' + b2.length + ' — resynchroniser : cp public/releves-banque.js api/releves-banque.js');
 }
 
+// Même règle pour les cautions (cycle de mainlevée) et les échéances de dépôt : la synthèse du cockpit du directeur
+// (api/cockpit/synthese.js, DG 21/12/2026) compte avec la MÊME implémentation que l'écran.
+[['cautions-calc.js', 'cautions'], ['echeances.js', 'echeances']].forEach(function (p) {
+  var S = path.join(__dirname, '..', 'public', p[0]), Cp = path.join(__dirname, '..', 'api', p[0]);
+  console.log('\n=== Copie api/' + p[0] + ' == public/' + p[0] + ' ===');
+  var oS = fs.existsSync(S), oC = fs.existsSync(Cp);
+  check('public/' + p[0] + ' existe', oS, S);
+  check('api/' + p[0] + ' existe', oC, Cp);
+  if (oS && oC) {
+    var aa = fs.readFileSync(S), bb = fs.readFileSync(Cp);
+    check('les deux fichiers sont identiques octet a octet', aa.equals(bb),
+      'tailles ' + aa.length + ' vs ' + bb.length + ' — resynchroniser : cp public/' + p[0] + ' api/' + p[0]);
+  }
+});
+
 // Même règle pour le module de l'étude d'AO (sources, écarts, coffre, bordereau) : l'écran et
 // l'API (préparation, finalisation, pièces générées) appliquent la MÊME implémentation.
 var SRC3 = path.join(__dirname, '..', 'public', 'etude-calc.js');

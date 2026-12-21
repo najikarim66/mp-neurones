@@ -1,0 +1,68 @@
+/* =========================================================================
+ * cockpit/charger.js — Lectures Cosmos de la synthèse du cockpit (GET /api/cockpit-synthese, DG 21/12/2026).
+ * LECTURE SEULE. Chaque source est lue séparément : une lecture qui échoue devient { erreur } et la synthèse la DIT
+ * (compteurs null, raison nommée) au lieu de la compter zéro. Les projections ne ramènent que les champs utiles au calcul ;
+ * les cautions et le coffre sont lus entiers car les règles (MPCaution, MPEtude) lisent leurs champs — ils ne sortent jamais du serveur.
+ * `rh_jobs_battements` (battement du job RH mp-relance-hebdo) est lu tel quel, sans jamais être écrit : il appartient à la session RH.
+ * ========================================================================= */
+'use strict';
+
+const MPEtude = require('../etude-calc.js');
+
+const C_VEILLE = 'mp_veille_ao', C_AOS = 'mp_aos', C_CAUTIONS = 'mp_cautions', C_MARCHES = 'mp_marches', C_COFFRE = 'mp_coffre_docs', C_CONFIG = 'mp_config';
+const C_BATTEMENTS_RH = 'rh_jobs_battements', JOB_RELANCE = 'mp-relance-hebdo';
+
+function erreur(e) { return { erreur: (e && e.code ? 'code ' + e.code : (e && e.name) || 'erreur') + (e && e.message ? ' : ' + String(e.message).slice(0, 120) : '') }; }
+async function requete(db, conteneur, sql) { return (await db.container(conteneur).items.query(sql).fetchAll()).resources; }
+async function lire(fn) { try { return await fn(); } catch (e) { return erreur(e); } }
+function illisible(x) { return !!(x && !Array.isArray(x) && typeof x === 'object' && x.erreur); }
+
+/* deps : { etudesPretes(db), PARAMS_DEFAUT } — fournis par api/etude/routes.js (_interne) pour ne pas dupliquer la projection des études. */
+async function charger(db, deps, nowMs) {
+  deps = deps || {};
+  nowMs = typeof nowMs === 'number' ? nowMs : Date.now();
+  const auj = new Date(nowMs).toISOString().slice(0, 10);
+
+  const [veille, aos, cautions, marches, coffreDocs, params, battement] = await Promise.all([
+    lire(() => requete(db, C_VEILLE, 'SELECT c.id, c.ao_id_lie, c.date_limite, c.heure_limite, c.date_derniere_mise_a_jour FROM c')),
+    lire(() => requete(db, C_AOS, 'SELECT c.id, c.veille_id, c.statut, c.date_limite, c.heure_limite, c.caution_prov FROM c')),
+    lire(() => requete(db, C_CAUTIONS, 'SELECT * FROM c')),
+    lire(() => requete(db, C_MARCHES, 'SELECT c.id, c.statut, c.termine_le FROM c')),
+    lire(() => requete(db, C_COFFRE, 'SELECT * FROM c')),
+    lire(async () => { const r = (await db.container(C_CONFIG).item('etude_params', 'etude_params').read()).resource; return Object.assign({}, deps.PARAMS_DEFAUT || {}, r || {}); }),
+    lire(async () => { const r = (await db.container(C_BATTEMENTS_RH).item('battement_' + JOB_RELANCE, JOB_RELANCE).read()).resource; return r ? (r.dernierSucces || null) : null; })
+  ]);
+
+  const regles = illisible(params) ? {} : (params.coffre_validite || {});
+  const coffre = illisible(coffreDocs) ? coffreDocs : { documents: coffreDocs, regles };
+
+  /* Études prêtes : même projection que la rubrique « à traiter » (etudesPretes), date de dépôt de la fiche AO sinon de la veille. */
+  const etudes = await lire(async () => {
+    if (typeof deps.etudesPretes !== 'function') throw new Error('etudesPretes non fourni');
+    const parVeille = {}, ficheParVeille = {}, ficheParId = {};
+    if (Array.isArray(veille)) veille.forEach((v) => { parVeille[v.id] = v; });
+    if (Array.isArray(aos)) aos.forEach((a) => { ficheParId[a.id] = a; if (a.veille_id) ficheParVeille[a.veille_id] = a; });
+    const out = [];
+    for (const et of await deps.etudesPretes(db)) {
+      const v = parVeille[et.veilleId] || null, fiche = (v && v.ao_id_lie && ficheParId[v.ao_id_lie]) || ficheParVeille[et.veilleId] || null;
+      const dl = (fiche && fiche.date_limite) || MPEtude.dateISO(v && v.date_limite);
+      const docs = illisible(coffre) ? [] : coffre.documents;
+      const lignes = et.type === 'pre' ? null : (et.pieces || []).map((pc) => MPEtude.ligneDossier(pc, { coffre: docs, dateDepot: dl, aujourdhui: auj, validations: et.validations, regles }));
+      out.push({ type: et.type, date_limite: dl, heure_limite: (fiche && fiche.heure_limite) || (v && v.heure_limite) || null, ref: et.ref || null, lignes, additif: et.additif || null });
+    }
+    return out;
+  });
+
+  /* Dernier passage réussi de la veille : la veille remet date_derniere_mise_a_jour sur chaque AO revu à chaque passage. */
+  let veilleAo;
+  if (illisible(veille)) veilleAo = veille;
+  else { let max = null; veille.forEach((v) => { if (v.date_derniere_mise_a_jour && (!max || v.date_derniere_mise_a_jour > max)) max = v.date_derniere_mise_a_jour; }); veilleAo = max; }
+
+  return {
+    veille, aos, cautions, marches, coffre, etudes,
+    params: illisible(params) ? {} : { rappels_ao_jours: params.rappels_ao_jours, coffre_rappel_jours: params.coffre_rappel_jours },
+    automatismes: { veille_ao: veilleAo, relance_hebdo: battement }
+  };
+}
+
+module.exports = { charger, C_BATTEMENTS_RH, JOB_RELANCE };
