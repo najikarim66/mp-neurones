@@ -1,0 +1,31 @@
+name: Gate marches erp
+
+# Garde-fou : GET /api/marches-erp (boite MP message 006, 21/12/2026) sert a l'ERP les marches et contrats de MP par echange entre
+# serveurs. Ce job EXECUTE la regle et la route sur une fausse base : refus sans cle (401 sans corps, jamais de fail-open), forme a la
+# lettre, « non renseigne » jamais devine, proposition non confirmee jamais servie, source illisible dite.
+
+on:
+  push:
+    paths:
+      - 'api/erp/**'
+      - 'api/ordre-service.js'
+      - 'api/pv-mainlevee.js'
+      - 'test/marches-erp.test.js'
+      - '.github/workflows/marches-erp-gate.yml'
+  pull_request:
+    paths:
+      - 'api/erp/**'
+      - 'api/ordre-service.js'
+      - 'api/pv-mainlevee.js'
+      - 'test/marches-erp.test.js'
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Gate marches erp (node, sans dependances)
+        run: node test/marches-erp.test.js

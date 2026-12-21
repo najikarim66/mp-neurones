@@ -8,7 +8,7 @@
   `mp_config`, `mp_banques`, `mp_releves_banque`, `mp_paiements`, `mp_avenants`, `mp_avancements`, `mp_bordereau`, `mp_indices`,
   `mp_etudes_ao`, `mp_coffre_docs`, `mp_ocr_cache`, `mp_ocr_comparaisons`, `mp_mail_to`. Inventaire par `grep -rhoE "\bmp_[a-z_]+\b" api`.
 
-## Gates (38 fichiers dans `test/`, node pur, sans réseau ni base — `node test/<fichier>`)
+## Gates (39 fichiers dans `test/`, node pur, sans réseau ni base — `node test/<fichier>`)
 - Calculs métier (exécutent la logique pure, doctrine §3) : `echeances`, `cautions`, `avenant-date`, `rappr-lot`, `rapprochement-20-marches`,
   `releves-banque`, `piece-justif`, `pv-mainlevee`, `mainlevee-banque` (cycle DG 20/11, lettre PDF : `cd api && npm ci` d'abord), `dce-statut`, `acte-invariant-patch`, `apparier-acte`, `ocr-acte`, `ocr-mesure`.
 - Étude d'AO : `etude-sources`, `etude-ecarts`, `etude-coffre`, `etude-coffre-hors-api`, `etude-coffre-ia` (demande d'Imane 03/12 : coffre des documents de la
@@ -86,7 +86,15 @@
   Écran : fiche marché → section « Ordres de service — pièces et dates » (Déposer et lire / Confirmer, dates dérivées), section « Contrat et délais »
   (durée, reconduction, préavis, délai du cautionnement) ; tableau de bord et écran Cautions lisent les dates CONFIRMÉES seulement. Le cockpit (forme
   convenue avec la RH) n'a pas de compteur pour ces échéances : à convenir avec la session RH avant tout ajout.
-- CI : 25 workflows « Gate … » (un par fichier, sur `pull_request` et `main`, filtrés par chemins) + le workflow Azure Static Web Apps, qui
+- Lecture par l'ERP (boîte MP message 006, 21/12/2026) : `marches-erp` — `GET /api/marches-erp` (liste des marchés et contrats en cours d'exécution :
+  en_cours, suspendu) et `?id=` (fiche : référence, objet, client, type, nature contrat/marché lue sur la durée de période, montant — la matière de la
+  facture, vers le serveur de l'ERP seulement —, dates avec ORIGINE pour commencement et notification, délais, durée, reconduction, préavis, dates dérivées
+  par `MPOS.datesDerivees`, facturation connue de MP — retenue de garantie —, bordereau des prix s'il est détenu, avenants, cautions comptées) ;
+  ce que MP ne détient pas est `null` ET listé dans `non_renseigne` (jamais deviné) ; une proposition non confirmée ne sort jamais. Code `api/erp/marches.js`
+  (pur, `FORME_RESUME`, `FORME_FICHE`, `formeListeValide`, `formeFicheValide`) et `api/erp/route.js` (`traiter(req, deps)`). Garde ACTUELLE : en-tête
+  `x-mp-relance-secret` (même clé que relance-hebdo et cockpit, sans fail-open, 401 sans corps), route anonyme au niveau SWA ; la garde DÉFINITIVE est une
+  décision du directeur (options dans CC-boite\MP\006-reponse.md) : ne pas la changer sans décision écrite.
+- CI : 26 workflows « Gate … » (un par fichier, sur `pull_request` et `main`, filtrés par chemins) + le workflow Azure Static Web Apps, qui
   enchaîne AVANT le build : `node public/charte/outils/verifier-copie.cjs`, `node public/charte/outils/scan-hex.cjs --cliquet
   test/charte-cliquet-hex.json`, `node test/front-es5.test.js`, `node test/garde-version.test.js`. Sur l'événement **pull_request**, son job « Build and Deploy » échoue par
   intermittence à Oryx (« Could not detect the language from repo »), sur toutes les PR depuis le 09/11 : sans effet, seul le run de **main**

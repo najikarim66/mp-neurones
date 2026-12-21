@@ -1042,6 +1042,21 @@ module.exports = async function (context, req) {
     }
   }
 
+  // Route marches-erp : GET /api/marches-erp (boîte MP message 006, 21/12/2026) — les marchés et contrats de MP lus par l'ERP,
+  // échange entre serveurs sur le modèle du cockpit ; garde ACTUELLE = en-tête x-mp-relance-secret (même clé), en attendant la
+  // décision du directeur sur la garde définitive. Lecture seule. Logique dans api/erp/ (gate test/marches-erp.test.js).
+  if (fn === "marchesErp") {
+    try {
+      const r = await require("./erp/route.js").traiter(req, { db: getDb(), secretAttendu: process.env.MP_RELANCE_HEBDO_SECRET });
+      context.res = r.body === undefined ? { status: r.status } : { status: r.status, headers: r.headers, body: r.body };
+      return;
+    } catch (e) {
+      context.log.error("marchesErp error:", e.message);
+      context.res = { status: 500, body: { erreur: "lecture indisponible" } };
+      return;
+    }
+  }
+
   // Route cockpit-synthese : GET /api/cockpit-synthese (DG 21/12/2026, « echange entre serveurs »)
   // Synthese « A traiter aujourd'hui » pour le cockpit du directeur sur rh.neurones.ma : nombres et dates
   // techniques seulement, meme garde par en-tete que relance-hebdo (MP_RELANCE_HEBDO_SECRET, sans fail-open),
