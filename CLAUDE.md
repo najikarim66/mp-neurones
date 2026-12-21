@@ -153,6 +153,15 @@
   `test/charte-cliquet-hex.json` fixe le nombre d'hex hors variables : il ne remonte jamais. Règles : statuts réservés aux statuts, plancher
   12 px, aucune ellipse sur une donnée, contraste AA, « NEURONES · MP Manager · build · commit · date » en en-tête.
 
+## Écrans : la compétence de design d'abord (règle permanente DG, 21/12/2026 15h19 — « Tous les écrans doivent passer par frontend design »)
+- Tout écran NOUVEAU et toute REFONTE passent par la compétence `frontend-design` (catalogue officiel, installée dans `.claude/skills/frontend-design`)
+  AVANT d'être codés : la maquette est produite avec elle (données FICTIVES, version téléphone systématique) et déposée dans `CC-boite\MP\pieces\` ;
+  une maquette validée se reproduit À L'IDENTIQUE, avec la capture côte à côte et la liste des différences à la livraison.
+- Une modification VISIBLE d'un écran existant (nouvelle section, nouveau tableau, nouvelle carte, nouvel état) y passe aussi, pour la partie ajoutée.
+  N'y passent pas : correction de libellé, défaut réparé à l'identique, champ ajouté dans un formulaire existant en reprenant exactement le composant voisin.
+- La charte commune fait foi (jetons `neurones-charte`, deux bleus à rôles nommés — décision DG 10/11 —, composants existants) : la compétence
+  sert à COMPOSER, jamais à sortir de la charte. ES5 strict et gate `front-es5` tiennent. Installer une compétence est un geste du directeur.
+
 ## ES5 strict (décision DG 10/11/2026)
 `public/index.html` : pas de `let`/`const`, pas de fonctions fléchées, pas de gabarits de chaînes (ni classes, spread, destructuration).
 Gate `test/front-es5.test.js`, jouée en CI avant chaque déploiement.
