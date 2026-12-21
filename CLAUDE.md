@@ -8,7 +8,7 @@
   `mp_config`, `mp_banques`, `mp_releves_banque`, `mp_paiements`, `mp_avenants`, `mp_avancements`, `mp_bordereau`, `mp_indices`,
   `mp_etudes_ao`, `mp_coffre_docs`, `mp_ocr_cache`, `mp_ocr_comparaisons`, `mp_mail_to`. Inventaire par `grep -rhoE "\bmp_[a-z_]+\b" api`.
 
-## Gates (36 fichiers dans `test/`, node pur, sans réseau ni base — `node test/<fichier>`)
+## Gates (37 fichiers dans `test/`, node pur, sans réseau ni base — `node test/<fichier>`)
 - Calculs métier (exécutent la logique pure, doctrine §3) : `echeances`, `cautions`, `avenant-date`, `rappr-lot`, `rapprochement-20-marches`,
   `releves-banque`, `piece-justif`, `pv-mainlevee`, `mainlevee-banque` (cycle DG 20/11, lettre PDF : `cd api && npm ci` d'abord), `dce-statut`, `acte-invariant-patch`, `apparier-acte`, `ocr-acte`, `ocr-mesure`.
 - Étude d'AO : `etude-sources`, `etude-ecarts`, `etude-coffre`, `etude-coffre-hors-api`, `etude-coffre-ia` (demande d'Imane 03/12 : coffre des documents de la
@@ -69,7 +69,11 @@
   Écran Cautions : colonne « Échéance » (non renseignée → Proposer / Saisir ; proposée → Confirmer / Corriger ; confirmée → date + origine).
 - Front et livraison : `front-es5` (ES5 strict), `garde-version`, `garde-toggle`, `garde-rearm`, `module-copy`, `no-autolink-bundle.js`,
   `no-truncated-write.js`.
-- CI : 23 workflows « Gate … » (un par fichier, sur `pull_request` et `main`, filtrés par chemins) + le workflow Azure Static Web Apps, qui
+- Noms de fichiers du DCE (21/12/2026) : `dce-noms` — un zip sans drapeau UTF-8 porte ses noms en octets d'une page de code ; règle pure
+  `MPEtude.decoderNomZip(octets)` (UTF-8 valide, sinon Windows-1252 ou OEM 437 selon la plausibilité d'un nom français : jamais de grec ni de pavés)
+  appelée par `api/etude/dce.js` au dépliage, et `MPEtude.nomFichierLisible(nom)` qui redresse à l'affichage (écran « Fichiers du DCE »,
+  nom du fichier servi) un nom déjà abîmé en base (« DΘclaration N░40 » → « Déclaration N°40 ») sans toucher au chemin de stockage.
+- CI : 24 workflows « Gate … » (un par fichier, sur `pull_request` et `main`, filtrés par chemins) + le workflow Azure Static Web Apps, qui
   enchaîne AVANT le build : `node public/charte/outils/verifier-copie.cjs`, `node public/charte/outils/scan-hex.cjs --cliquet
   test/charte-cliquet-hex.json`, `node test/front-es5.test.js`, `node test/garde-version.test.js`. Sur l'événement **pull_request**, son job « Build and Deploy » échoue par
   intermittence à Oryx (« Could not detect the language from repo »), sur toutes les PR depuis le 09/11 : sans effet, seul le run de **main**

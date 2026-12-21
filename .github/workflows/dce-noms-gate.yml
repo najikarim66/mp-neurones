@@ -1,0 +1,32 @@
+name: Gate dce noms
+
+# Garde-fou : les noms de fichiers du DCE sont lisibles (defaut vu le 06/12/2026 : « DΘclaration N░40 »). Ce job EXECUTE la regle
+# pure MPEtude.decoderNomZip / nomFichierLisible et le depliage d'un vrai zip (1252 sans drapeau, OEM 437, UTF-8 avec drapeau).
+
+on:
+  push:
+    paths:
+      - 'public/etude-calc.js'
+      - 'api/etude-calc.js'
+      - 'api/etude/dce.js'
+      - 'test/dce-noms.test.js'
+      - '.github/workflows/dce-noms-gate.yml'
+  pull_request:
+    paths:
+      - 'public/etude-calc.js'
+      - 'api/etude-calc.js'
+      - 'api/etude/dce.js'
+      - 'test/dce-noms.test.js'
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Dependances de l'API (fflate)
+        run: cd api && npm ci
+      - name: Gate dce noms
+        run: node test/dce-noms.test.js

@@ -1137,7 +1137,8 @@ module.exports = async function routesEtude(fn, context, req, outils) {
         let octets;
         try { octets = await DEPS.lireFichierDce(e, f.fichier); }
         catch (x) { json(404, { error: "Copie du fichier introuvable dans le stockage de l'étude (" + f.fichier + ") : " + x.message }); return true; }
-        const nomDce = f.fichier.split("/").pop(), extDce = (nomDce.toLowerCase().match(/\.([a-z0-9]+)$/) || [])[1] || "";
+        /* Nom servi au navigateur : redressé si la copie a été listée avec l'ancien décodage (le chemin de stockage, lui, reste tel quel). */
+        const nomDce = MPEtude.nomFichierLisible(f.fichier).split("/").pop(), extDce = (nomDce.toLowerCase().match(/\.([a-z0-9]+)$/) || [])[1] || "";
         context.res = { status: 200, isRaw: true, body: octets, headers: { "Content-Type": MIME_DCE[extDce] || "application/octet-stream", "X-Content-Type-Options": "nosniff",
           "Content-Disposition": (INLINE_DCE.indexOf(extDce) >= 0 ? "inline" : "attachment") + "; filename*=UTF-8''" + encodeURIComponent(nomDce), "Cache-Control": "no-store" } };
         return true;

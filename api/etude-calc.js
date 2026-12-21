@@ -1792,7 +1792,82 @@
     return { ok: true, motif: 'estimé ' + estimation.toFixed(2) + ' USD (plafonds ' + pe + ' USD par étude, ' + pm + ' USD par mois)' };
   }
 
+  /* ---------- Noms de fichiers d'un zip (lot « noms du DCE lisibles », 21/12/2026) ----------
+   * Un zip sans drapeau UTF-8 porte ses noms en octets d'une page de code : Windows-1252 (zips du portail des
+   * marchés, outils Windows « ANSI ») ou OEM 437 (anciens outils). Défaut payé : « Déclaration N°40 » affiché
+   * « DΘclaration N░40 » (octets 1252 relus en 437). Règle : UTF-8 valide d'abord, puis la page de code dont le
+   * résultat est le plus plausible pour un nom français (lettres accentuées, °, € ; jamais grec, pavés, symboles). */
+  var CP437 = 'ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£¥₧ƒáíóúñÑªº¿⌐¬½¼¡«»░▒▓│┤╡╢╖╕╣║╗╝╜╛┐└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀αßΓπΣσµτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈°∙·√ⁿ²■ ';
+  var CP1252_80_9F = [0x20AC, 0x81, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0x8D, 0x017D, 0x8F,
+    0x90, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x9D, 0x017E, 0x0178];
+  var RX_FR = /[àâäéèêëîïôöùûüçÀÂÄÉÈÊËÎÏÔÖÙÛÜÇœŒæÆñÑ°€]/;
+  var RX_IMPLAUSIBLE = /[Ͱ-Ͽ─-◿∀-⋿⌐ⁿ¬₧ƒªº¢¥¡¿¼-¾⌠⌡·∙√²\u0080-\u009F‚„‡‰ˆ‹›˜™•]/;
+  function _decoderCp(codes, page) {
+    var s = '';
+    for (var i = 0; i < codes.length; i++) {
+      var b = codes[i];
+      if (b < 0x80) s += String.fromCharCode(b);
+      else if (page === 437) s += CP437.charAt(b - 0x80);
+      else s += (b < 0xA0) ? String.fromCharCode(CP1252_80_9F[b - 0x80]) : String.fromCharCode(b);
+    }
+    return s;
+  }
+  /* Décodage UTF-8 strict : null si invalide, ou si aucune séquence multi-octets (l'ASCII pur n'a rien à décider). */
+  function _decoderUtf8(codes) {
+    var s = '', i = 0, multi = false;
+    while (i < codes.length) {
+      var b = codes[i];
+      if (b < 0x80) { s += String.fromCharCode(b); i++; continue; }
+      var n = (b >= 0xC2 && b <= 0xDF) ? 1 : (b >= 0xE0 && b <= 0xEF) ? 2 : (b >= 0xF0 && b <= 0xF4) ? 3 : -1;
+      if (n < 0 || i + n >= codes.length) return null;
+      var cp = n === 1 ? (b & 0x1F) : n === 2 ? (b & 0x0F) : (b & 0x07);
+      for (var k = 1; k <= n; k++) {
+        var c = codes[i + k];
+        if ((c & 0xC0) !== 0x80) return null;
+        cp = (cp << 6) | (c & 0x3F);
+      }
+      if ((n === 2 && cp < 0x800) || (n === 3 && (cp < 0x10000 || cp > 0x10FFFF)) || (cp >= 0xD800 && cp <= 0xDFFF)) return null;
+      multi = true;
+      if (cp > 0xFFFF) { cp -= 0x10000; s += String.fromCharCode(0xD800 + (cp >> 10), 0xDC00 + (cp & 0x3FF)); } else s += String.fromCharCode(cp);
+      i += n + 1;
+    }
+    return multi ? s : null;
+  }
+  function _scoreNom(s) {
+    var sc = 0;
+    for (var i = 0; i < s.length; i++) {
+      var ch = s.charAt(i);
+      if (ch.charCodeAt(0) < 0x80) continue;
+      if (RX_IMPLAUSIBLE.test(ch)) sc -= 5; else if (RX_FR.test(ch)) sc += 2; else sc -= 1;
+    }
+    return sc;
+  }
+  /* codes = octets (0-255) du nom tel qu'il est écrit dans le zip. */
+  function decoderNomZip(codes) {
+    var u = _decoderUtf8(codes);
+    if (u !== null) return u;
+    var a = _decoderCp(codes, 1252), b = _decoderCp(codes, 437);
+    return _scoreNom(b) > _scoreNom(a) ? b : a;
+  }
+  /* Nom déjà présent en base, éventuellement abîmé par l'ancien décodage (octets 1252 lus en 437) : on remonte aux
+   * octets par la table 437 puis on redécode. Un nom sans caractère implausible est rendu tel quel. */
+  function nomFichierLisible(nom) {
+    nom = String(nom == null ? '' : nom);
+    if (!RX_IMPLAUSIBLE.test(nom)) return nom;
+    var codes = [];
+    for (var i = 0; i < nom.length; i++) {
+      var c = nom.charCodeAt(i);
+      if (c <= 0xFF) { codes.push(c); continue; }
+      var idx = CP437.indexOf(nom.charAt(i));
+      if (idx < 0) return nom;
+      codes.push(0x80 + idx);
+    }
+    var r = decoderNomZip(codes);
+    return _scoreNom(r) > _scoreNom(nom) ? r : nom;
+  }
+
   return {
+    decoderNomZip: decoderNomZip, nomFichierLisible: nomFichierLisible,
     A_VERIFIER: A_VERIFIER, FAITS: FAITS, CLAUSES: CLAUSES, VERDICTS: VERDICTS, DOSSIERS: DOSSIERS, AVIS: AVIS,
     COFFRE_TYPES: COFFRE_TYPES, ETATS_LIGNE: ETATS_LIGNE, LIBELLES_CLASSES: LIBELLES_CLASSES, TARIFS: TARIFS,
     libelleDe: libelleDe, sansAccents: sansAccents, similarite: similarite, classerFichier: classerFichier,

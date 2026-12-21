@@ -393,9 +393,9 @@
     if (!et || !et.dce) return '<section class="et-card"><h2>Fichiers du DCE</h2><p class="et-note">Le DCE n\'a pas encore été déplié par une étude.</p></section>';
     var rows = fs.map(function (f) {
       var l = f.lecture === 'texte' ? 'Texte lu' : (f.lecture === 'ocr' ? 'Lu par OCR' : (f.lecture === 'tableur' ? 'Tableur lu' : 'Non lu'));
-      return '<tr><td>' + e(f.fichier) + '</td><td>' + e(M.LIBELLES_CLASSES[f.classe] || f.classe) + '<div class="et-note">' + e(f.motif_classe || '') + '</div></td><td>' + e(l) + (f.motif_lecture ? '<div class="et-note">' + e(f.motif_lecture) + '</div>' : '') + '</td><td class="n">' + (f.pages_total || 'sans pagination') + '</td><td>' + boutonDce(f.fichier) + '</td></tr>';
+      return '<tr><td>' + e(M.nomFichierLisible(f.fichier)) + '</td><td>' + e(M.LIBELLES_CLASSES[f.classe] || f.classe) + '<div class="et-note">' + e(f.motif_classe || '') + '</div></td><td>' + e(l) + (f.motif_lecture ? '<div class="et-note">' + e(f.motif_lecture) + '</div>' : '') + '</td><td class="n">' + (f.pages_total || 'sans pagination') + '</td><td>' + boutonDce(f.fichier) + '</td></tr>';
     }).join('');
-    var exr = ex.map(function (x) { return '<tr><td>' + e(x.chemin) + '</td><td colspan="4">Écarté : ' + e(x.motif) + '</td></tr>'; }).join('');
+    var exr = ex.map(function (x) { return '<tr><td>' + e(M.nomFichierLisible(x.chemin)) + '</td><td colspan="4">Écarté : ' + e(x.motif) + '</td></tr>'; }).join('');
     return '<section class="et-card" data-section="dce"><h2>Fichiers du DCE <small>' + fs.length + ' lus · ' + ex.length + ' écartés</small></h2><div class="et-tbl"><table><thead><tr><th>Fichier</th><th>Classement</th><th>Lecture</th><th>Pages</th><th>Pièce</th></tr></thead><tbody>' + rows + exr + '</tbody></table></div><p class="et-note">Copie privée des pièces faite au lancement de l\x27étude : elle reste disponible après l\x27effacement du DCE de la veille (30 jours). Les PDF s\x27ouvrent dans le navigateur, à la page citée depuis l\x27étude.</p></section>';
   }
 

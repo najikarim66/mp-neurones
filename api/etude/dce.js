@@ -12,19 +12,18 @@ const MAX_FICHIERS = 400;
 const MAX_OCTETS_DEPLIES = 400 * 1024 * 1024;
 const SEUIL_PAGE_SCANNEE = 40; // caractères utiles sous lesquels une page est une image
 
-// Noms non UTF-8 dans les zips Windows : page de code OEM 437/850 (é = 0x82).
-const CP437 = "ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£¥₧ƒáíóúñÑªº¿⌐¬½¼¡«»░▒▓│┤╡╢╖╕╣║╗╝╜╛┐└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀αßΓπΣσµτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈°∙·√ⁿ²■ ";
+// fflate rend un nom sans drapeau UTF-8 en latin-1 (un caractère = un octet) ; un nom AVEC drapeau arrive déjà décodé
+// (il peut porter des caractères au-delà de 0xFF : on n'y touche pas). Le choix de la page de code (UTF-8, Windows-1252,
+// OEM 437) est la règle pure MPEtude.decoderNomZip (gate test/dce-noms.test.js) : défaut payé le 06/12/2026,
+// « Déclaration N°40 » affiché « DΘclaration N░40 » (octets 1252 relus en 437 par l'ancienne table CP437 locale).
 function nomLisible(nom) {
-  // fflate rend un nom sans drapeau UTF-8 en latin-1. Si ces octets forment de l'UTF-8 valide
-  // (zip créé sans le drapeau), on le relit en UTF-8 ; sinon en OEM 437.
-  const utf = Buffer.from(nom, "latin1").toString("utf8");
-  if (utf.indexOf("�") < 0) return utf;
-  let fixe = "";
+  const codes = [];
   for (let i = 0; i < nom.length; i++) {
     const c = nom.charCodeAt(i);
-    fixe += c >= 0x80 && c <= 0xff ? CP437.charAt(c - 0x80) : nom.charAt(i);
+    if (c > 0xff) return nom;
+    codes.push(c);
   }
-  return fixe;
+  return MPEtude.decoderNomZip(codes);
 }
 
 /* Déplie le zip (et les zips imbriqués, 2 niveaux). Renvoie [{ chemin, octets }] + écartés avec motif. */
