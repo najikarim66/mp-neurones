@@ -51,6 +51,7 @@ const GH_WORKFLOW = "download-dce.yml";
 const GH_VEILLE_WORKFLOW = "veille-ao.yml";
 
 let _db = null;
+let _contratsPret = false; // conteneur mp_contrats vérifié/créé pour cette instance (message 008)
 function getDb() {
   if (_db) return _db;
   _db = new CosmosClient(process.env.COSMOS_CONNECTION_STRING).database(process.env.COSMOS_DATABASE);
@@ -1730,6 +1731,12 @@ module.exports = async function (context, req) {
       if (!ALLOWED.has(container)) {
         context.res = { status: 400, body: { error: "Container inconnu ou non autorise : " + container } };
         return;
+      }
+      /* mp_contrats (message 008, 21/12/2026) : conteneur créé à la première lecture ou écriture (même geste que mp_ocr_cache),
+         sinon une base sans contrat répond « introuvable » au lieu d'une liste vide. Idempotent, une fois par instance. */
+      if (container === "mp_contrats" && !_contratsPret) {
+        try { await getDb().containers.createIfNotExists({ id: "mp_contrats", partitionKey: { paths: ["/id"] } }); _contratsPret = true; }
+        catch (e) { context.log.error("mp_contrats createIfNotExists:", e.message); }
       }
       const c = getDb().container(container);
       const method = (req.method || "GET").toUpperCase();
