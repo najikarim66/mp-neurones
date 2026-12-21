@@ -1,0 +1,32 @@
+name: Gate echeance caution
+
+# Garde-fou : l'echeance d'une caution (decision DG par delegation, 21/12/2026) est une PROPOSITION a confirmer
+# (acte lu par OCR, repli marche pour les retenues de garantie, saisie sinon). Ce job EXECUTE le module pur et
+# echoue si une proposition est comptee comme renseignee, si le repli marche sort de son type, si la confirmation
+# ne retire pas la proposition, ou si le cockpit compte une echeance non confirmee.
+
+on:
+  push:
+    paths:
+      - 'public/echeance-caution.js'
+      - 'api/echeance-caution.js'
+      - 'api/cockpit/synthese.js'
+      - 'test/echeance-caution.test.js'
+      - '.github/workflows/echeance-caution-gate.yml'
+  pull_request:
+    paths:
+      - 'public/echeance-caution.js'
+      - 'api/echeance-caution.js'
+      - 'api/cockpit/synthese.js'
+      - 'test/echeance-caution.test.js'
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Gate echeance caution (node, sans dependances)
+        run: node test/echeance-caution.test.js

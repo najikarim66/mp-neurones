@@ -44,6 +44,8 @@
       var m = gm(c.marche_id) || {};
       return _copierCycle(c, { src: 'col', id: c.id, num: c.num, referenceBanque: c.referenceBanque || null, type: c.type, banque: c.banque || '',
         montant: +c.montant || 0, date_emission: c.date_emission || null, statut: c.statut, agence_id: c.agence_id || null,
+        /* Échéance (DG 21/12/2026) : confirmée (date_echeance + source) ou proposée (date_echeance_proposee), lue par MPEchCaution. */
+        date_echeance: c.date_echeance || null, date_echeance_source: c.date_echeance_source || null, date_echeance_proposee: c.date_echeance_proposee || null,
         date_liberation_effective: c.date_liberation_effective || null, liberation_motif: c.liberation_motif || null, liberation_par: c.liberation_par || null,
         ref: m.ref || '', titre: m.titre || '', objet: m.objet || m.titre || '', maitre_ouvrage: m.maitre_ouvrage || '', marche_id: c.marche_id });
     });

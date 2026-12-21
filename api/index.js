@@ -1177,6 +1177,77 @@ module.exports = async function (context, req) {
     }
   }
 
+  // Route caution-echeance : POST /api/caution-echeance { cautionId, marcheId, action, date? }
+  // Décision DG par délégation (21/12/2026) : l'échéance d'une caution est une PROPOSITION à confirmer.
+  // action = proposer (lit l'acte déjà classé — OCR, cache par hash —, repli marché pour une retenue de garantie ;
+  // écrit SEULEMENT /date_echeance_proposee, rien si rien n'est proposé), confirmer (pose date_echeance depuis la
+  // proposition, trace, retire la proposition), saisir (date fournie, source « saisie »). Règles dans
+  // api/echeance-caution.js (gate test/echeance-caution.test.js). Une caution par appel : aucune écriture en masse.
+  if (fn === "cautionEcheance") {
+    try {
+      const user = getAuthenticatedUser(req);
+      if (!MPMainlevee.principalAutorise(user)) { context.res = { status: 401, body: { error: "Authentification requise" } }; return; }
+      if ((req.method || "GET").toUpperCase() !== "POST") { context.res = { status: 405, body: { error: "Method not allowed (use POST)" } }; return; }
+      const MPEC = require("./echeance-caution.js");
+      const body = req.body || {};
+      const cautionId = String(body.cautionId || "").trim(), marcheId = String(body.marcheId || "").trim(), action = String(body.action || "").trim();
+      if (!cautionId || !marcheId) { context.res = { status: 400, body: { error: "Manquant : cautionId, marcheId" } }; return; }
+      if (["proposer", "confirmer", "saisir"].indexOf(action) < 0) { context.res = { status: 400, body: { error: "action inconnue (proposer | confirmer | saisir)" } }; return; }
+      const cautionsC = getDb().container("mp_cautions");
+      let caution = null;
+      try { caution = (await cautionsC.item(cautionId, marcheId).read()).resource || null; } catch (e) { caution = null; }
+      if (!caution) { context.res = { status: 404, body: { error: "Caution introuvable" } }; return; }
+      const le = new Date().toISOString(), par = user.userDetails || null;
+
+      if (action === "confirmer") {
+        const ops = MPEC.opsConfirmation(caution, par, le);
+        if (!ops) { context.res = { status: 409, body: { error: "Aucune échéance proposée à confirmer sur cette caution" } }; return; }
+        await cautionsC.item(cautionId, marcheId).patch(ops);
+        context.res = { status: 200, body: { ok: true, date_echeance: ops[0].value, source: ops[1].value } };
+        return;
+      }
+      if (action === "saisir") {
+        const ops = MPEC.opsSaisie(caution, body.date, par, le);
+        if (!ops) { context.res = { status: 400, body: { error: "Date d'échéance illisible (AAAA-MM-JJ attendu)" } }; return; }
+        await cautionsC.item(cautionId, marcheId).patch(ops);
+        context.res = { status: 200, body: { ok: true, date_echeance: ops[0].value, source: "saisie" } };
+        return;
+      }
+
+      // proposer : acte (OCR, cache par hash : un acte déjà lu ne coûte rien) puis marché.
+      let ocr = null, ocrMotif = null, cache = false;
+      if (caution.acte && caution.acte.blob) {
+        const conn = process.env.STORAGE_CONNECTION_STRING;
+        if (!conn) ocrMotif = "stockage non configuré côté serveur";
+        else if (!MPMainlevee.ocrConfigure(process.env.ANTHROPIC_API_KEY)) ocrMotif = "OCR non configuré";
+        else {
+          try {
+            const buf = await BlobServiceClient.fromConnectionString(conn).getContainerClient(PIECE_CONTAINER).getBlockBlobClient(caution.acte.blob).downloadToBuffer();
+            const ocrLib = require("./lib/ocr-acte.js");
+            let referentiel = [];
+            try { const bs = (await getDb().container("mp_banques").items.readAll().fetchAll()).resources; referentiel = bs.map((b) => b.nom || b.name || b.libelle || "").filter(Boolean); } catch (e) { referentiel = []; }
+            let cacheC = null;
+            try { const cc = await getDb().containers.createIfNotExists({ id: "mp_ocr_cache", partitionKey: { paths: ["/id"] } }); cacheC = cc.container; } catch (e) { cacheC = null; }
+            const cacheGet = cacheC ? (cle) => cacheC.item(cle, cle).read().then((r) => r.resource).catch(() => null) : null;
+            const cacheSet = cacheC ? (cle, res) => cacheC.items.upsert({ id: cle, resultat: res, le: new Date().toISOString() }) : null;
+            const res = await ocrLib.extraireActe(buf, caution.acte.content_type || "application/pdf", referentiel, cacheGet, cacheSet);
+            if (res.configure) { ocr = res; cache = !!res.cache; } else ocrMotif = "OCR non configuré";
+          } catch (e) { ocrMotif = "acte illisible : " + String(e.message).slice(0, 120); }
+        }
+      }
+      let marche = null;
+      try { marche = (await getDb().container("mp_marches").item(marcheId, marcheId).read()).resource || null; } catch (e) { marche = null; }
+      const r = MPEC.proposer(caution, marche, ocr);
+      if (r.proposition) await cautionsC.item(cautionId, marcheId).patch(MPEC.opsProposition(r.proposition, le));
+      context.res = { status: 200, body: { ok: true, proposition: r.proposition, raison: r.raison, ocr_motif: ocrMotif, cache: cache } };
+      return;
+    } catch (e) {
+      context.log.error("cautionEcheance error:", e.message);
+      context.res = { status: 500, body: { error: e.message } };
+      return;
+    }
+  }
+
   // Route caution-acte-compare : POST /api/caution-acte-compare
   // Cas B : compare une caution DEJA saisie a ce que l'OCR lit sur son acte, et renvoie
   // les ECARTS. N'ECRIT RIEN (ni caution, ni blob) — la donnee saisie fait foi ; l'ecart

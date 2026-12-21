@@ -8,7 +8,7 @@
   `mp_config`, `mp_banques`, `mp_releves_banque`, `mp_paiements`, `mp_avenants`, `mp_avancements`, `mp_bordereau`, `mp_indices`,
   `mp_etudes_ao`, `mp_coffre_docs`, `mp_ocr_cache`, `mp_ocr_comparaisons`, `mp_mail_to`. Inventaire par `grep -rhoE "\bmp_[a-z_]+\b" api`.
 
-## Gates (35 fichiers dans `test/`, node pur, sans réseau ni base — `node test/<fichier>`)
+## Gates (36 fichiers dans `test/`, node pur, sans réseau ni base — `node test/<fichier>`)
 - Calculs métier (exécutent la logique pure, doctrine §3) : `echeances`, `cautions`, `avenant-date`, `rappr-lot`, `rapprochement-20-marches`,
   `releves-banque`, `piece-justif`, `pv-mainlevee`, `mainlevee-banque` (cycle DG 20/11, lettre PDF : `cd api && npm ci` d'abord), `dce-statut`, `acte-invariant-patch`, `apparier-acte`, `ocr-acte`, `ocr-mesure`.
 - Étude d'AO : `etude-sources`, `etude-ecarts`, `etude-coffre`, `etude-coffre-hors-api`, `etude-coffre-ia` (demande d'Imane 03/12 : coffre des documents de la
@@ -59,9 +59,17 @@
   `api/cockpit/route.js` (`traiter(req, deps)`). Décisions comptées sur les études COMPLÈTES dont le dépôt n'est pas passé. Automatismes : `veille_ao` (lun–ven
   08:00 et 14:00 UTC, dernier réussi = max de `date_derniere_mise_a_jour` dans `mp_veille_ao`) et `relance_hebdo` (lundi 08:00 UTC) ; « en retard » = dernier
   réussi antérieur au DERNIER CRÉNEAU PRÉVU échu, tolérance 90 min — jamais l'ancienneté brute ; `enRetard` racine = nombre d'automatismes en retard.
+- Échéance des cautions (DG par délégation, 21/12/2026) : `echeance-caution` — l'échéance d'une caution est une PROPOSITION à confirmer, jamais acquise :
+  module pur `public/echeance-caution.js` (MPEchCaution, copie `api/echeance-caution.js` tenue par `module-copy`) : `proposer(caution, marche, ocr)` lit
+  d'abord l'acte (champ `echeance` de l'OCR + confiance), puis, pour une RETENUE DE GARANTIE seulement, le marché (réception définitive PRONONCÉE, sinon
+  CALCULÉE, en le disant), sinon « saisie requise » avec la raison ; la proposition vit dans `date_echeance_proposee`, `date_echeance` n'est posée que par
+  `confirmer` (source `<origine>_confirmee`, trace par/le, proposition retirée) ou `saisir` (source `saisie`). Route `POST /api/caution-echeance`
+  `{ cautionId, marcheId, action: proposer | confirmer | saisir, date? }` : une caution par appel, AUCUNE écriture en masse ; `proposer` relit l'acte
+  classé (OCR, cache par hash) et n'écrit rien si rien n'est proposé. Les alertes et le compteur `echeanceRenseignee` du cockpit ne lisent que `date_echeance`.
+  Écran Cautions : colonne « Échéance » (non renseignée → Proposer / Saisir ; proposée → Confirmer / Corriger ; confirmée → date + origine).
 - Front et livraison : `front-es5` (ES5 strict), `garde-version`, `garde-toggle`, `garde-rearm`, `module-copy`, `no-autolink-bundle.js`,
   `no-truncated-write.js`.
-- CI : 22 workflows « Gate … » (un par fichier, sur `pull_request` et `main`, filtrés par chemins) + le workflow Azure Static Web Apps, qui
+- CI : 23 workflows « Gate … » (un par fichier, sur `pull_request` et `main`, filtrés par chemins) + le workflow Azure Static Web Apps, qui
   enchaîne AVANT le build : `node public/charte/outils/verifier-copie.cjs`, `node public/charte/outils/scan-hex.cjs --cliquet
   test/charte-cliquet-hex.json`, `node test/front-es5.test.js`, `node test/garde-version.test.js`. Sur l'événement **pull_request**, son job « Build and Deploy » échoue par
   intermittence à Oryx (« Could not detect the language from repo »), sur toutes les PR depuis le 09/11 : sans effet, seul le run de **main**
