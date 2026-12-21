@@ -87,5 +87,27 @@ var rc = S.synthese(src, NOW);
 eq('echeanceRenseignee = confirmées seulement', rc.echeances.cautions.echeanceRenseignee, 1);
 check('aucune date ni source de proposition ne fuit dans la synthèse', JSON.stringify(rc).indexOf('2027-06-30') < 0 && JSON.stringify(rc).indexOf('acte_confirmee') < 0);
 
+console.log('\n=== 6. Mesure (message 004) : lecture seule, nombres seulement ===');
+var H1 = 'a'.repeat(64), H2 = 'b'.repeat(64), H3 = 'c'.repeat(64);
+var vivantes = [
+  { id: 'v1', marche_id: 'm_1', type: 'retenue_garantie', statut: 'active', acte: { blob: 'actes/' + H1 + '.pdf' } },        // en cache, échéance lue → acte
+  { id: 'v2', marche_id: 'm_1', type: 'retenue_garantie', statut: 'piece_recue', acte: { blob: 'actes/' + H2 + '.jpg' } },   // en cache, sans échéance → repli marché réel
+  { id: 'v3', marche_id: 'm_2', type: 'bonne_execution', statut: 'active', acte: { blob: 'actes/' + H3 + '.pdf' } },         // hors cache → indéterminée
+  { id: 'v4', marche_id: 'm_2', type: 'bonne_execution', statut: 'mainlevee_demandee' },                                      // sans acte → saisie requise
+  { id: 'v5', marche_id: 'm_2', type: 'retenue_garantie', statut: 'active' },                                                 // sans acte, marché vide → aucun repli → saisie
+  { id: 'x1', marche_id: 'm_1', type: 'bonne_execution', statut: 'liberee', acte: { blob: 'actes/' + H1 + '.pdf' } }         // libérée : hors mesure
+];
+var lectures = {}; lectures[H1] = { champs: { echeance: '2027-06-30' }, confiances: { echeance: 'lu' } }; lectures[H2] = { champs: { montant: 1 }, confiances: { echeance: 'non_lu' } }; lectures[H3] = null;
+var ms = E.mesurer(vivantes, [mReelle, mVide], lectures);
+eq('vivantes / avec acte / sans acte', [ms.vivantes, ms.avecActe, ms.sansActe], [5, 3, 2]);
+eq('en cache / hors cache', [ms.enCache, ms.horsCache], [2, 1]);
+eq('par type RG', ms.parType.retenue_garantie, { total: 3, avecActe: 2, enCache: 2, echeanceLisible: 1, sansEcheance: 1, horsCache: 0 });
+eq('par type BE', ms.parType.bonne_execution, { total: 2, avecActe: 1, enCache: 0, echeanceLisible: 0, sansEcheance: 0, horsCache: 1 });
+eq('repli marché des RG : 3 RG, 2 réelles (m_1), 1 aucun (m_2)', ms.repliMarche, { retenuesGarantie: 3, reelle: 2, calculee: 0, aucun: 1 });
+eq('propositions : 1 acte, 1 marché, 2 saisies, 1 indéterminée (hors cache)', ms.propositions, { acte: 1, marche: 1, saisieRequise: 2, indeterminees: 1 });
+eq('confiance des échéances lues', ms.confianceActe, { lu: 1, douteux: 0, non_lu: 0 });
+check('hashDe lit le sha256 dans le nom du blob, null sinon', E.hashDe('actes/' + H1 + '.pdf') === H1 && E.hashDe('preuves/x.pdf') === null && E.hashDe(null) === null);
+check('aucun identifiant ni nom dans la mesure', !/v1|m_1|actes\//.test(JSON.stringify(ms)));
+
 console.log('\n' + (fails.length ? 'ROUGE' : 'VERT') + ' — ' + (count - fails.length) + '/' + count + ' contrôles' + (fails.length ? ' ; échecs : ' + fails.join(' | ') : ''));
 process.exit(fails.length ? 1 : 0);

@@ -1191,9 +1191,33 @@ module.exports = async function (context, req) {
       const MPEC = require("./echeance-caution.js");
       const body = req.body || {};
       const cautionId = String(body.cautionId || "").trim(), marcheId = String(body.marcheId || "").trim(), action = String(body.action || "").trim();
-      if (!cautionId || !marcheId) { context.res = { status: 400, body: { error: "Manquant : cautionId, marcheId" } }; return; }
-      if (["proposer", "confirmer", "saisir"].indexOf(action) < 0) { context.res = { status: 400, body: { error: "action inconnue (proposer | confirmer | saisir)" } }; return; }
+      if (["proposer", "confirmer", "saisir", "mesurer"].indexOf(action) < 0) { context.res = { status: 400, body: { error: "action inconnue (proposer | confirmer | saisir | mesurer)" } }; return; }
       const cautionsC = getDb().container("mp_cautions");
+
+      // mesurer (message 004 du 21/12/2026) : LECTURE SEULE. Pour chaque caution vivante avec acte, le hash est lu dans le nom du blob
+      // et la lecture OCR est cherchée dans le cache mp_ocr_cache (aucun fichier lu, aucun appel au service d'IA, rien d'écrit).
+      // Rend des NOMBRES seulement : par type, confiance, repli marché, propositions possibles, actes hors cache et coût estimé de leur lecture.
+      if (action === "mesurer") {
+        const vivantes = (await cautionsC.items.query("SELECT * FROM c").fetchAll()).resources.filter(MPEC.estVivante);
+        const marches = (await getDb().container("mp_marches").items.query("SELECT c.id, c.statut, c.reception_definitive_prononcee, c.date_reception_definitive_reelle, c.date_reception_definitive FROM c").fetchAll()).resources;
+        let cacheC = null;
+        try { cacheC = getDb().container("mp_ocr_cache"); } catch (e) { cacheC = null; }
+        const lectures = {};
+        for (const c of vivantes) {
+          const h = MPEC.hashDe(c.acte && c.acte.blob);
+          if (!h || lectures[h] !== undefined) continue;
+          let hit = null;
+          if (cacheC) { try { const cle = MPMainlevee.cleCacheOcr(h, MPMainlevee.MODELE_OCR); hit = (await cacheC.item(cle, cle).read()).resource || null; } catch (e) { hit = null; } }
+          lectures[h] = hit && hit.resultat ? { champs: hit.resultat.champs || {}, confiances: hit.resultat.confiances || {} } : null;
+        }
+        const mesure = MPEC.mesurer(vivantes, marches, lectures);
+        // Ordre de grandeur d'une lecture d'acte (une page, modèle de l'OCR) : entre 0,02 et 0,05 USD, d'après les lectures d'attestations du 04/12 (48 lectures, 1,05 USD).
+        mesure.coutLectureHorsCacheUsd = { min: Math.round(mesure.horsCache * 0.02 * 100) / 100, max: Math.round(mesure.horsCache * 0.05 * 100) / 100, base: "0,02 à 0,05 USD par acte" };
+        context.res = { status: 200, headers: { "Cache-Control": "no-store" }, body: mesure };
+        return;
+      }
+
+      if (!cautionId || !marcheId) { context.res = { status: 400, body: { error: "Manquant : cautionId, marcheId" } }; return; }
       let caution = null;
       try { caution = (await cautionsC.item(cautionId, marcheId).read()).resource || null; } catch (e) { caution = null; }
       if (!caution) { context.res = { status: 404, body: { error: "Caution introuvable" } }; return; }

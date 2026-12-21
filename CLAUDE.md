@@ -65,7 +65,8 @@
   CALCULÉE, en le disant), sinon « saisie requise » avec la raison ; la proposition vit dans `date_echeance_proposee`, `date_echeance` n'est posée que par
   `confirmer` (source `<origine>_confirmee`, trace par/le, proposition retirée) ou `saisir` (source `saisie`). Route `POST /api/caution-echeance`
   `{ cautionId, marcheId, action: proposer | confirmer | saisir, date? }` : une caution par appel, AUCUNE écriture en masse ; `proposer` relit l'acte
-  classé (OCR, cache par hash) et n'écrit rien si rien n'est proposé. Les alertes et le compteur `echeanceRenseignee` du cockpit ne lisent que `date_echeance`.
+  classé (OCR, cache par hash) et n'écrit rien si rien n'est proposé ; `action: mesurer` (message 004) = LECTURE SEULE : hash lu dans le nom du blob,
+  lecture cherchée dans `mp_ocr_cache`, nombres seulement (par type, confiance, repli marché, propositions possibles, actes hors cache et coût estimé). Les alertes et le compteur `echeanceRenseignee` du cockpit ne lisent que `date_echeance`.
   Écran Cautions : colonne « Échéance » (non renseignée → Proposer / Saisir ; proposée → Confirmer / Corriger ; confirmée → date + origine).
 - Front et livraison : `front-es5` (ES5 strict), `garde-version`, `garde-toggle`, `garde-rearm`, `module-copy`, `no-autolink-bundle.js`,
   `no-truncated-write.js`.

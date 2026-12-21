@@ -113,6 +113,44 @@
     return ops;
   }
 
+  /* ---------- Mesure (message 004 du 21/12/2026) : la fonction sert-elle à quelque chose ? LECTURE SEULE ----------
+   * cautions = fiches VIVANTES ; marches = marchés ; lectures = { <hash de l'acte>: lecture OCR en cache | null (pas en cache) }.
+   * Le hash vit dans le nom du blob (« actes/<sha256>.<ext> ») : aucune lecture du fichier, aucun appel au service d'IA. */
+  var ETATS_VIVANTS = ['active', 'mainlevee_demandee', 'mainlevee_recue', 'piece_recue', 'demande_deposee'];
+  function estVivante(c) { return !!c && ETATS_VIVANTS.indexOf(c.statut) >= 0; }
+  function hashDe(blob) { var m = String(blob || '').match(/([0-9a-f]{64})/); return m ? m[1] : null; }
+  function mesurer(cautions, marches, lectures) {
+    lectures = lectures || {};
+    var parId = {}; (marches || []).forEach(function (m) { parId[String(m.id)] = m; });
+    var r = { vivantes: 0, avecActe: 0, sansActe: 0, enCache: 0, horsCache: 0, parType: {},
+      repliMarche: { retenuesGarantie: 0, reelle: 0, calculee: 0, aucun: 0 },
+      propositions: { acte: 0, marche: 0, saisieRequise: 0, indeterminees: 0 }, confianceActe: { lu: 0, douteux: 0, non_lu: 0 } };
+    (cautions || []).forEach(function (c) {
+      if (!estVivante(c)) return;
+      r.vivantes++;
+      var t = c.type || 'type non renseigné';
+      var pt = r.parType[t] = r.parType[t] || { total: 0, avecActe: 0, enCache: 0, echeanceLisible: 0, sansEcheance: 0, horsCache: 0 };
+      pt.total++;
+      var h = hashDe(c.acte && c.acte.blob), lecture = null, enCache = false;
+      if (h) { r.avecActe++; pt.avecActe++; lecture = lectures[h]; enCache = lecture !== null && lecture !== undefined; if (enCache) { r.enCache++; pt.enCache++; } else { r.horsCache++; pt.horsCache++; } }
+      else r.sansActe++;
+      var m = parId[String(c.marche_id)] || null;
+      if (TYPES_REPLI_MARCHE.indexOf(c.type) >= 0) {
+        r.repliMarche.retenuesGarantie++;
+        var pm = propositionDepuisMarche(c, m);
+        if (!pm) r.repliMarche.aucun++; else if (pm.source === SOURCES.marche_reelle) r.repliMarche.reelle++; else r.repliMarche.calculee++;
+      }
+      if (h && !enCache) { r.propositions.indeterminees++; return; }
+      if (enCache) {
+        var pa = propositionDepuisActe(lecture);
+        if (pa) { pt.echeanceLisible++; r.confianceActe[pa.confiance === 'lu' ? 'lu' : (pa.confiance === 'douteux' ? 'douteux' : 'non_lu')]++; } else pt.sansEcheance++;
+      }
+      var p = proposer(c, m, enCache ? lecture : null).proposition;
+      if (!p) r.propositions.saisieRequise++; else if (p.source === SOURCES.acte) r.propositions.acte++; else r.propositions.marche++;
+    });
+    return r;
+  }
+
   /* Compteurs (§7 : chaque exclu porte son état). */
   function compter(cautions) {
     var r = { renseignees: 0, proposees: 0, absentes: 0 };
@@ -127,6 +165,7 @@
     SOURCES: SOURCES, TYPES_REPLI_MARCHE: TYPES_REPLI_MARCHE, dateISO: dateISO, libelleSource: libelleSource,
     propositionDepuisActe: propositionDepuisActe, propositionDepuisMarche: propositionDepuisMarche, proposer: proposer,
     etatEcheance: etatEcheance, estRenseignee: estRenseignee,
-    opsProposition: opsProposition, opsConfirmation: opsConfirmation, opsSaisie: opsSaisie, compter: compter
+    opsProposition: opsProposition, opsConfirmation: opsConfirmation, opsSaisie: opsSaisie, compter: compter,
+    estVivante: estVivante, hashDe: hashDe, mesurer: mesurer
   };
 });
