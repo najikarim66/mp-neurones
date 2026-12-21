@@ -1854,15 +1854,18 @@
   function nomFichierLisible(nom) {
     nom = String(nom == null ? '' : nom);
     if (!RX_IMPLAUSIBLE.test(nom)) return nom;
-    var codes = [];
+    /* Un nom peut être MIXTE (zip à drapeau UTF-8 relu par l'ancienne table) : les caractères au-delà de 0xFF qui ne sont pas
+     * dans la table 437 (’, –, …) étaient déjà justes et restent tels quels ; le reste remonte aux octets puis se redécode. */
+    var r = '', codes = [];
+    function vider() { if (codes.length) { r += decoderNomZip(codes); codes = []; } }
     for (var i = 0; i < nom.length; i++) {
       var c = nom.charCodeAt(i);
       if (c <= 0xFF) { codes.push(c); continue; }
       var idx = CP437.indexOf(nom.charAt(i));
-      if (idx < 0) return nom;
+      if (idx < 0) { vider(); r += nom.charAt(i); continue; }
       codes.push(0x80 + idx);
     }
-    var r = decoderNomZip(codes);
+    vider();
     return _scoreNom(r) > _scoreNom(nom) ? r : nom;
   }
 

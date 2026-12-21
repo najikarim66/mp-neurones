@@ -38,6 +38,10 @@ eq('« Attestation ╟ » (Ç légitime lu en ╟, 0xC7) → « Attestation Ç �
 eq('nom sain accentué : intact', M.nomFichierLisible('Pièce jointe n°2 – Déclaration.pdf'), 'Pièce jointe n°2 – Déclaration.pdf');
 eq('nom ASCII : intact', M.nomFichierLisible('AO 40-2026/CPS.pdf'), 'AO 40-2026/CPS.pdf');
 eq('chemin avec dossier abîmé : chaque segment redressé', M.nomFichierLisible('AO N░40/DΘclaration.pdf'), 'AO N°40/Déclaration.pdf');
+/* Cas réel vu en prod le 21/12 : zip à drapeau UTF-8 relu par l'ancienne table → « É » (0xC9) devenu « ╔ », l'apostrophe typographique
+   « ’ » (au-delà de 0xFF, hors table 437) restée juste. Le redressement ne doit toucher que les caractères abîmés. */
+eq('nom mixte (’ juste, É abîmé en ╔) → redressé sans toucher à ’', M.nomFichierLisible('PLAN D’╔TUDE DU R╔SEAU MOYENNE TENSION.pdf'), 'PLAN D’ÉTUDE DU RÉSEAU MOYENNE TENSION.pdf');
+eq('nom mixte avec tiret demi-cadratin juste et « ╚ » abîmé (È)', M.nomFichierLisible('R╚GLES – lot 2.pdf'), 'RÈGLES – lot 2.pdf');
 eq('vide / null : chaîne vide', M.nomFichierLisible(null), '');
 
 console.log('\n=== 3. DCE.deplier sur un vrai zip (STORE) : noms décodés à la source ===');
