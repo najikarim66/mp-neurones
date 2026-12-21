@@ -134,7 +134,8 @@
       var h = hashDe(c.acte && c.acte.blob), lecture = null, enCache = false;
       if (h) { r.avecActe++; pt.avecActe++; lecture = lectures[h]; enCache = lecture !== null && lecture !== undefined; if (enCache) { r.enCache++; pt.enCache++; } else { r.horsCache++; pt.horsCache++; } }
       else r.sansActe++;
-      var m = parId[String(c.marche_id)] || null;
+      /* Côté serveur la fiche porte `marcheId` (champ Cosmos), côté écran `marche_id` (fromCosmos) : les deux se lisent. */
+      var m = parId[String(c.marche_id != null ? c.marche_id : c.marcheId)] || null;
       if (TYPES_REPLI_MARCHE.indexOf(c.type) >= 0) {
         r.repliMarche.retenuesGarantie++;
         var pm = propositionDepuisMarche(c, m);

@@ -91,7 +91,7 @@ console.log('\n=== 6. Mesure (message 004) : lecture seule, nombres seulement ==
 var H1 = 'a'.repeat(64), H2 = 'b'.repeat(64), H3 = 'c'.repeat(64);
 var vivantes = [
   { id: 'v1', marche_id: 'm_1', type: 'retenue_garantie', statut: 'active', acte: { blob: 'actes/' + H1 + '.pdf' } },        // en cache, échéance lue → acte
-  { id: 'v2', marche_id: 'm_1', type: 'retenue_garantie', statut: 'piece_recue', acte: { blob: 'actes/' + H2 + '.jpg' } },   // en cache, sans échéance → repli marché réel
+  { id: 'v2', marcheId: 'm_1', type: 'retenue_garantie', statut: 'piece_recue', acte: { blob: 'actes/' + H2 + '.jpg' } },    // en cache, sans échéance → repli marché réel ; fiche SERVEUR (marcheId)
   { id: 'v3', marche_id: 'm_2', type: 'bonne_execution', statut: 'active', acte: { blob: 'actes/' + H3 + '.pdf' } },         // hors cache → indéterminée
   { id: 'v4', marche_id: 'm_2', type: 'bonne_execution', statut: 'mainlevee_demandee' },                                      // sans acte → saisie requise
   { id: 'v5', marche_id: 'm_2', type: 'retenue_garantie', statut: 'active' },                                                 // sans acte, marché vide → aucun repli → saisie
