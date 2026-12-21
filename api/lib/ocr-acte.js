@@ -169,4 +169,5 @@ async function lireAgenceActe(buffer, contentType, cacheGet, cacheSet) {
   return Object.assign({ configure: true, cache: false, hash: hash }, res);
 }
 
-module.exports = { extraireActe, hashActe, _normaliser, lireActeRapprochement, lireAgenceActe, VERSION_AGENCE };
+/* _appelModele est partagé avec ocr-os.js (ordres de service) : même modèle, même appel, prompt différent. */
+module.exports = { extraireActe, hashActe, _normaliser, lireActeRapprochement, lireAgenceActe, VERSION_AGENCE, _appelModele };

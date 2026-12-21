@@ -8,7 +8,7 @@
   `mp_config`, `mp_banques`, `mp_releves_banque`, `mp_paiements`, `mp_avenants`, `mp_avancements`, `mp_bordereau`, `mp_indices`,
   `mp_etudes_ao`, `mp_coffre_docs`, `mp_ocr_cache`, `mp_ocr_comparaisons`, `mp_mail_to`. Inventaire par `grep -rhoE "\bmp_[a-z_]+\b" api`.
 
-## Gates (37 fichiers dans `test/`, node pur, sans réseau ni base — `node test/<fichier>`)
+## Gates (38 fichiers dans `test/`, node pur, sans réseau ni base — `node test/<fichier>`)
 - Calculs métier (exécutent la logique pure, doctrine §3) : `echeances`, `cautions`, `avenant-date`, `rappr-lot`, `rapprochement-20-marches`,
   `releves-banque`, `piece-justif`, `pv-mainlevee`, `mainlevee-banque` (cycle DG 20/11, lettre PDF : `cd api && npm ci` d'abord), `dce-statut`, `acte-invariant-patch`, `apparier-acte`, `ocr-acte`, `ocr-mesure`.
 - Étude d'AO : `etude-sources`, `etude-ecarts`, `etude-coffre`, `etude-coffre-hors-api`, `etude-coffre-ia` (demande d'Imane 03/12 : coffre des documents de la
@@ -74,7 +74,19 @@
   `MPEtude.decoderNomZip(octets)` (UTF-8 valide, sinon Windows-1252 ou OEM 437 selon la plausibilité d'un nom français : jamais de grec ni de pavés)
   appelée par `api/etude/dce.js` au dépliage, et `MPEtude.nomFichierLisible(nom)` qui redresse à l'affichage (écran « Fichiers du DCE »,
   nom du fichier servi) un nom déjà abîmé en base (« DΘclaration N░40 » → « Déclaration N°40 ») sans toucher au chemin de stockage.
-- CI : 24 workflows « Gate … » (un par fichier, sur `pull_request` et `main`, filtrés par chemins) + le workflow Azure Static Web Apps, qui
+- Ordre de service (boîte MP message 005, 21/12/2026 — « uploader l'OS de commencement et en déduire les dates sans ressaisir ») : `ordre-service` —
+  module pur `public/ordre-service.js` (MPOS, copie `api/ordre-service.js` tenue par `module-copy`) : `assemblerDocuments(pages)` (plusieurs documents dans
+  un même PDF : lettre de notification + OS), `proposer(docs, marche)` (cohérence de la référence du marché AVANT de proposer : autre marché, référence non
+  lue ou date illisible → rien proposé, raison dite), `confirmer` (date de commencement + origine « ordre de service n° … du … » + trace, date de
+  notification, `date_fin_calculee`), `dateFin` (UNE règle pour l'écran `calcDateFin` et le serveur), `datesDerivees` (fin d'exécution, fin de période,
+  dénonciation, dépôt du cautionnement définitif — « à renseigner » quand la fiche ne porte pas le délai ou la durée, jamais deviné), `CHAMPS_OS_MARCHE`
+  (préservés par le formulaire marché). Serveur : `api/os/route.js` `traiter(req, deps)` (`POST /api/ordre-service`, actions `lire` — pages lues une à une
+  par `api/lib/ocr-os.js`, même modèle et même cache que les actes, préfixe `os-v1:` ; fichier classé dans le conteneur des PV sous `<marché>/ordres-service/`
+  PUIS proposition posée dans `marche.os_pieces[]` ; refus = rien d'écrit — et `confirmer`) ; `/api/piece?type=ordre_service&marcheId&pieceId` sert la pièce.
+  Écran : fiche marché → section « Ordres de service — pièces et dates » (Déposer et lire / Confirmer, dates dérivées), section « Contrat et délais »
+  (durée, reconduction, préavis, délai du cautionnement) ; tableau de bord et écran Cautions lisent les dates CONFIRMÉES seulement. Le cockpit (forme
+  convenue avec la RH) n'a pas de compteur pour ces échéances : à convenir avec la session RH avant tout ajout.
+- CI : 25 workflows « Gate … » (un par fichier, sur `pull_request` et `main`, filtrés par chemins) + le workflow Azure Static Web Apps, qui
   enchaîne AVANT le build : `node public/charte/outils/verifier-copie.cjs`, `node public/charte/outils/scan-hex.cjs --cliquet
   test/charte-cliquet-hex.json`, `node test/front-es5.test.js`, `node test/garde-version.test.js`. Sur l'événement **pull_request**, son job « Build and Deploy » échoue par
   intermittence à Oryx (« Could not detect the language from repo »), sur toutes les PR depuis le 09/11 : sans effet, seul le run de **main**

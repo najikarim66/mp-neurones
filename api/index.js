@@ -955,6 +955,21 @@ module.exports = async function (context, req) {
         context.res = { status: 200, isRaw: true, headers: { "Content-Type": refP.content_type || "application/pdf", "Content-Disposition": 'inline; filename="' + nomP + '"', "Cache-Control": "private, no-store" }, body: bufP };
         return;
       }
+      // Ordre de service (lot 005, 21/12/2026) : plusieurs pièces par marché, blob LU dans marche.os_pieces (jamais un chemin fourni).
+      if (type === "ordre_service") {
+        const pieceId = String((req.query && req.query.pieceId) || "").trim();
+        if (!marcheId || !pieceId) { context.res = { status: 400, body: { error: "marcheId et pieceId requis" } }; return; }
+        let mOs = null; try { mOs = (await getDb().container("mp_marches").item(marcheId, marcheId).read()).resource || null; } catch (e) { mOs = null; }
+        const pOs = ((mOs && mOs.os_pieces) || []).filter((p) => p.id === pieceId)[0];
+        if (!pOs || !pOs.piece || !pOs.piece.blob) { context.res = { status: 404, body: { error: "Pièce introuvable" } }; return; }
+        const connOs = process.env.STORAGE_CONNECTION_STRING;
+        if (!connOs) { context.res = { status: 500, body: { error: "STORAGE_CONNECTION_STRING non configure cote serveur" } }; return; }
+        let bufOs;
+        try { bufOs = await BlobServiceClient.fromConnectionString(connOs).getContainerClient(PV_CONTAINER).getBlockBlobClient(pOs.piece.blob).downloadToBuffer(); } catch (e) { context.res = { status: 404, body: { error: "Fichier absent du stockage" } }; return; }
+        const nomOs = String(pOs.piece.nom_original || "ordre-service.pdf").replace(/[\r\n"\\]/g, "_");
+        context.res = { status: 200, isRaw: true, headers: { "Content-Type": pOs.piece.content_type || "application/pdf", "Content-Disposition": 'inline; filename="' + nomOs + '"', "Cache-Control": "private, no-store" }, body: bufOs };
+        return;
+      }
       const src = MPMainlevee.PIECE_LECTURE[type];
       if (!src) { context.res = { status: 400, body: { error: "type de piece inconnu" } }; return; }
       if (!marcheId) { context.res = { status: 400, body: { error: "marcheId requis" } }; return; }
@@ -993,6 +1008,35 @@ module.exports = async function (context, req) {
       return;
     } catch (e) {
       context.log.error("pieceGet error:", e.message);
+      context.res = { status: 500, body: { error: e.message } };
+      return;
+    }
+  }
+
+  // Route ordre-service : POST /api/ordre-service (lot « ordre de service », boîte MP message 005, 21/12/2026).
+  // Déposer l'OS (PDF/image), le lire PAGE PAR PAGE avec la même chaîne que les actes (modèle, cache par empreinte), reconnaître
+  // plusieurs documents dans un même fichier, vérifier la référence du marché, PROPOSER ; confirmer pose les dates avec origine
+  // et trace et recalcule la date de fin. Logique dans api/os/route.js + api/ordre-service.js (gate test/ordre-service.test.js).
+  if (fn === "ordreService") {
+    try {
+      const ocrOs = require("./lib/ocr-os.js"), ocrA = require("./lib/ocr-acte.js"), lotPdf = require("./etude/lot-pdf.js");
+      let cacheC = null;
+      try { const cc = await getDb().containers.createIfNotExists({ id: "mp_ocr_cache", partitionKey: { paths: ["/id"] } }); cacheC = cc.container; } catch (e) { cacheC = null; }
+      const cacheGet = cacheC ? (cle) => cacheC.item(cle, cle).read().then((r) => r.resource).catch(() => null) : null;
+      const cacheSet = cacheC ? (cle, res) => cacheC.items.upsert({ id: cle, resultat: res, le: new Date().toISOString() }) : null;
+      const conn = process.env.STORAGE_CONNECTION_STRING;
+      const deps = {
+        db: getDb(), user: getAuthenticatedUser(req), hash: (buf) => ocrA.hashActe(buf),
+        blob: { upload: async (nom, buf, ct) => { if (!conn) throw new Error("STORAGE_CONNECTION_STRING non configure cote serveur"); const cont = BlobServiceClient.fromConnectionString(conn).getContainerClient(PV_CONTAINER); await cont.createIfNotExists(); await cont.getBlockBlobClient(nom).uploadData(buf, { blobHTTPHeaders: { blobContentType: ct } }); } },
+        pdf: { nombrePages: lotPdf.nombrePages, extrairePages: lotPdf.extrairePages },
+        lirePage: (buf, ct, n) => ocrOs.lirePageOS(buf, ct, n, cacheGet, cacheSet),
+        avenantsDelaiSup: async (db, marcheId) => { try { const r = (await db.container("mp_avenants").items.query({ query: "SELECT c.delai_supplementaire_jours FROM c WHERE c.marcheId = @m", parameters: [{ name: "@m", value: marcheId }] }).fetchAll()).resources; return r.reduce((s, a) => s + (Number(a.delai_supplementaire_jours) || 0), 0); } catch (e) { return 0; } }
+      };
+      const r = await require("./os/route.js").traiter(req, deps);
+      context.res = { status: r.status, headers: r.headers, body: r.body };
+      return;
+    } catch (e) {
+      context.log.error("ordreService error:", e.message);
       context.res = { status: 500, body: { error: e.message } };
       return;
     }

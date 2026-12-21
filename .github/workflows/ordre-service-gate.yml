@@ -1,0 +1,33 @@
+name: Gate ordre de service
+
+# Garde-fou : deposer l'ordre de service et en tirer les dates sans ressaisie (boite MP message 005, 21/12/2026). Ce job EXECUTE le
+# module pur et la route avec base, stockage, decoupage de pages et lecture OCR factices : deux documents dans un PDF, refus d'un
+# autre marche sans ecriture, date illisible sans proposition, confirmation avec origine et trace, dates derivees « a renseigner ».
+
+on:
+  push:
+    paths:
+      - 'public/ordre-service.js'
+      - 'api/ordre-service.js'
+      - 'api/os/**'
+      - 'api/pv-mainlevee.js'
+      - 'test/ordre-service.test.js'
+      - '.github/workflows/ordre-service-gate.yml'
+  pull_request:
+    paths:
+      - 'public/ordre-service.js'
+      - 'api/ordre-service.js'
+      - 'api/os/**'
+      - 'api/pv-mainlevee.js'
+      - 'test/ordre-service.test.js'
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Gate ordre de service (node, sans dependances)
+        run: node test/ordre-service.test.js
