@@ -824,7 +824,7 @@
     var tete = '<div class="ci-fil">Documents de la société › <button class="ci-lien" data-ci="retour">Certifications des salariés</button> › Importer des certificats</div><h3>Importer des certificats</h3>' +
       '<p class="ci-sous">Déposez plusieurs certificats d\'un coup. Chacun est lu : titulaire, intitulé, organisme, dates. Rien n\'entre dans le référentiel avant « Confirmer ». La saisie à la main reste possible.</p>';
     var depot = '<section class="ci-carte" aria-label="Dépôt des fichiers"><h4>1. Déposer les fichiers</h4><div class="ci-depot" data-ci-depot="1"><div><b>Glisser les fichiers ici, ou les choisir</b><div class="ci-muet">PDF, JPEG ou PNG · ' + lim.max_fichiers + ' fichiers au plus par lot · ' + lim.max_mo + ' Mo au plus par fichier · un fichier peut contenir plusieurs certificats</div></div>' +
-      '<button class="ci-btn prim" data-ci="choisir"' + (etat.en_cours ? ' disabled' : '') + '>Choisir les fichiers</button><input type="file" id="ci_fichiers" multiple accept="application/pdf,image/jpeg,image/png" style="display:none"></div>' +
+      '<button class="ci-btn prim" data-ci="choisir"' + (etat.en_cours ? ' disabled' : '') + '>Choisir les fichiers</button><input type="file" id="ci_fichiers" multiple accept="application/pdf,image/jpeg,image/png" style="display:none" onchange="window.certificatsDeposer(this.files)"></div>' +
       '<p class="ci-muet" style="margin:10px 0 0">Seul le document part vers le service de lecture. L\'annuaire (prénom, nom, poste, statut) est lu chez RH au moment du rapprochement.</p>' +
       (etat.progres ? '<div class="ci-etat alerte" data-ci-progres="1" role="status">' + e(etat.progres) + '</div>' : '') +
       (dispo === false ? '<div class="ci-etat alerte" data-ci-etat="lecture-indisponible"><span class="ci-statut alerte">Lecture indisponible</span> Le service de lecture ne répond pas. Rien n\'est lu, rien n\'est écrit. La saisie à la main reste possible : <button class="ci-lien" data-ci="main">ajouter une certification</button>.</div>' : '') +
@@ -1425,6 +1425,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
     api('/api/certifications-import').then(function (r) { CI.limites = r.limites; CI.lecture_disponible = r.lecture_disponible; ciDessiner(); }).catch(function (x) { CI.erreur = ciMessage(x); ciDessiner(); });
   }
   window.certificatsImporter = ciOuvrir;
+  window.certificatsDeposer = function (fichiers) { ciDeposer(fichiers); };
   function ciFermer() { CI.ouvert = false; CT.certs = null; dessinerCertifications(); chargerCertifications(); }
   function ciLireFichier(f) {
     return new Promise(function (ok, ko) { var r = new FileReader(); r.onload = function () { ok(String(r.result).replace(/^data:[^,]*,/, '')); }; r.onerror = function () { ko(new Error('fichier illisible par le navigateur')); }; r.readAsDataURL(f); });
@@ -1513,7 +1514,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
   });
   document.addEventListener('change', function (ev) {
     var t = ev.target; if (!t) return;
-    if (t.id === 'ci_fichiers') { ciDeposer(t.files); return; }
     /* « Sans date de fin » cochée : la date n'a plus lieu d'être saisie. */
     if (t.hasAttribute && t.hasAttribute('data-ci-sans-fin')) { var art = t.closest('[data-ligne]'), d = art && art.querySelector('[data-ci-champ="date_validite"]'); if (d) { d.disabled = t.checked; if (t.checked) d.value = ''; } }
   });

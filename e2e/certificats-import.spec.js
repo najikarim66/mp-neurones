@@ -161,6 +161,20 @@ test('annuaire illisible : dit, le nom se saisit à la main ; lecture indisponib
   expect(m2.fiches.filter((f) => f.source === 'lecture').length).toBe(0);
 });
 
+test('le choix de fichiers ne se perd pas si l\'écran se réaffiche au même instant (champ détaché de la page)', async ({ page }) => {
+  // Défaut vu en CI le 22/12/2026 : un réaffichage tardif remplaçait le champ pendant le choix, et le dépôt se perdait sans message.
+  const m = monde(); await monter(page, m);
+  await page.evaluate(() => {
+    const champ = document.getElementById('ci_fichiers'), dt = new DataTransfer();
+    dt.items.add(new File(['sure|1'], 'habilitation-b2v.pdf', { type: 'application/pdf' }));
+    champ.remove();                       // l'écran vient de se réafficher : ce champ n'est plus dans la page
+    champ.files = dt.files;
+    champ.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await expect(page.locator('[data-vue="import-certificats"]')).toHaveAttribute('data-lot', '1');
+  await expect(page.locator('[data-ligne="L1-1"]')).toHaveAttribute('data-etat', 'prete');
+});
+
 test('au téléphone : aucun débordement horizontal', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   const m = monde(); await monter(page, m); await deposer(page);
