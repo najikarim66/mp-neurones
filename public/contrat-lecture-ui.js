@@ -77,8 +77,9 @@
     } else corps = '<input type="text" id="' + id + '" class="' + x.cadre + '" data-ctl-rubrique="' + r.cle + '" data-origine="' + e(val) + '" data-cadre="' + x.cadre + '" value="' + e(val) + '"' + (ed ? '' : ' readonly') + (x.cadre === 'non_trouvee' && !ed ? ' placeholder="non trouvée dans le contrat"' : '') + '>';
     var choix = '';
     if (x.lectures) {
-      choix = '<div class="ctl-choix" data-ctl-contradiction="' + r.cle + '"><b>Le contrat écrit cette rubrique de ' + x.lectures.length + ' façons.</b> Choisir la bonne lecture :';
-      for (var k = 0; k < x.lectures.length; k++) choix += '<label><input type="radio" name="ctl_choix_' + r.cle + '" data-ctl-choix="' + r.cle + '" value="' + k + '"' + (x.choisie === k ? ' checked' : '') + '><span>« ' + e(r.t === 'enum' ? (LIB_ENUM[x.lectures[k].valeur] || x.lectures[k].valeur) : x.lectures[k].valeur) + ' » — ' + origine(x.lectures[k]) + '</span></label>';
+      var prop = x.proposee != null && x.choisie == null;
+      choix = '<div class="ctl-choix" data-ctl-contradiction="' + r.cle + '"' + (prop ? ' data-ctl-proposee="' + x.proposee_motif + '"' : '') + '><b>Le contrat écrit cette rubrique de ' + x.lectures.length + ' façons.</b> ' + (prop ? 'La lecture ' + (x.proposee_motif === 'article' ? 'de l\'article qui la définit' : 'de la page de garde') + ' est proposée ; les autres restent ci-dessous, avec leur page : en choisir une autre si besoin.' : 'Choisir la bonne lecture :');
+      for (var k = 0; k < x.lectures.length; k++) choix += '<label><input type="radio" name="ctl_choix_' + r.cle + '" data-ctl-choix="' + r.cle + '" value="' + k + '"' + (x.choisie === k ? ' checked' : '') + '><span>« ' + e(r.t === 'enum' ? (LIB_ENUM[x.lectures[k].valeur] || x.lectures[k].valeur) : x.lectures[k].valeur) + ' » — ' + origine(x.lectures[k]) + (x.proposee === k && x.choisie == null ? ' <span class="ctl-statut marque" data-ctl-marque-proposee="1">proposée</span>' : '') + '</span></label>';
       choix += '</div>';
     }
     var note = (NOTE[x.cadre] ? '<span class="' + (x.cadre === 'main' ? '' : 'al') + '">' + NOTE[x.cadre] + '</span> ' : '') + (x.cadre !== 'a_choisir' ? origine(x) : '');

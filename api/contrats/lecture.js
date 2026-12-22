@@ -109,6 +109,8 @@ async function traiter(req, deps) {
         o.a_choisir_detail = Object.keys(rv.rubriques).filter((k) => rv.rubriques[k].lectures).map((k) => { const X = rv.rubriques[k], V = X.lectures.map((y) => norm(y.valeur)); return { rubrique: k, lectures: X.lectures.length, pages: X.lectures.map((y) => y.page), deja_choisie: X.cadre !== "a_choisir",
           variantes_d_ecriture: V.every((a) => V.every((b) => a.indexOf(b) >= 0 || b.indexOf(a) >= 0)), memes_chiffres: V.every((a) => chiffres(a) === chiffres(V[0])) }; });
         // Ce que donneraient les règles 2 sur cette même lecture (nombres seulement) : sert à vérifier une correction sur le cas réel.
+        const r3 = M.assembler(pagesLues, { regles: 3 }).rubriques;
+        o.avec_regles_3 = { a_choisir: Object.keys(r3).filter((k) => r3[k].contradiction && r3[k].proposee == null).length, proposees_d_office: Object.keys(r3).filter((k) => r3[k].proposee != null).map((k) => ({ rubrique: k, d_apres: r3[k].proposee_motif, autres_lectures: r3[k].lectures.length - 1 })) };
         const r2 = M.assembler(pagesLues, { regles: 2 }).rubriques;
         o.avec_regles_2 = { a_choisir: Object.keys(r2).filter((k) => r2[k].contradiction).length, detail: Object.keys(r2).filter((k) => r2[k].contradiction).map((k) => ({ rubrique: k, lectures: r2[k].lectures.length, pages: r2[k].lectures.map((y) => y.page) })) };
         o.non_trouvees_detail = Object.keys(rv.rubriques).filter((k) => rv.rubriques[k].cadre === "non_trouvee");
@@ -121,7 +123,8 @@ async function traiter(req, deps) {
     // Les lectures déjà faites sous une fiche de marché, ni confirmées ni fermées : la fiche propose de les reprendre au lieu de redéposer le PDF.
     const id = String(q.marcheId || "");
     const L = (await deps.lectures.lister()).filter((l) => l && l.type_doc === "lecture_contrat" && String(l.marche_id) === id && !l.confirmee && !l.abandonnee && !l.contrat_id && l.fichier && l.fichier.pages != null).sort((x, y) => (x.cree_le < y.cree_le ? 1 : -1));
-    return { status: 200, body: { ouvertes: L.map((l) => ({ lecture_id: l.id, deposee_le: l.cree_le, fichier: l.fichier.nom, pages: l.fichier.pages, lues: Object.keys(l.lectures || {}).length, corrigee: !!l.corrige, regles_a_la_reprise: effectif(l, "marche").regles })) } };
+    const faites = (await deps.lectures.lister()).filter((l) => l && l.type_doc === "lecture_contrat" && String(l.marche_id) === id && l.confirmee && l.confirmee.cible === "marche").sort((x, y) => (x.confirmee.le < y.confirmee.le ? 1 : -1));
+    return { status: 200, body: { confirmees: faites.map((l) => ({ fichier: l.fichier.nom, deposee_le: l.cree_le, confirmee_le: l.confirmee.le, confirmee_par: l.confirmee.par })), ouvertes: L.map((l) => ({ lecture_id: l.id, deposee_le: l.cree_le, fichier: l.fichier.nom, pages: l.fichier.pages, lues: Object.keys(l.lectures || {}).length, corrigee: !!l.corrige, regles_a_la_reprise: effectif(l, "marche").regles })) } };
   }
   if (!post && !q.lecture_id) return { status: 200, body: { lecture_disponible: !!deps.lectureDisponible(), limites: { max_pages: M.MAX_PAGES, max_mo: M.MAX_MO, partie_octets: PARTIE_MAX_OCTETS } } };
 
@@ -149,6 +152,17 @@ async function traiter(req, deps) {
 
   if (post && b.action === "abandonner") {
     const marcheId = String(b.marcheId || ""), motif = String(b.motif || "").replace(/\s+/g, " ").trim();
+    if (b.lecture_id) {
+      // UNE lecture, désignée (bouton « Fermer cette lecture sans rien poser » de la fiche) : tracé qui et quand ; le PDF et la lecture restent.
+      const une = await deps.lectures.lire(String(b.lecture_id));
+      if (!une || une.type_doc !== "lecture_contrat") return err(404, "Lecture introuvable");
+      if (marcheId && String(une.marche_id) !== marcheId) return err(409, "Cette lecture n'appartient pas à cette fiche");
+      if (une.confirmee) return err(409, "Cette lecture est déjà confirmée : elle ne se ferme pas");
+      if (une.abandonnee) return { status: 200, body: { ok: true, fermees: 0, deja_fermees: 1 } };
+      une.abandonnee = { par: deps.par, le: deps.maintenant(), motif: (motif.length >= 5 ? motif : "fermée à l'écran, sans rien poser").slice(0, 500) };
+      await deps.lectures.ecrire(une);
+      return { status: 200, body: { ok: true, fermees: 1, deja_fermees: 0 } };
+    }
     if (!marcheId) return err(400, "Fiche de marché non désignée");
     if (motif.length < 5) return err(400, "Motif obligatoire (5 caractères au moins)");
     const toutes = (await deps.lectures.lister()).filter((l) => l && l.type_doc === "lecture_contrat" && String(l.marche_id) === marcheId);

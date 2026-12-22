@@ -16,6 +16,9 @@ const R = require('../api/contrats/lecture.js');
 const v = (valeur, confiance = 95, article = null) => ({ valeur, confiance, article });
 const li = (num, designation, unite, quantite, prix_unitaire_ht, montant_ht, nature, plafond_ht = null, confiance = 95) => ({ num, designation, unite, quantite, prix_unitaire_ht, montant_ht, nature, plafond_ht, confiance });
 const PAGES = {
+  // Message 025 : le client et le titulaire redits autrement (sigle, membres du groupement) — la page de garde est proposée d'office.
+  'g:1': { type: 'contrat', rubriques: { numero: v('CM-7/2026'), objet: v('Maintenance des installations'), client: v('Régie Autonome de Distribution', 90), titulaire: v('Groupement Alpha Services - Bêta', 90), tva_pct: v(20) } },
+  'g:2': { type: 'contrat', rubriques: { client: v('RAD', 99, 'article 2'), titulaire: v('ALPHA SERVICES SARL AU et BETA SA', 99, 'article 2') } },
   'c:1': { type: 'contrat', rubriques: { numero: v('CM-18/2026'), objet: v('Maintenance des équipements de la gare routière', 92), marche_ref: v('Marché n° 18/2026'), client: v('Commune de Testville') } },
   'c:2': { type: 'contrat', rubriques: { objet: v('Maintenance préventive et curative des installations techniques', 90, 'article 1'), duree_mois: v(12, 97, 'article 4'), reconduction_tacite: v('oui', 93, 'article 4'), preavis_valeur: v(3, 94, 'article 5'), preavis_unite: v('mois', 94, 'article 5'), periodicite: v('trimestrielle', 64, 'article 9'), tva_pct: v(20, 96, 'article 10') },
     compte_bancaire: { present: true, article: 'article 14', numero: '011 780 0000123456789012 34' } },
@@ -209,4 +212,75 @@ test('au téléphone : les cartes du contrat sur la fiche de marché ne déborde
   const mesure = await page.evaluate(() => { const z = document.getElementById('m_contrat_cartes'); return Array.from(z.querySelectorAll('.osv-carte')).map((k) => Math.round(k.getBoundingClientRect().right)).concat([window.innerWidth]); });
   const largeur = mesure.pop();
   expect(mesure.every((d) => d <= largeur)).toBe(true);
+});
+
+/* Message 025 : page de garde proposée d'office ; fermer une lecture ; encadré après confirmation ; caution définitive sur la fiche de marché. */
+test('lecture : client et titulaire redits autrement — la page de garde est proposée, les autres lectures restent, on peut en changer', async ({ page }) => {
+  const m = monde(); await monter(page, m, { surMarche: true });
+  await page.locator('#m_contrat_cartes #ct_pdf').setInputFiles({ name: 'contrat-g.pdf', mimeType: 'application/pdf', buffer: Buffer.from('g|2') });
+  const vue = page.locator('[data-vue="lecture-contrat"]');
+  await expect(page.locator('[data-ctl-progres]')).toHaveCount(0);
+  const client = vue.locator('[data-rubrique="client"]');
+  await expect(client).toHaveAttribute('data-cadre', 'sur');
+  await expect(client.locator('#ctl_client')).toHaveValue('Régie Autonome de Distribution');
+  await expect(client.locator('[data-ctl-proposee="page_de_garde"]')).toContainText('La lecture de la page de garde est proposée');
+  await expect(client.locator('[data-ctl-choix]')).toHaveCount(2);
+  await expect(client.locator('[data-ctl-marque-proposee]')).toHaveCount(1);
+  await expect(client.locator('[data-ctl-choix]:checked')).toHaveCount(0);
+  await expect(vue.locator('[data-ctl="confirmer"]')).toBeEnabled();
+  // En changer : le choix de la personne prime, il est dit « à la main ».
+  await client.locator('[data-ctl-choix]').nth(1).check();
+  await expect(vue.locator('[data-rubrique="client"]')).toHaveAttribute('data-cadre', 'main');
+  await expect(vue.locator('#ctl_client')).toHaveValue('RAD');
+  await vue.locator('[data-ctl="confirmer"]').click();
+  await expect(page.locator('#m_contrat_cartes [data-contrat-piece]')).toHaveCount(1);
+  expect([m.fiche.client_lu, m.fiche.titulaire, m.fiche.origines.titulaire.page]).toEqual(['RAD', 'Groupement Alpha Services - Bêta', 1]);
+});
+
+test('fiche de marché : fermer une lecture sans rien poser (confirmation dans la page), puis l\'encadré dit laquelle est confirmée et propose de fermer l\'autre', async ({ page }) => {
+  const m = monde(); const ids = [];
+  for (let k = 0; k < 3; k++) { const d = await R.traiter({ method: 'POST', body: { action: 'deposer', marcheId: 'm1', nom_original: 'contrat-' + (k + 1) + '.pdf', content_type: 'application/pdf', data_base64: Buffer.from('c|3').toString('base64') } }, m.deps); ids.push(d.body.lecture_id); for (let p = 1; p <= 3; p++) await R.traiter({ method: 'POST', body: { action: 'page', lecture_id: d.body.lecture_id, page: p } }, m.deps); }
+  let dialogues = 0; page.on('dialog', (d) => { dialogues++; d.dismiss(); });
+  await monter(page, m, { surMarche: true });
+  const cadre = page.locator('[data-lectures-ouvertes]');
+  await expect(cadre).toHaveAttribute('data-lectures-ouvertes', '3');
+  const premiere = cadre.locator('[data-lecture-ouverte]').first();
+  await premiere.locator('[data-action="fermer-lecture"]').click();
+  await expect(premiere.locator('[data-fermer-confirmation]')).toContainText('le PDF et la trace de la lecture restent');
+  await premiere.locator('[data-action="fermer-lecture-non"]').click();
+  await expect(premiere.locator('[data-fermer-confirmation]')).toBeHidden();
+  expect(Object.keys(m.lectures).filter((k) => m.lectures[k].abandonnee).length).toBe(0);
+  await premiere.locator('[data-action="fermer-lecture"]').click();
+  await premiere.locator('[data-action="fermer-lecture-oui"]').click();
+  await expect(page.locator('[data-lectures-ouvertes]')).toHaveAttribute('data-lectures-ouvertes', '2');
+  const fermees = Object.keys(m.lectures).filter((k) => m.lectures[k].abandonnee);
+  expect([fermees.length, m.lectures[fermees[0]].abandonnee.par, Object.keys(m.lectures[fermees[0]].lectures).length, Object.keys(m.fiche).length]).toEqual([1, 'utilisateur.test', 3, 0]);
+  // Reprendre une des deux restantes et la confirmer.
+  await page.locator('[data-lectures-ouvertes] [data-action="reprendre-lecture"]').first().click();
+  const vue = page.locator('[data-vue="lecture-contrat"]');
+  await vue.locator('[data-ctl-contradiction="objet"] input[type=radio]').nth(0).check();
+  await vue.locator('[data-ctl="confirmer"]').click();
+  const apres = page.locator('[data-lectures-confirmees="1"]');
+  await expect(apres).toHaveAttribute('data-lectures-ouvertes', '1');
+  await expect(apres.locator('[data-lecture-confirmee]')).toContainText('confirmée le 22/12/2026');
+  await expect(apres).toContainText('1 autre lecture du même contrat reste ouverte');
+  await expect(apres.locator('[data-action="reprendre-lecture"]')).toHaveCount(0);
+  await apres.locator('[data-action="fermer-lecture"]').click();
+  await apres.locator('[data-action="fermer-lecture-oui"]').click();
+  await expect(page.locator('[data-lectures-confirmees="1"]')).toHaveAttribute('data-lectures-ouvertes', '0');
+  expect([dialogues, Object.keys(m.lectures).filter((k) => m.lectures[k].abandonnee).length, Object.keys(m.lectures).filter((k) => m.lectures[k].confirmee).length, m.fiche.bordereau.lignes.length]).toEqual([0, 2, 1, 2]);
+});
+
+test('fiche de marché qui porte son contrat : la caution définitive se cherche sur CE marché', async ({ page }) => {
+  const m = monde(); Object.assign(m.fiche, { date_notification: '2026-12-01', delai_caution_definitive_jours: 30, facturation_recurrente: true });
+  await monter(page, m, { surMarche: true });
+  const alerte = page.locator('#m_contrat_cartes [data-caution-def]');
+  await expect(alerte).toHaveAttribute('data-caution-def', 'a-deposer');
+  await expect(alerte).toContainText('aucune caution définitive sur ce marché');
+  // Une caution de bonne exécution d'un AUTRE marché ne compte pas.
+  await page.evaluate(() => { S.cautions = [{ id: 'k0', marche_id: 'autre', type: 'bonne_execution' }]; editMarche('m1'); });
+  await expect(page.locator('#m_contrat_cartes [data-caution-def]')).toHaveAttribute('data-caution-def', 'a-deposer');
+  // Celle de ce marché : déposée.
+  await page.evaluate(() => { S.cautions = [{ id: 'k0', marche_id: 'autre', type: 'bonne_execution' }, { id: 'k1', marche_id: 'm1', type: 'bonne_execution' }]; editMarche('m1'); });
+  await expect(page.locator('#m_contrat_cartes [data-caution-def]')).toHaveAttribute('data-caution-def', 'deposee');
 });

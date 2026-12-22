@@ -25,7 +25,7 @@
 }(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var SEUIL_DEFAUT = 80, MAX_PAGES = 60, MAX_MO = 20, TOLERANCE = 0.011, REGLES = 2;
+  var SEUIL_DEFAUT = 80, MAX_PAGES = 60, MAX_MO = 20, TOLERANCE = 0.011, REGLES = 3;
   var OUI_NON = ['oui', 'non'];
   /* Les rubriques lues, sous des NOMS STABLES (ils sont servis à l'ERP : ne jamais les renommer). t = texte | nombre | enum. */
   var RUBRIQUES = [
@@ -95,6 +95,25 @@
     var uni = Object.keys(vus).length; for (i = 0; i < B.length; i++) { if (vus[B[i]] === 1) { commun++; vus[B[i]] = 2; } else if (!vus[B[i]]) { vus[B[i]] = 3; uni++; } }
     return commun / uni >= 0.8;
   }
+  /* Règles 3 (décision par délégation du directeur, boîte MP message 025, 22/12/2026) — objet, client, titulaire : un contrat les redit à chaque page
+   * (nom entier puis sigle, groupement puis ses membres, objet court puis objet détaillé). La lecture de la PAGE DE GARDE, à défaut celle de l'article
+   * qui les définit, est PROPOSÉE d'office quand toutes les autres lectures n'en sont que des variantes d'écriture. Les autres lectures restent
+   * montrées avec leur page et la personne peut en changer. Une VRAIE contradiction (une lecture qui n'est pas une variante) reste « à choisir ».
+   * Variante d'un nom (client, titulaire) : mêmes mots propres une fois retirés les mots de forme (société, groupement, SARL…), ou sigle du nom entier.
+   * Variante d'un objet : les trois quarts au moins des mots du plus court se retrouvent dans l'autre. */
+  var PROPOSABLES = { objet: 'objet', client: 'nom', titulaire: 'nom' };
+  var MOTS_DE_FORME = { de: 1, du: 1, des: 1, la: 1, le: 1, les: 1, et: 1, en: 1, au: 1, aux: 1, sa: 1, sarl: 1, sarlau: 1, sas: 1, snc: 1, ste: 1, societe: 1, groupement: 1, par: 1, pour: 1 };
+  function motsPropres(v) { return sansAccents(v).replace(/[^a-z0-9]+/g, ' ').split(' ').filter(function (x) { return x.length >= 2 && !MOTS_DE_FORME[x]; }); }
+  function sigleDe(v) { return sansAccents(v).replace(/[^a-z0-9]+/g, ' ').split(' ').filter(function (x) { return x && !MOTS_DE_FORME[x]; }).map(function (x) { return x.charAt(0); }).join(''); }
+  function partCommune(A, B) { var vus = {}, i, n = 0, ua = 0, ub = 0, dans = {}; for (i = 0; i < A.length; i++) if (!vus[A[i]]) { vus[A[i]] = 1; ua++; } for (i = 0; i < B.length; i++) if (!dans[B[i]]) { dans[B[i]] = 1; ub++; if (vus[B[i]]) n++; } var petit = Math.min(ua, ub); return petit ? n / petit : 0; }
+  function varianteDe(cle, a, b) {
+    var r = { t: 'texte' }; if (memeValeur2(r, a, b)) return true;
+    if (PROPOSABLES[cle] === 'objet') { var A = motsDe(a), B = motsDe(b); return A.length >= 3 && B.length >= 3 && partCommune(A, B) >= 0.75; }
+    var X = motsPropres(a), Y = motsPropres(b); if (!X.length || !Y.length) return false;
+    if (X.length === 1 && Y.length >= 3 && X[0] === sigleDe(b)) return true;
+    if (Y.length === 1 && X.length >= 3 && Y[0] === sigleDe(a)) return true;
+    return partCommune(X, Y) === 1;
+  }
   function memeValeur(r, a, b) { return r.t === 'texte' ? sansAccents(a).replace(/[^a-z0-9]+/g, ' ').replace(/^ | $/g, '') === sansAccents(b).replace(/[^a-z0-9]+/g, ' ').replace(/^ | $/g, '') : a === b; }
 
   /* ---------- Lecture d'UNE page : la réponse du service → normalisée. Ce qui n'est pas lu reste absent ---------- */
@@ -153,12 +172,21 @@
       if (p.totaux) totaux = Object.assign({ page: p.n }, p.totaux);
       if (p.compte_bancaire && !compte) compte = { article: p.compte_bancaire.article, page: p.n };
     }
-    var rubriques = {};
+    var rubriques = {}, regles3 = !!(o && o.regles >= 3), garde = null;
+    for (k in rub) if (Object.prototype.hasOwnProperty.call(rub, k)) for (i = 0; i < rub[k].length; i++) if (garde == null || rub[k][i].page < garde) garde = rub[k][i].page;
     for (i = 0; i < RUBRIQUES.length; i++) {
-      var r = RUBRIQUES[i], L = rub[r.cle] || [], distincts = [];
-      for (k = 0; k < L.length; k++) { var deja = false; for (var d = 0; d < distincts.length; d++) if (meme(r, distincts[d].valeur, L[k].valeur)) { deja = true; if (L[k].confiance > distincts[d].confiance || (L[k].confiance === distincts[d].confiance && !distincts[d].article && L[k].article)) distincts[d] = L[k]; } if (!deja) distincts.push(L[k]); }
+      var r = RUBRIQUES[i], L = rub[r.cle] || [], distincts = [], proposable = regles3 && !!PROPOSABLES[r.cle];
+      for (k = 0; k < L.length; k++) { var deja = false; for (var d = 0; d < distincts.length; d++) if (meme(r, distincts[d].valeur, L[k].valeur)) { deja = true; if (proposable && distincts[d].page === garde) continue; if (L[k].confiance > distincts[d].confiance || (L[k].confiance === distincts[d].confiance && !distincts[d].article && L[k].article)) distincts[d] = L[k]; } if (!deja) distincts.push(L[k]); }
       rubriques[r.cle] = !distincts.length ? { trouvee: false } : (distincts.length === 1 ? { trouvee: true, valeur: distincts[0].valeur, confiance: distincts[0].confiance, page: distincts[0].page, article: distincts[0].article }
         : { trouvee: true, contradiction: true, lectures: distincts });
+      if (proposable && distincts.length > 1) {
+        var ip = -1, motif = null;
+        for (k = 0; k < distincts.length; k++) if (distincts[k].page === garde) { ip = k; motif = 'page_de_garde'; break; }
+        if (ip < 0) for (k = 0; k < distincts.length; k++) if (distincts[k].article) { ip = k; motif = 'article'; break; }
+        var toutes = ip >= 0;
+        for (k = 0; toutes && k < distincts.length; k++) if (k !== ip && !varianteDe(r.cle, distincts[ip].valeur, distincts[k].valeur)) toutes = false;
+        if (toutes) { rubriques[r.cle].proposee = ip; rubriques[r.cle].proposee_motif = motif; }
+      }
     }
     return { rubriques: rubriques, bordereau: { present: lignes.length > 0, lignes: lignes, totaux: totaux }, compte_bancaire: compte, pages_non_lues: echecs, pages_vierges: vierges, pages_sans_rubrique: autres, pages: P.length };
   }
@@ -194,6 +222,7 @@
       else if (x.contradiction) {
         var ix = sc[r.cle];
         if (ix != null && x.lectures[ix]) o = { valeur: x.lectures[ix].valeur, cadre: 'main', page: x.lectures[ix].page, article: x.lectures[ix].article, choisie: +ix };
+        else if (x.proposee != null && x.lectures[x.proposee]) { var lp = x.lectures[x.proposee]; o = { valeur: lp.valeur, cadre: conf(lp.confiance) >= seuil ? 'sur' : 'douteux', page: lp.page, article: lp.article, confiance: conf(lp.confiance), proposee: x.proposee, proposee_motif: x.proposee_motif }; }
         else { o = { valeur: null, cadre: 'a_choisir', page: null, article: null }; contradictions++; reste.push('choisir la bonne lecture : ' + r.l.toLowerCase()); }
         o.lectures = x.lectures;
       }
@@ -286,6 +315,6 @@
     return c;
   }
 
-  return { REGLES: REGLES, SEUIL_DEFAUT: SEUIL_DEFAUT, MAX_PAGES: MAX_PAGES, MAX_MO: MAX_MO, RUBRIQUES: RUBRIQUES, NATURES: NATURES, CHAMPS_LIGNE: CHAMPS_LIGNE, params: params, nombre: nombre, rubrique: rubrique,
+  return { varianteDe: varianteDe, REGLES: REGLES, SEUIL_DEFAUT: SEUIL_DEFAUT, MAX_PAGES: MAX_PAGES, MAX_MO: MAX_MO, RUBRIQUES: RUBRIQUES, NATURES: NATURES, CHAMPS_LIGNE: CHAMPS_LIGNE, params: params, nombre: nombre, rubrique: rubrique,
     lireReponsePage: lireReponsePage, fusionnerTranches: fusionnerTranches, assembler: assembler, revue: revue, champsContrat: champsContrat, fusionner: fusionner };
 }));

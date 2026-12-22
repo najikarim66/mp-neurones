@@ -1596,10 +1596,27 @@ function marcheLecturesOuvertes(marcheId){
   var z=document.getElementById('ct_ouvertes'); if(!z||z.getAttribute('data-marche')!==String(marcheId)) return;
   var t=document.getElementById('mtype'); if(t&&!t.getAttribute('data-bascule')){t.setAttribute('data-bascule','1');t.addEventListener('change',marcheContratBascule);}
   apiFetch('/api/contrat-lecture?quoi=ouvertes&marcheId='+encodeURIComponent(marcheId)).then(function(r){
-    var L=(r&&r.ouvertes)||[]; if(!document.getElementById('ct_ouvertes')) return;
-    z.innerHTML=L.length?'<div class="osv-legende" data-lectures-ouvertes="'+L.length+'" style="margin-top:10px"><b>'+L.length+' lecture'+(L.length>1?'s':'')+' du contrat déjà faite'+(L.length>1?'s':'')+' sous cette fiche, non confirmée'+(L.length>1?'s':'')+'.</b> Inutile de redéposer le PDF : en reprendre une, une seule, puis « Confirmer ».'+
-      L.map(function(x){return '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:8px" data-lecture-ouverte="1"><span>'+esc(x.fichier||'contrat.pdf')+' · déposé le '+fdat(String(x.deposee_le).slice(0,10))+' à '+esc(String(x.deposee_le).slice(11,16))+' · '+x.lues+' page'+(x.lues>1?'s':'')+' lue'+(x.lues>1?'s':'')+' sur '+x.pages+(x.corrigee?' · déjà corrigée à la main':' · jamais corrigée')+'</span><button type="button" class="btn btn-sm" data-action="reprendre-lecture" onclick="window.contratLectureOuvrir(\''+esc(x.lecture_id)+'\',{marcheId:\''+esc(marcheId)+'\'},\'marche\')">Reprendre cette lecture</button></div>';}).join('')+'</div>':'';
+    var L=(r&&r.ouvertes)||[], F=(r&&r.confirmees)||[]; if(!document.getElementById('ct_ouvertes')) return;
+    function quand(d){return fdat(String(d).slice(0,10))+' à '+esc(String(d).slice(11,16));}
+    var faites=F.map(function(x){return '<div data-lecture-confirmee="1" style="margin-top:6px"><b>Lecture confirmée</b> : '+esc(x.fichier||'contrat.pdf')+', déposé le '+quand(x.deposee_le)+' — confirmée le '+quand(x.confirmee_le)+' par '+esc(x.confirmee_par||'utilisateur non renseigné')+'. C\'est elle que porte cette fiche.</div>';}).join('');
+    var entete=F.length?(L.length?'<div style="margin-top:10px"><b>'+L.length+' autre'+(L.length>1?'s':'')+' lecture'+(L.length>1?'s':'')+' du même contrat reste'+(L.length>1?'nt':'')+' ouverte'+(L.length>1?'s':'')+'.</b> Elle'+(L.length>1?'s ne posent':' ne pose')+' rien sur la fiche : vous pouvez l'+(L.length>1?'es':'a')+' fermer.</div>':''):'<b>'+L.length+' lecture'+(L.length>1?'s':'')+' du contrat déjà faite'+(L.length>1?'s':'')+' sous cette fiche, non confirmée'+(L.length>1?'s':'')+'.</b> Inutile de redéposer le PDF : en reprendre une, une seule, puis « Confirmer ».';
+    z.innerHTML=(L.length||F.length)?'<div class="osv-legende" data-lectures-ouvertes="'+L.length+'" data-lectures-confirmees="'+F.length+'" style="margin-top:10px">'+faites+entete+
+      L.map(function(x){return '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:8px" data-lecture-ouverte="1"><span>'+esc(x.fichier||'contrat.pdf')+' · déposé le '+quand(x.deposee_le)+' · '+x.lues+' page'+(x.lues>1?'s':'')+' lue'+(x.lues>1?'s':'')+' sur '+x.pages+(x.corrigee?' · déjà corrigée à la main':' · jamais corrigée')+'</span>'+(F.length?'':'<button type="button" class="btn btn-sm" data-action="reprendre-lecture" onclick="window.contratLectureOuvrir(\''+esc(x.lecture_id)+'\',{marcheId:\''+esc(marcheId)+'\'},\'marche\')">Reprendre cette lecture</button>')+
+        '<span data-fermer-zone="1"><button type="button" class="btn btn-sm" data-action="fermer-lecture" onclick="marcheLectureFermerDemande(this)">Fermer cette lecture sans rien poser</button>'+
+        '<span data-fermer-confirmation="1" style="display:none">Fermer cette lecture ? Rien n\'est posé sur la fiche ; le PDF et la trace de la lecture restent. <button type="button" class="btn btn-sm btn-prim" data-action="fermer-lecture-oui" onclick="marcheLectureFermer(this,\''+esc(x.lecture_id)+'\',\''+esc(marcheId)+'\')">Oui, fermer</button> <button type="button" class="btn btn-sm" data-action="fermer-lecture-non" onclick="marcheLectureFermerDemande(this,true)">Non, la garder</button></span></span></div>';}).join('')+'<div id="ct_ouvertes_msg" role="status"></div></div>':'';
   }).catch(function(){ /* la carte du dépôt reste utilisable sans cette liste */ });
+}
+/* « Fermer cette lecture sans rien poser » : la confirmation se fait DANS la page (jamais de fenêtre du navigateur) ; tracé au serveur (qui, quand). */
+function marcheLectureFermerDemande(bouton,annuler){
+  var zone=bouton; while(zone&&!(zone.getAttribute&&zone.getAttribute('data-fermer-zone'))) zone=zone.parentNode; if(!zone) return;
+  zone.querySelector('[data-action="fermer-lecture"]').style.display=annuler?'':'none';
+  zone.querySelector('[data-fermer-confirmation]').style.display=annuler?'none':'';
+}
+function marcheLectureFermer(bouton,lectureId,marcheId){
+  bouton.disabled=true;
+  apiFetch('/api/contrat-lecture',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'abandonner',lecture_id:lectureId,marcheId:marcheId,motif:'fermée depuis la fiche du marché, sans rien poser'})}).then(function(){
+    toast('Lecture fermée — rien n\'a été posé, le PDF et la trace restent'); marcheLecturesOuvertes(marcheId);
+  }).catch(function(x){ bouton.disabled=false; var m=document.getElementById('ct_ouvertes_msg'); if(m) m.innerHTML='<div class="info-box info-amber" style="margin-top:8px">La lecture n\'a pas été fermée : '+esc((x&&x.message)||'erreur du serveur')+'.</div>'; });
 }
 /* À l'enregistrement de la fiche de marché : la case, le marché d'origine, la carte Facturation (si elle est affichée). */
 function marcheContratSaisie(m){
