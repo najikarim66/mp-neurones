@@ -101,18 +101,19 @@
   (aucun lecteur — écrans, cockpit, relance, lecture directe de l'ERP — n'a de drapeau à connaître) ; `retablir { archiveId, marcheId }` remet la fiche telle
   quelle avec la trace ; `lister`. La route générique de données refuse `DELETE` sur `mp_cautions` (409) ; l'écran : bouton « Annuler » (motif demandé, même
   geste que la mainlevée manuelle) ; un marché qui porte des cautions ne se supprime pas. Écrans reproduits d'après les maquettes validées le 21/12 (message 012, CC-boite\MP\pieces\) : fenêtre de motif DANS LA PAGE (plus d'invite du navigateur) et bloc replié « Cautions annulées » avec « Rétablir » ; vue « lecture en regard de la page » d'un ordre de service (`ouvrirLectureOS` : page à gauche en aperçu, valeurs lues à droite avec repère et confiance, encart « Ce que Confirmer fera ») ; fiche contrat (frise des quatre dates avec origine, alerte cautionnement, cartes Contrat / Facturation lue par l'ERP). Styles `OSV_CSS` (jetons de la charte seulement). Aucune valeur de maquette ne devient une valeur par défaut.
-- Certifications du personnel LUES CHEZ RH pour le dossier de réponse (boîte MP messages 012 et 013, 22/12/2026) : `certifications-rh` — RH est la source
-  unique ; MP lit de serveur à serveur `GET https://rh-neurones-api-fc.azurewebsites.net/api/data?action=mp-certifications` et `…mp-certification-scan`
-  par la clé d'échange existante (`MP_RELANCE_HEBDO_SECRET`, en-tête `x-mp-relance-secret`, jamais affichée, journalisée ni renvoyée au navigateur).
-  AUCUNE copie de l'annuaire : la liste n'est écrite nulle part ; seule l'attestation CHOISIE est copiée dans le Blob de l'étude
-  (`<etude>/certifications-rh/…`) et notée sur l'étude (`certifications_rh.jointes[]` avec qui, quand, et la confirmation écrite d'une expirée).
-  Règles pures dans `MPEtude` : `etatCertifRH` (jugé à la date de dépôt, sinon au jour et dit ; « expire bientôt » = paramètre `coffre_rappel_jours`),
-  `lectureCertifsRH` (réponse sans la forme convenue = ILLISIBLE, jamais une liste vide ; personne sortie jamais proposée, comptée à part),
-  `validerChoixCertifsRH` (revérifié contre une lecture fraîche ; expirée = confirmation écrite de 10 caractères au moins), `nomPieceCertifRH`
-  (mention « expirée le … » dans le nom de la pièce). Route `api/etude/certifs-rh.js` `traiter(req, deps)` : `GET/POST /api/certifications-rh`
-  (`joindre` tout ou rien, `retirer` tracé, `quoi=scan` sert l'attestation). Le zip du dossier joint ces pièces. Écran : dossier de réponse →
-  « Certifications du personnel (lues chez RH) » (`U.htmlCertifsRH`, maquette validée dans `CC-boite\MP\pieces\`, e2e `certifications-rh.spec.js`).
-  Le référentiel local `mp_certifications` et le choix « Moyens humains » restent en place, inchangés.
+- Certifications des salariés : SOURCE UNIQUE = MP (décision du directeur, 22/12/2026 09h03, boîte MP message 015 : « Les certifications doivent être
+  uniquement dans MP »). Le référentiel local `mp_certifications` (page « Certifications des salariés ») fait foi ; RH ne sert plus que l'annuaire.
+  L'écran « Certifications du personnel (lues chez RH) » livré le 22/12 au matin (messages 012-013) est RETIRÉ de l'application : bouton, écran et route
+  `/api/certifications-rh` débranchés ; ne pas les remettre. Le module `api/etude/certifs-rh.js` et sa gate `certifications-rh` restent dans le dépôt,
+  ÉTEINTS (aucune route ne les appelle) : leur appel de serveur à serveur vers RH (clé d'échange existante, jamais affichée ni journalisée) resservira
+  pour l'annuaire du lot « Importer des certificats ». Le zip du dossier joint encore d'éventuelles pièces `certifications_rh.jointes[]` déjà posées
+  (zéro en production au 22/12). Les règles de l'écran retiré sont reportées sur le choix local « Moyens humains » : `MPEtude.etatCertification(c,
+  dateDepot, aujourdhui, jours)` (jugé à la date de dépôt, sinon au jour et dit ; `bientot` = paramètre `coffre_rappel_jours`, aucune durée en dur),
+  `validerChoixMoyensHumains` (une expirée ne part que par une confirmation écrite de 10 caractères au moins, revérifiée au serveur par
+  `/api/etude-valider` et tracée par/le dans `validations.moyens_humains.choix[].confirmations[]`), `pieceCertificat` (décision de jointure et nom de
+  la pièce avec la mention « expirée le … » ; sans attestation ou annulée : jamais jointe). Écran : `U.htmlChoixPersonnel(pers, dejaIds, opts)`
+  (« Joindre quand même… », attestation absente dite), e2e `choix-personnel.spec.js`. Lot « Importer des certificats » (dépôt en lot, lecture
+  automatique, revue puis confirmation) : maquette dans `CC-boite\MP\pieces\`, à coder après validation.
 - Contrats rattachés à un marché (boîte MP message 008, 21/12/2026) : `contrats` — l'ERP lit MP par LECTURE DIRECTE de la base (compte Cosmos partagé
   `btp-pointage-db`, base `btp-pointage`, conteneurs `mp_marches` et `mp_cautions`, règle ERP « lecture seule ») : la voie existante sert, on n'en crée pas
   d'autre. Un contrat (maintenance, prestations récurrentes) = UNE fiche du conteneur **`mp_contrats`** (clé de partition `id`, autorisé dans `ALLOWED` pour la

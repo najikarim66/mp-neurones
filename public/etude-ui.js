@@ -256,7 +256,7 @@
   }
   function tableDossier(d, reg, maintenant) {
     var lignes = lignesDossier(d, maintenant), c = M.compteursDossier(lignes);
-    if (!lignes.length) return '<section class="et-card" data-section="dossier"><h2>Dossier de réponse</h2><p class="et-info">Aucune pièce relevée dans le RC : ' + e(M.A_VERIFIER) + '.</p><div class="et-btns" style="margin-top:10px"><button class="et-btn" data-crh="ouvrir">Certifications du personnel (lues chez RH)</button></div>' + crhNoteDossier(d) + '</section>';
+    if (!lignes.length) return '<section class="et-card" data-section="dossier"><h2>Dossier de réponse</h2><p class="et-info">Aucune pièce relevée dans le RC : ' + e(M.A_VERIFIER) + '.</p></section>';
     var rows = '', cur = null;
     for (var i = 0; i < lignes.length; i++) {
       var L = lignes[i];
@@ -278,7 +278,7 @@
       '<div class="et-tbl"><table><thead><tr><th>Pièce exigée</th><th>Ce que MP prépare</th><th>État</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
       (c.sans_objet ? '<p class="et-note" data-sans-objet="' + c.sans_objet + '">' + c.sans_objet + ' ligne(s) hors compteurs : cas particuliers sans objet pour Neurones (groupement, concurrent étranger…) ou pièce que le RC n\'exige pas. Elles restent affichées.</p>' : '') +
       '<p class="et-note">Trois origines : MP rédige (modèles, mémoire, planning, financier), MP joint depuis le coffre des documents de la société en vérifiant la validité à la date de dépôt, ou MP signale ce que seul quelqu\'un peut produire (qualification, signatures, banque). Rien n\'est déposé sans relecture.</p>' +
-      '<div class="et-btns" style="margin-top:10px"><button class="et-btn pri" data-fichier="dossier">Télécharger le dossier complet (zip)</button><button class="et-btn" data-fichier="moyens_humains_techniques">Moyens humains et techniques (Word)</button><button class="et-btn" data-crh="ouvrir">Certifications du personnel (lues chez RH)</button></div>' + crhNoteDossier(d) + '</section>';
+      '<div class="et-btns" style="margin-top:10px"><button class="et-btn pri" data-fichier="dossier">Télécharger le dossier complet (zip)</button><button class="et-btn" data-fichier="moyens_humains_techniques">Moyens humains et techniques (Word)</button></div></section>';
   }
   /* Kit AO (DG 04/12/2026, méthode Kénitra) : jalons CPS, notation et seuil, éviction, marques imposées, exigences de l'offre, hypothèses, risques. */
   function carteKit(r, reg) {
@@ -560,7 +560,6 @@
     var corps = total ? '<div class="et-tbl"><table><thead><tr><th>Certification</th><th>Organisme</th><th>Numéro</th><th>Obtenue le</th><th>Validité</th><th>Fichier</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>'
       : '<div class="et-info" data-vide="1">Aucune certification enregistrée. Ajoutez-les une à une (salarié choisi dans la liste RH), ou importez un tableau (Excel ou CSV : colonnes Nom et Certification au moins, puis organisme, numéro, date d\'obtention, fin de validité).</div>';
     return cssTag() + '<div class="et-wrap" data-ecran="certifications">' + alertes + '<section class="et-card"><h2>Certifications techniques des salariés <small>' + total + ' certification' + (total > 1 ? 's' : '') + ' pour ' + groupes.length + ' salarié' + (groupes.length > 1 ? 's' : '') + '</small></h2>' +
-      '<p class="et-note" data-source-rh="1">La source de référence est désormais la fiche du salarié chez RH. Pour un dossier de réponse, les attestations se joignent depuis l\'écran « Certifications du personnel (lues chez RH) », ouvert dans le dossier de réponse de l\'étude : <button class="et-btn sm" data-crh="etudes">Ouvrir les études d\'AO</button></p>' +
       boutonsImport('cert') + corps +
       '<p class="et-note">Le personnel vient de RH (lecture seule : nom et fonction). Dans le dossier de réponse d\'un AO, « Moyens humains » liste les certifications des personnes choisies ; les certificats scannés encore valides sont joints au dossier complet. Une certification expirée reste affichée et nommée, jamais jointe.</p></section>' +
       sectionAnnulees(certs, 'cert', function (f) { return (f.personne_nom || 'salarié non renseigné') + ' — ' + M.libelleCertification(f); }) + '</div>';
@@ -580,14 +579,31 @@
       }).join('') + '</div>';
   }
   /* Choix des noms pour « Moyens humains » : personnel RH avec ses certifications (état à la date de dépôt). */
-  function htmlChoixPersonnel(pers, dejaIds) {
+  /* Choix de l'équipe (« Moyens humains ») sur le référentiel LOCAL des certifications (source unique, boîte MP message 015, 22/12/2026) :
+   * état de chaque certification jugé à la date de dépôt de l'offre (sinon au jour, et c'est dit), « expire bientôt » sur le rappel du coffre,
+   * attestation absente dite, et une expirée ne part dans le dossier que par une confirmation écrite (« Joindre quand même… »).
+   * opts = { base: 'depot' | 'jour', date_reference, confirmations: { <id de certification>: texte déjà confirmé } }. */
+  function htmlChoixPersonnel(pers, dejaIds, opts) {
+    opts = opts || {};
     var deja = {}; (dejaIds || []).forEach(function (x) { deja[x] = 1; });
+    var confs = opts.confirmations || {};
     if (!(pers || []).length) return '<div class="et-info">Aucun salarié actif lu dans RH.</div>';
-    return '<div style="font-size:13px;margin-bottom:8px">Personnel actif (RH, lecture seule : nom et fonction) et ses certifications techniques. Cochez l\'équipe affectée :</div>' +
+    var jugement = opts.base === 'depot' ? 'États des certifications jugés à la date de dépôt de l\'offre, le ' + e(M.dateFR(opts.date_reference)) + '.'
+      : (opts.base === 'jour' ? '<b data-mh-sans-depot="1">Date de dépôt non renseignée sur l\'étude</b> : les états des certifications sont jugés à ce jour (' + e(M.dateFR(opts.date_reference)) + ').' : '');
+    return CRH_CSS + '<div class="crh" data-vue="choix-personnel"' + (opts.base ? ' data-base="' + e(opts.base) + '"' : '') + '><div style="font-size:13px;margin-bottom:8px">Personnel actif (RH, lecture seule : nom et fonction) et ses certifications techniques (référentiel de MP). Cochez l\'équipe affectée. ' + jugement + '</div>' +
       '<input class="fc" type="search" data-filtre-lignes="1" placeholder="Filtrer (nom, fonction, certification)" style="margin-bottom:8px;font-size:14px"><div style="max-height:55vh;overflow:auto">' + pers.map(function (x, i) {
-        var certs = (x.certifications || []).map(function (c) { var st = c.etat || M.etatCertification(c, null, null); return '<span class="et-tag ' + (st.rouge ? 'bad' : 'ok') + '" style="margin:2px 4px 0 0">' + e(M.libelleCertification(c)) + (st.rouge ? ' : ' + e(st.libelle) : '') + '</span>'; }).join('');
-        return '<label data-recherche="' + e(M.sansAccents([x.nom, x.poste, (x.certifications || []).map(function (c) { return c.intitule + ' ' + (c.organisme || ''); }).join(' ')].join(' '))) + '" style="display:flex;gap:8px;margin:6px 0;font-size:14px;align-items:flex-start"><input type="checkbox" class="et-pers-ck" data-i="' + i + '"' + (deja[x.id] ? ' checked' : '') + '><span>' + e(x.nom) + ' — ' + e(x.poste) + (certs ? '<div style="margin-top:3px">' + certs + '</div>' : '<div class="et-note">aucune certification enregistrée</div>') + '</span></label>';
-      }).join('') + '</div>';
+        var certs = (x.certifications || []).map(function (c) {
+          var st = c.etat || M.etatCertification(c, null, null), exp = st.etat === 'expire' || st.etat === 'expire_avant_depot', deb = confs[c.id] || '';
+          var ligne = '<div data-certif="' + e(c.intitule || '') + '" data-etat="' + e(st.etat) + '" style="margin-top:4px"><b>' + e(M.libelleCertification(c)) + '</b> <span class="crh-statut ' + (CRH_TON[st.etat] || '') + '">' + e(st.libelle) + '</span>' +
+            (c.scan ? '' : ' <span class="crh-muet" data-mh-sans-scan="1">attestation absente : rien à joindre</span>') +
+            (exp && c.scan ? ' <button type="button" class="crh-btn sm" data-mh-quand-meme="' + e(c.id) + '">Joindre quand même…</button>' : '') + '</div>';
+          if (exp && c.scan) ligne += '<div class="crh-etat alerte" data-mh-mention="1">Une certification expirée n\'est pas jointe au dossier. « Joindre quand même » demande une confirmation écrite : l\'attestation part alors dans le dossier avec la mention « expirée le ' + e(M.dateFR(M.dateISO(c.date_validite))) + ' ».</div>' +
+            '<div class="crh-conf" data-cert="' + e(c.id) + '"' + (deb ? '' : ' hidden') + ' style="margin-left:0"><label for="mh_conf_' + i + '_' + e(c.id) + '">Confirmation écrite (' + M.CONFIRMATION_EXPIREE_MIN + ' caractères au moins) — tracée avec votre nom et l\'heure ; elle ne vaut que si la personne est cochée</label><textarea id="mh_conf_' + i + '_' + e(c.id) + '" class="mh-conf-txt" data-i="' + i + '" data-cert="' + e(c.id) + '">' + e(deb) + '</textarea></div>';
+          return ligne;
+        }).join('');
+        return '<div data-recherche="' + e(M.sansAccents([x.nom, x.poste, (x.certifications || []).map(function (c) { return c.intitule + ' ' + (c.organisme || ''); }).join(' ')].join(' '))) + '" data-personne="' + e(x.nom) + '" style="margin:8px 0;font-size:14px"><label style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" class="et-pers-ck" data-i="' + i + '"' + (deja[x.id] ? ' checked' : '') + '><span>' + e(x.nom) + ' — ' + e(x.poste) + '</span></label>' +
+          '<div style="margin-left:26px">' + (certs || '<div class="et-note">aucune certification enregistrée</div>') + '</div></div>';
+      }).join('') + '</div></div>';
   }
   /* Aperçu d'un import : ce qui serait importé (cochable) et ce qui est écarté, avec son motif (doctrine §7). */
   function htmlApercuImport(a, schema) {
@@ -673,9 +689,7 @@
       '<div class="et-scroll"><table class="et-liste"><thead><tr><th>Référence</th><th>Objet</th><th>Maître d\'ouvrage</th><th>Type</th><th>État</th><th>Faite le</th><th>Coût</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div></section></div>';
   }
 
-  /* ---------- Certifications du personnel lues chez RH — à joindre au dossier (maquette validée, boîte MP message 013, 22/12/2026) ----------
-   * Constructeur PUR (exécuté par la gate d'écran) : rep = réponse de GET /api/certifications-rh ; ctx = { ref, objet, etudeId, veilleId }.
-   * Couleurs par les jetons de la charte seulement. Rien n'est coché d'office hors ce qui est DÉJÀ joint au dossier. */
+  /* Styles des états de certification et de la confirmation écrite (composants validés par la maquette du message 013, jetons de la charte). */
   var CRH_CSS = '<style>' +
     '.crh{font-size:14px;line-height:1.45;color:var(--charte-encre)}' +
     '.crh-fil{font-size:13px;color:var(--charte-encre2);margin-bottom:6px}' +
@@ -707,66 +721,10 @@
     '.crh-barre{display:flex;gap:12px;justify-content:space-between;align-items:center;flex-wrap:wrap;width:100%;font-size:14px}.crh-barre .b{display:flex;gap:8px;flex-wrap:wrap}' +
     '@media (max-width:760px){.crh-cert{grid-template-columns:28px minmax(0,1fr);row-gap:4px}.crh-cert .e,.crh-cert .a{grid-column:2}.crh h3{font-size:20px}.crh-conf{margin-left:0}}' +
     '</style>';
-  var CRH_TON = { valide: 'succes', bientot: 'alerte', expiree: 'refus', sans_fin: '', illisible: 'alerte' };
+  var CRH_TON = { valide: 'succes', bientot: 'alerte', expire: 'refus', expire_avant_depot: 'refus', sans_validite: '', absente: 'refus' };
   function pluriel(n, un, plusieurs) { return n + ' ' + (n > 1 ? plusieurs : un); }
-  function crhPied(nb) {
-    return '<div class="crh-barre"><span data-crh-compte="' + nb + '">' + pluriel(nb, 'attestation cochée', 'attestations cochées') + ' · elles seront copiées dans le dossier de réponse, nommées par la personne et l\'intitulé.</span>' +
-      '<span class="b"><button class="crh-btn" data-crh="retirer">Ne rien joindre</button><button class="crh-btn prim" data-crh="joindre">Joindre au dossier</button></span></div>';
-  }
-  /* Sous le dossier de réponse : ce qui est déjà joint depuis RH, en mots (zéro s'écrit aussi). */
-  function crhNoteDossier(d) {
-    var j = ((d && d.courante && d.courante.certifications_rh) || {}).jointes || [], x = 0, i;
-    for (i = 0; i < j.length; i++) if (j[i].expiree) x++;
-    return '<p class="et-note" data-crh-jointes="' + j.length + '">Certifications du personnel : ' + (j.length ? pluriel(j.length, 'attestation lue chez RH et jointe', 'attestations lues chez RH et jointes') + ' au dossier' + (x ? ' (dont ' + pluriel(x, 'expirée', 'expirées') + ', mention portée sur la pièce)' : '') : 'aucune attestation lue chez RH jointe au dossier') + '.</p>';
-  }
-  function htmlCertifsRH(rep, ctx) {
-    rep = rep || {}; ctx = ctx || {};
-    var L = rep.lecture, dejaJ = {}, i, k;
-    for (i = 0; i < (rep.jointes || []).length; i++) dejaJ[rep.jointes[i].personne + '|' + rep.jointes[i].certification] = rep.jointes[i];
-    var tete = '<div class="crh-fil">Études d\'AO › ' + e(ctx.ref || 'AO non renseigné') + (ctx.objet ? ' — ' + e(ctx.objet) : '') + ' › Dossier de réponse › Certifications du personnel</div>' +
-      '<h3>Certifications du personnel — à joindre au dossier</h3>' +
-      '<p class="crh-sous">Les personnes et leurs certifications sont lues chez RH à l\'ouverture de cet écran. Rien n\'est recopié dans MP : seule l\'attestation choisie est jointe au dossier.</p>';
-    var main = 'La saisie à la main reste possible : <button class="crh-lien" data-crh="main">déposer une attestation dans le dossier</button>.';
-    if (!L) {
-      var corps = rep.refusee
-        ? '<div class="crh-etat alerte" data-crh-etat="refusee"><span class="crh-statut alerte">Liaison refusée</span> ' + e(rep.refusee) + '. À signaler au directeur ; la saisie à la main reste possible : <button class="crh-lien" data-crh="main">déposer une attestation dans le dossier</button>.</div>'
-        : '<div class="crh-etat refus" data-crh-etat="illisible"><span class="crh-statut refus">RH illisible</span> La liste du personnel n\'a pas pu être lue chez RH (' + e(rep.illisible || 'raison non rendue') + '). Rien n\'est proposé, rien n\'est compté comme « aucune certification ». ' + main + '</div>';
-      return { html: CRH_CSS + '<div class="crh" data-vue="certifications-rh" data-lecture="0">' + tete + '<div class="crh-source"><span class="crh-statut ' + (rep.refusee ? 'alerte' : 'refus') + '">Non lu chez RH</span><span>Aucune liste n\'est affichée.</span><button class="crh-btn sm" style="margin-left:auto" data-crh="relire">Relire</button></div>' +
-        '<section class="crh-carte" aria-label="États de la lecture">' + corps + '</section><div data-crh-err="1" role="alert"></div></div>', pied: '', nb: 0 };
-    }
-    var jugement = L.base === 'depot' ? 'dépôt de l\'offre le <b>' + e(M.dateFR(L.date_reference)) + '</b> : les états ci-dessous sont jugés à cette date.'
-      : '<b data-crh-sans-depot="1">date de dépôt non renseignée sur l\'étude</b> : les états ci-dessous sont jugés à ce jour (' + e(M.dateFR(L.date_reference)) + ').';
-    var source = '<div class="crh-source" data-crh-base="' + e(L.base) + '"><span class="crh-statut succes">Lu chez RH</span><span>le ' + e(dateHeure(L.lu_le).replace(/,? (\d{2}:\d{2})$/, ' à $1')) + ' · ' +
-      pluriel(L.nb_personnes, 'personne active', 'personnes actives') + ' · ' + pluriel(L.nb_certifications, 'certification', 'certifications') + ' · ' + jugement + '</span><button class="crh-btn sm" style="margin-left:auto" data-crh="relire">Relire</button></div>';
-    var blocs = '', nb = 0;
-    for (i = 0; i < L.personnes.length; i++) {
-      var p = L.personnes[i], lignes = '';
-      for (k = 0; k < p.certifications.length; k++) {
-        var c = p.certifications[k], et = c.etat, cle = p.cle + '|' + c.cle, j = dejaJ[cle], exp = !!et.expiree;
-        var coche = !!j && c.joignable; if (coche) nb++;
-        var attrs = ' data-p="' + e(p.cle) + '" data-c="' + e(c.cle) + '"';
-        var action = !c.joignable ? '<span class="crh-muet" data-crh-sans-scan="1">' + (et.illisible ? e(et.detail) : 'attestation absente chez RH : rien à joindre') + '</span>'
-          : (exp ? '<button class="crh-btn sm" data-crh="quand-meme"' + attrs + '>Joindre quand même…</button>'
-            : '<a class="crh-lien" target="_blank" rel="noopener" href="/api/certifications-rh?etudeId=' + encodeURIComponent(ctx.etudeId || '') + '&veilleId=' + encodeURIComponent(ctx.veilleId || '') + '&quoi=scan&personne=' + encodeURIComponent(p.cle) + '&certification=' + encodeURIComponent(c.cle) + '">Voir l\'attestation</a>');
-        lignes += '<div class="crh-cert" data-certif="' + e(c.intitule) + '" data-etat="' + e(et.cle) + '"><input type="checkbox" class="crh-ck"' + attrs + (exp ? ' data-expiree="1"' : '') + (coche ? ' checked' : '') + (!c.joignable || (exp && !coche) ? ' disabled' : '') +
-          ' aria-label="' + (c.joignable ? 'Joindre la certification ' : 'Certification sans attestation : ') + e(c.intitule) + '"><div class="t"><b>' + e(c.intitule) + '</b><span class="crh-muet">' + e(c.organisme || 'organisme non renseigné') + ' · ' + (c.obtenue_le ? 'obtenue le ' + e(M.dateFR(c.obtenue_le)) : 'date d\'obtention non renseignée') + '</span></div>' +
-          '<div class="e"><span class="crh-statut ' + (CRH_TON[et.cle] || '') + '">' + e(et.libelle) + '</span>' + (et.detail && !et.illisible ? ' <span class="crh-muet">' + e(et.detail) + '</span>' : '') + '</div><div class="a">' + action + '</div></div>';
-        if (exp && c.joignable) lignes += '<div class="crh-etat alerte" data-crh-mention="1">« Joindre quand même » demande une confirmation écrite : l\'attestation part dans le dossier avec la mention « expirée le ' + e(M.dateFR(et.fin)) + ' ».</div>' +
-          '<div class="crh-conf"' + attrs + (coche ? '' : ' hidden') + '><label for="crh_conf_' + i + '_' + k + '">Confirmation écrite (' + M.CONFIRMATION_EXPIREE_MIN + ' caractères au moins) — tracée avec votre nom et l\'heure</label><textarea id="crh_conf_' + i + '_' + k + '" class="crh-conf-txt"' + attrs + '>' + e(j && j.confirmation ? j.confirmation : '') + '</textarea></div>';
-      }
-      if (!p.certifications.length) lignes = '<div class="crh-vide" data-crh-aucune="1">Aucune certification saisie chez RH pour cette personne.</div>';
-      blocs += '<div class="crh-personne' + (i ? '' : ' premiere') + '" data-personne="' + e(p.nom) + '"><div class="crh-qui"><b>' + e(p.nom) + '</b><span class="crh-muet">' + e(p.poste) + '</span></div>' + lignes + '</div>';
-    }
-    if (!L.personnes.length) blocs = '<div class="crh-vide" data-crh-personne-aucune="1">RH ne rend aucune personne active.</div>';
-    var vus = L.nb_personnes + L.sorties_ecartees;
-    var exclus = '<p class="crh-muet" data-crh-exclus="' + L.sorties_ecartees + '" style="margin:10px 0 0">Lu chez RH : ' + pluriel(vus, 'personne', 'personnes') + ' · ' + pluriel(L.nb_personnes, 'proposée', 'proposées') + ' · ' +
-      pluriel(L.sorties_ecartees, 'sortie, non proposée', 'sorties, non proposées') + ' · ' + pluriel(L.illisibles, 'certification illisible chez RH, non proposée', 'certifications illisibles chez RH, non proposées') + '.</p>';
-    return { html: CRH_CSS + '<div class="crh" data-vue="certifications-rh" data-lecture="1">' + tete + source +
-      '<section class="crh-carte" aria-label="Personnes actives et leurs certifications"><h4>Personnes actives <span class="crh-muet">— cocher les attestations à joindre ; une certification expirée ne se coche pas d\'elle-même</span></h4>' + blocs + exclus + '</section>' +
-      '<div data-crh-err="1" role="alert"></div></div>', pied: crhPied(nb), nb: nb };
-  }
 
-  return { htmlCertifsRH: htmlCertifsRH, crhNoteDossier: crhNoteDossier, CSS: CSS, htmlEtude: htmlEtude, htmlEtudes: htmlEtudes, htmlCoffre: htmlCoffre, htmlParams: htmlParams, lignesDossier: lignesDossier, EN_COURS: EN_COURS, dateHeure: dateHeure, usd: usd,
+  return { CSS: CSS, htmlEtude: htmlEtude, htmlEtudes: htmlEtudes, htmlCoffre: htmlCoffre, htmlParams: htmlParams, lignesDossier: lignesDossier, EN_COURS: EN_COURS, dateHeure: dateHeure, usd: usd,
     htmlReferences: htmlReferences, htmlCertifications: htmlCertifications, htmlChoixReferences: htmlChoixReferences, htmlChoixPersonnel: htmlChoixPersonnel, htmlApercuImport: htmlApercuImport };
 }));
 
@@ -937,9 +895,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
     api('/api/etude-fichier?id=' + encodeURIComponent(c.id) + '&veilleId=' + encodeURIComponent(c.veilleId) + '&quoi=personnel').then(function (r) {
       var pers = (r && r.personnel) || [];
       var dejaIds = ((c.validations && c.validations.moyens_humains && c.validations.moyens_humains.choix) || []).map(function (x) { return x.id; });
-      var h = U.htmlChoixPersonnel(pers, dejaIds) + '<div class="et-note">Pour compléter les certifications : menu « Certifications des salariés ».</div>';
+      var dejaConf = {}; ((c.validations && c.validations.moyens_humains && c.validations.moyens_humains.choix) || []).forEach(function (x) { (x.confirmations || []).forEach(function (k) { dejaConf[k.cert_id] = k.texte; }); });
+      var h = U.htmlChoixPersonnel(pers, dejaIds, { base: r.base, date_reference: r.date_reference, confirmations: dejaConf }) + '<div class="et-note">Pour compléter les certifications : menu « Certifications des salariés ».</div>';
       window.openMod('Moyens humains : choisir les noms', h, function () {
-        var ch = []; document.querySelectorAll('.et-pers-ck').forEach(function (k) { if (k.checked) { var x = pers[+k.getAttribute('data-i')]; ch.push({ id: x.id, nom: x.nom, poste: x.poste }); } });
+        var ch = []; document.querySelectorAll('.et-pers-ck').forEach(function (k) { if (k.checked) { var x = pers[+k.getAttribute('data-i')], cf = []; document.querySelectorAll('.mh-conf-txt[data-i="' + k.getAttribute('data-i') + '"]').forEach(function (ta) { if (ta.value.replace(/\s+/g, '')) cf.push({ cert_id: ta.getAttribute('data-cert'), texte: ta.value }); }); var o = { id: x.id, nom: x.nom, poste: x.poste }; if (cf.length) o.confirmations = cf; ch.push(o); } });
         envoyerValidation('moyens_humains', ch); /* un seul choix de noms, partagé par « Moyens humains » et « Moyens humains et techniques » */
       });
     }).catch(function (x) { msg('Personnel illisible : ' + x.message); });
@@ -1313,68 +1272,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
     if (al.length) boxes += box('data-a-traiter-coffre', al.length, 'À traiter : ' + al.length + ' document(s) de la société expiré(s), expirant sous ' + jours + ' jours, ou à validité à renseigner', al.map(function (a) { return window.esc(a.libelle) + ' — ' + window.esc(a.texte); }).join(' · '), "nav('coffre')");
     return boxes + h;
   };
-  /* Certifications du personnel lues chez RH (boîte MP message 013, 22/12/2026) : fenêtre large ouverte depuis le dossier de réponse.
-   * La liste n'est gardée nulle part : elle est relue à chaque ouverture. */
-  var CR = { rep: null };
-  function crhUrl() { var c = E.data.courante; return '/api/certifications-rh?etudeId=' + encodeURIComponent(c.id) + '&veilleId=' + encodeURIComponent(c.veilleId); }
-  function crhMessage(x) { var t = String((x && x.message) || x || ''), m = t.match(/"error"\s*:\s*"((?:[^"\\]|\\.)*)"/); if (m) { try { return JSON.parse('"' + m[1] + '"'); } catch (z) { return m[1]; } } return t; }
-  function crhDessiner() {
-    var c = E.data.courante, box = document.getElementById('mbox'); if (!box) return;
-    var f = E.data.fiche || {}, v = E.data.veille || {};
-    var out = U.htmlCertifsRH(CR.rep, { ref: f.ref || v.reference_ao || c.ref || 'AO sans référence', objet: f.objet || v.objet || c.objet, etudeId: c.id, veilleId: c.veilleId });
-    var corps = box.querySelector('.mb2'), pied = box.querySelector('.mf');
-    if (corps) corps.innerHTML = out.html;
-    if (pied) pied.innerHTML = out.pied || '<button class="btn btn-prim" onclick="closeMod()">Fermer</button>';
-  }
-  function crhCharger() {
-    var corps = document.querySelector('#mbox .mb2'); if (corps) corps.innerHTML = '<div style="padding:20px;font-size:14px" data-crh-attente="1">Lecture chez RH…</div>';
-    api(crhUrl()).then(function (r) { CR.rep = r; crhDessiner(); }).catch(function (x) { CR.rep = { illisible: crhMessage(x) }; crhDessiner(); });
-  }
-  function ouvrirCertifsRH() {
-    if (!E.data || !E.data.courante) return;
-    window.openMod('Certifications du personnel', '', null);
-    document.getElementById('mbox').classList.add('large');
-    crhCharger();
-  }
-  window.etudeCertifsRH = ouvrirCertifsRH;
-  function crhCompter() {
-    var n = document.querySelectorAll('#mbox .crh-ck:checked').length, pied = document.querySelector('#mbox .mf [data-crh-compte]');
-    if (pied) { pied.setAttribute('data-crh-compte', n); pied.textContent = n + ' ' + (n > 1 ? 'attestations cochées' : 'attestation cochée') + ' · elles seront copiées dans le dossier de réponse, nommées par la personne et l\'intitulé.'; }
-  }
-  function crhErreur(t) { var z = document.querySelector('#mbox [data-crh-err]'); if (z) { z.innerHTML = t ? '<div class="crh-etat refus">' + window.esc(t) + '</div>' : ''; if (t && z.scrollIntoView) z.scrollIntoView({ block: 'nearest' }); } }
-  function crhPaire(el) { return '[data-p="' + el.getAttribute('data-p') + '"][data-c="' + el.getAttribute('data-c') + '"]'; }
-  function crhEnvoyer(corps, ok) {
-    var c = E.data.courante; corps.etudeId = c.id; corps.veilleId = c.veilleId; crhErreur('');
-    api('/api/certifications-rh', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corps) })
-      .then(function () { window.closeMod(); msg(ok, true); charger(); })
-      .catch(function (x) { crhErreur(crhMessage(x)); });
-  }
+  /* Choix « Moyens humains » (boîte MP 015) : une certification expirée ne se joint que par une confirmation écrite ; la zone s'ouvre sur « Joindre quand même… ». */
   document.addEventListener('click', function (ev) {
-    var t = ev.target && ev.target.closest ? ev.target.closest('[data-crh]') : null; if (!t) return;
-    var a = t.getAttribute('data-crh');
-    if (a === 'ouvrir') { ouvrirCertifsRH(); return; }
-    if (a === 'relire') { crhCharger(); return; }
-    if (a === 'etudes') { window.etudesOuvrir(); return; }
-    if (a === 'main') { window.closeMod(); var n = document.querySelector('.ni[data-page="certifications"]'); if (n) n.click(); return; }
-    if (a === 'quand-meme') { var z = document.querySelector('#mbox .crh-conf' + crhPaire(t)); if (z) { z.hidden = false; var ta = z.querySelector('textarea'); if (ta) ta.focus(); } return; }
-    if (a === 'retirer') { crhEnvoyer({ action: 'retirer' }, 'Aucune attestation de certification jointe au dossier'); return; }
-    if (a === 'joindre') {
-      var choix = [];
-      document.querySelectorAll('#mbox .crh-ck:checked').forEach(function (k) {
-        var ta = document.querySelector('#mbox .crh-conf-txt' + crhPaire(k));
-        choix.push({ personne: k.getAttribute('data-p'), certification: k.getAttribute('data-c'), confirmation: ta ? ta.value : null });
-      });
-      if (!choix.length) { crhErreur('Aucune attestation cochée : cocher au moins une attestation, ou choisir « Ne rien joindre ».'); return; }
-      crhEnvoyer({ action: 'joindre', choix: choix }, choix.length + (choix.length > 1 ? ' attestations jointes' : ' attestation jointe') + ' au dossier');
-    }
-  });
-  document.addEventListener('change', function (ev) { if (ev.target && ev.target.classList && ev.target.classList.contains('crh-ck')) crhCompter(); });
-  /* Une expirée ne se coche que par sa confirmation écrite : la case suit le texte (dix caractères au moins). */
-  document.addEventListener('input', function (ev) {
-    var t = ev.target; if (!t || !t.classList || !t.classList.contains('crh-conf-txt')) return;
-    var k = document.querySelector('#mbox .crh-ck' + crhPaire(t)); if (!k) return;
-    var ok = t.value.replace(/\s+/g, ' ').replace(/^ | $/g, '').length >= M.CONFIRMATION_EXPIREE_MIN;
-    k.disabled = !ok; k.checked = ok; crhCompter();
+    var t = ev.target && ev.target.closest ? ev.target.closest('[data-mh-quand-meme]') : null; if (!t) return;
+    var z = document.querySelector('#mbox .crh-conf[data-cert="' + t.getAttribute('data-mh-quand-meme') + '"]'); if (z) { z.hidden = false; var ta = z.querySelector('textarea'); if (ta) ta.focus(); }
   });
 
   function chargerATraiter() {

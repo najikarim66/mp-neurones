@@ -1039,13 +1039,58 @@
   }
 
   /* ---------- Certifications des salariés : état, rattachement au personnel, alertes ---------- */
-  function etatCertification(c, dateDepot, aujourdhui) {
+  function etatCertification(c, dateDepot, aujourdhui, joursBientot) {
     if (!c || c.archive) return { etat: 'absente', rouge: true, libelle: 'Certification annulée' };
     var val = dateISO(c.date_validite), dep = dateISO(dateDepot), auj = dateISO(aujourdhui);
     if (!val) return { etat: 'sans_validite', rouge: false, libelle: 'Sans date de fin de validité (permanente ou non renseignée)' };
     if (auj && val < auj) return { etat: 'expire', rouge: true, libelle: 'Expirée le ' + dateFR(val) };
     if (dep && val < dep) return { etat: 'expire_avant_depot', rouge: true, libelle: 'Expire le ' + dateFR(val) + ', avant le dépôt du ' + dateFR(dep) };
+    /* « Expire bientôt » (boîte MP 013 et 015) : fin de validité dans les N jours qui suivent la date de jugement (le dépôt, sinon ce jour) ; N = rappel du coffre. */
+    var refJ = dep || auj;
+    if (joursBientot != null && refJ) { var nj = joursEntreDates(refJ, val); if (nj <= joursBientot) return { etat: 'bientot', rouge: false, bientot: true, libelle: 'Expire bientôt : le ' + dateFR(val) + ', ' + nj + ' jour' + (nj > 1 ? 's' : '') + (dep ? ' après le dépôt' : ' après ce jour') }; }
     return { etat: 'valide', rouge: false, libelle: 'Valide jusqu\'au ' + dateFR(val) };
+  }
+  /* Choix « Moyens humains » revérifié au serveur (boîte MP 015) : une certification expirée ne part dans le dossier que par une confirmation
+   * écrite (10 caractères au moins) ; elle doit appartenir à la personne choisie, être expirée et porter une attestation.
+   * choix = [{ id, nom, poste, confirmations: [{ cert_id, texte }] }] ; personnel = personnes avec leurs certifications et leur état. */
+  function validerChoixMoyensHumains(choix, personnel) {
+    var erreurs = [], out = [], i, k, n;
+    if (!Array.isArray(choix)) return { ok: false, erreurs: ['choix illisible'], choix: [] };
+    for (i = 0; i < choix.length; i++) {
+      var ch = choix[i] || {}, p = null, confs = [];
+      for (k = 0; k < (personnel || []).length; k++) if (personnel[k].id === ch.id) p = personnel[k];
+      var L = Array.isArray(ch.confirmations) ? ch.confirmations : [];
+      for (k = 0; k < L.length; k++) {
+        var cf = L[k] || {}, texte = String(cf.texte == null ? '' : cf.texte).replace(/\s+/g, ' ').replace(/^ | $/g, ''), ct = null;
+        if (!texte) continue;
+        for (n = 0; p && n < (p.certifications || []).length; n++) if (p.certifications[n].id === cf.cert_id) ct = p.certifications[n];
+        var nomP = ch.nom || 'personne non renseignée';
+        if (!ct) { erreurs.push(nomP + ' : la certification confirmée n\'existe plus pour cette personne'); continue; }
+        var et = ct.etat || {};
+        if (et.etat !== 'expire' && et.etat !== 'expire_avant_depot') { erreurs.push(nomP + ' — ' + ct.intitule + ' : la certification n\'est pas expirée, aucune confirmation à donner'); continue; }
+        if (!ct.scan) { erreurs.push(nomP + ' — ' + ct.intitule + ' : attestation absente, rien à joindre'); continue; }
+        if (texte.length < CONFIRMATION_EXPIREE_MIN) { erreurs.push(nomP + ' — ' + ct.intitule + ' : confirmation écrite trop courte (' + CONFIRMATION_EXPIREE_MIN + ' caractères au moins)'); continue; }
+        confs.push({ cert_id: ct.id, texte: texte.slice(0, 500), mention: 'expirée le ' + dateFR(dateISO(ct.date_validite)) });
+      }
+      var o = { id: ch.id, nom: ch.nom, poste: ch.poste }; if (confs.length) o.confirmations = confs;
+      out.push(o);
+    }
+    return { ok: !erreurs.length, erreurs: erreurs, choix: out };
+  }
+  /* Le certificat d'une personne choisie part-il dans le dossier, et sous quel nom ? Sans attestation : non. Expirée : seulement par la
+   * confirmation écrite du choix, et la pièce porte la mention de l'expiration. Rend null ou { nom, expiree }. */
+  function pieceCertificat(personne, ct) {
+    if (!ct || !ct.scan || !ct.scan.blob) return null;
+    var rouge = !!(ct.etat && ct.etat.rouge), conf = rouge ? confirmationExpiree(personne, ct.id) : null;
+    if (rouge && (!conf || (ct.etat.etat !== 'expire' && ct.etat.etat !== 'expire_avant_depot'))) return null;
+    var sur = function (x) { return String(x || '').replace(/[\\/:*?"<>|]/g, '-'); };
+    return { nom: 'Certificat - ' + sur(personne && personne.nom) + ' - ' + sur(ct.intitule) + (conf ? ' (' + sur(conf.mention) + ')' : '') + '.' + (ct.scan.ext || 'pdf'), expiree: !!conf };
+  }
+  /* La confirmation écrite d'une certification expirée dans un choix validé, ou null. */
+  function confirmationExpiree(personne, certId) {
+    var L = (personne && personne.confirmations) || [];
+    for (var i = 0; i < L.length; i++) if (L[i] && L[i].cert_id === certId && L[i].texte) return L[i];
+    return null;
   }
   function libelleCertification(c) { return (c.intitule || 'certification non renseignée') + (c.niveau ? ' ' + c.niveau : '') + (c.organisme ? ' (' + c.organisme + ')' : ''); }
   /* Certifications actives d'une personne du RH : par identifiant, sinon par nom (sans accents ni casse). */
@@ -1962,7 +2007,7 @@
     lireReponseReference: lireReponseReference, ficheDepuisLecture: ficheDepuisLecture, confirmerFiche: confirmerFiche, A_CONFIRMER_REF: A_CONFIRMER_REF,
     classerPageLot: classerPageLot, fusionnerLecturesLot: fusionnerLecturesLot, grouperPagesLot: grouperPagesLot, libellePages: libellePages,
     documentPresentation: documentPresentation, RISQUE_TYPES: RISQUE_TYPES, appliquerConformite: appliquerConformite, totalNotation: totalNotation, libelleEquivalent: libelleEquivalent, normaliserMarche: normaliserMarche, cleDoublonReference: cleDoublonReference, trouverDoublonReference: trouverDoublonReference, confirmationAutomatique: confirmationAutomatique, complementsDoublon: complementsDoublon, miseAJourDoublon: miseAJourDoublon, dateReference: dateReference, trierReferencesRecentes: trierReferencesRecentes,
-    etatCertification: etatCertification, libelleCertification: libelleCertification, certificationsDe: certificationsDe, alertesCertifications: alertesCertifications, grouperCertifications: grouperCertifications, personnelActif: personnelActif, etatCertifRH: etatCertifRH, lectureCertifsRH: lectureCertifsRH, validerChoixCertifsRH: validerChoixCertifsRH, nomPieceCertifRH: nomPieceCertifRH, CONFIRMATION_EXPIREE_MIN: CONFIRMATION_EXPIREE_MIN, CATEGORIES_EFFECTIF: CATEGORIES_EFFECTIF, categorieEffectif: categorieEffectif, effectifParCategorie: effectifParCategorie,
+    etatCertification: etatCertification, libelleCertification: libelleCertification, certificationsDe: certificationsDe, alertesCertifications: alertesCertifications, grouperCertifications: grouperCertifications, personnelActif: personnelActif, validerChoixMoyensHumains: validerChoixMoyensHumains, confirmationExpiree: confirmationExpiree, pieceCertificat: pieceCertificat, etatCertifRH: etatCertifRH, lectureCertifsRH: lectureCertifsRH, validerChoixCertifsRH: validerChoixCertifsRH, nomPieceCertifRH: nomPieceCertifRH, CONFIRMATION_EXPIREE_MIN: CONFIRMATION_EXPIREE_MIN, CATEGORIES_EFFECTIF: CATEGORIES_EFFECTIF, categorieEffectif: categorieEffectif, effectifParCategorie: effectifParCategorie,
     originePiece: originePiece, ligneDossier: ligneDossier, compteursDossier: compteursDossier,
     lireBordereauFeuilles: lireBordereauFeuilles, choisirFeuilles: choisirFeuilles, tableurBordereau: tableurBordereau, contexteDialogue: contexteDialogue, appliquerModifications: appliquerModifications, libelleModification: libelleModification, numerosCites: numerosCites, chercherPA: chercherPA, prixVente: prixVente, categorieArticle: categorieArticle, MARGES_DEFAUT: MARGES_DEFAUT, COEF_PA_DEFAUT: COEF_PA_DEFAUT, CATEGORIES: CATEGORIES, totauxBordereau: totauxBordereau,
     eligiblePreEtude: eligiblePreEtude, cleRefus: cleRefus, motifDejaEtudie: motifDejaEtudie, etudesAPurger: etudesAPurger, etudesAPurgerAuto: etudesAPurgerAuto,

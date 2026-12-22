@@ -26,7 +26,6 @@
 "use strict";
 const { BlobServiceClient, BlobSASPermissions } = require("@azure/storage-blob");
 const MPEtude = require("../etude-calc.js");
-const CRH = require("./certifs-rh.js");
 const DLG = require("./dialogue.js");
 const DCE = require("./dce.js");
 const APERCU = require("./apercu.js");
@@ -603,11 +602,11 @@ async function personnel(db) {
   return MPEtude.personnelActif(r.resources, new Date().toISOString().slice(0, 10));
 }
 /* Personnel RH avec ses certifications actives (référentiel mp_certifications), état à la date de dépôt. */
-function avecCertifications(personnes, certs, dateDepot, auj) {
-  return (personnes || []).map((p) => Object.assign({}, p, { certifications: MPEtude.certificationsDe(certs, p).map((c) => Object.assign({}, c, { etat: MPEtude.etatCertification(c, dateDepot, auj) })) }));
+function avecCertifications(personnes, certs, dateDepot, auj, jours) {
+  return (personnes || []).map((p) => Object.assign({}, p, { certifications: MPEtude.certificationsDe(certs, p).map((c) => Object.assign({}, c, { etat: MPEtude.etatCertification(c, dateDepot, auj, jours) })) }));
 }
 async function personnelAvecCertifications(db, dateDepot) {
-  return avecCertifications(await personnel(db), await lireFiches(db, C_CERTIFS), dateDepot, new Date().toISOString().slice(0, 10));
+  return avecCertifications(await personnel(db), await lireFiches(db, C_CERTIFS), dateDepot, new Date().toISOString().slice(0, 10), (await lireParams(db)).coffre_rappel_jours);
 }
 /* Toutes les références de la société (référentiel + marchés MP), triées par proximité avec l'objet ; les 3 premières sont proposées. */
 async function referencesPour(db, objet, coffre) {
@@ -657,7 +656,7 @@ async function contextePieces(db, etude) {
     marges: params.marges || MPEtude.MARGES_DEFAUT, coef_pa: params.coef_pa != null ? params.coef_pa : MPEtude.COEF_PA_DEFAUT, marques: r.marques || [], assomptions: r.assomptions || [], notesBordereau,
     articles: arts, totaux: MPEtude.totauxBordereau(arts, est), memoire: r.memoire || [], conformite: r.conformite || [],
     sousDetail: sd.length ? sd : lourds, sousDetailMotif: sd.length ? "Articles demandés par le RC." : "Le RC ne désigne pas d'articles : les 10 articles les plus lourds (PA × quantité) sont proposés.",
-    modeleDce: modeles.join(", "), outillage: await outillage(db), personnel: avecCertifications(valid.moyens_humains ? valid.moyens_humains.choix : [], certs, dateDepot, auj),
+    modeleDce: modeles.join(", "), outillage: await outillage(db), personnel: avecCertifications(valid.moyens_humains ? valid.moyens_humains.choix : [], certs, dateDepot, auj, params.coffre_rappel_jours),
     personnelValide: !!valid.moyens_humains, effectif, references: refs, referencesToutes: toutesRefs, referencesValidees: !!valid.references,
     banque: (fiche && fiche.caution_prov && fiche.caution_prov.banque) || null, cautionMontant: MPEtude.nombre(faits.caution_provisoire && faits.caution_provisoire.valeur) || (fiche && fiche.caution_prov && fiche.caution_prov.montant) || null,
     dateLimite: fiche && fiche.date_limite ? MPEtude.dateFR(fiche.date_limite) + (fiche.heure_limite ? " à " + fiche.heure_limite : "") : (faits.date_limite ? faits.date_limite.valeur : null),
@@ -737,7 +736,7 @@ async function dossierComplet(db, etude, c) {
   // Références choisies : leur attestation de bonne exécution (coffre) est jointe ; personnel choisi : ses certificats scannés encore valides.
   const sur = (s) => String(s || "").replace(/[\\/:*?"<>|]/g, "-");
   const lRef = lignes.find((l) => l.type === "references"), lMh = lignes.find((l) => l.type === "moyens_humains" || l.type === "moyens_humains_techniques");
-  let nbAtt = 0, nbCert = 0;
+  let nbAtt = 0, nbCert = 0, nbCertExp = 0;
   if (lRef && (etude.validations || {}).references) for (const r of c.references || []) {
     const d = r.attestation_coffre_id ? c.coffre.find((x) => x.id === r.attestation_coffre_id) : null, v = d ? MPEtude.versionCourante(d) : null;
     if (!v || faits["coffre_" + d.id]) continue;
@@ -745,9 +744,11 @@ async function dossierComplet(db, etude, c) {
     pieces.push({ dossier: lRef.dossier, nom: "Attestation de bonne execution - " + sur(r.marche_ref || r.client) + "." + (v.ext || "pdf"), buffer: await cont.getBlobClient(v.blob).downloadToBuffer() });
   }
   if (lMh && (etude.validations || {}).moyens_humains) for (const p of c.personnel || []) for (const ct of p.certifications || []) {
-    if (!ct.scan || !ct.scan.blob || (ct.etat && ct.etat.rouge) || faits["cert_" + ct.id]) continue;
-    faits["cert_" + ct.id] = 1; nbCert++;
-    pieces.push({ dossier: lMh.dossier, nom: "Certificat - " + sur(p.nom) + " - " + sur(ct.intitule) + "." + (ct.scan.ext || "pdf"), buffer: await cont.getBlobClient(ct.scan.blob).downloadToBuffer() });
+    // Expirée (boîte MP 015) : jamais jointe sans la confirmation écrite et tracée du choix ; jointe, sa pièce porte la mention de l'expiration.
+    const pc = faits["cert_" + ct.id] ? null : MPEtude.pieceCertificat(p, ct);
+    if (!pc) continue;
+    faits["cert_" + ct.id] = 1; nbCert++; if (pc.expiree) nbCertExp++;
+    pieces.push({ dossier: lMh.dossier, nom: pc.nom, buffer: await cont.getBlobClient(ct.scan.blob).downloadToBuffer() });
   }
   // Attestations choisies chez RH (écran « Certifications du personnel ») : copiées dans le dossier, l'expirée porte sa mention dans son nom.
   let nbRh = 0, nbRhExp = 0;
@@ -758,7 +759,7 @@ async function dossierComplet(db, etude, c) {
   }
   if (lMh && nbRh) lMh.fichier = (lMh.fichier || "") + " + " + nbRh + " attestation(s) de certification lue(s) chez RH" + (nbRhExp ? " (dont " + nbRhExp + " expirée(s), mention portée sur la pièce)" : "");
   if (lRef && nbAtt) lRef.fichier = (lRef.fichier || "") + " + " + nbAtt + " attestation(s) de bonne exécution";
-  if (lMh && nbCert) lMh.fichier = (lMh.fichier || "") + " + " + nbCert + " certificat(s) du personnel";
+  if (lMh && nbCert) lMh.fichier = (lMh.fichier || "") + " + " + nbCert + " certificat(s) du personnel" + (nbCertExp ? " (dont " + nbCertExp + " expirée(s), jointe(s) sur confirmation écrite, mention portée sur la pièce)" : "");
   return SO.zipDossier({ ref: etude.ref, lignes, pieces });
 }
 
@@ -776,7 +777,6 @@ const DEPS = {
     catch (e) { lot.archive_erreur = e.message; }
   },
   telecharger: (blob) => blobSvc().getContainerClient(B_COFFRE).getBlobClient(blob).downloadToBuffer(),
-  appelRH: (action, query) => CRH.appelRHParDefaut(action, query),
   lireScanEtude: (blob) => blobSvc().getContainerClient(B_ETUDES).getBlobClient(blob).downloadToBuffer(),
   lire: (octets, mime, ctx, modele) => CIA.lire(octets, mime, ctx, modele),
   televerser: async (blob, octets, mime) => (await conteneurBlob(B_COFFRE)).getBlockBlobClient(blob).uploadData(octets, { blobHTTPHeaders: { blobContentType: mime } }),
@@ -1129,24 +1129,17 @@ module.exports = async function routesEtude(fn, context, req, outils) {
       const e = (await C.item(b.etudeId, b.veilleId).read()).resource;
       if (!e) { json(404, { error: "Étude introuvable" }); return true; }
       e.validations = e.validations || {};
-      e.validations[b.quoi] = { choix: b.choix.slice(0, 60), par, le: maintenantISO() };
+      let choixValide = b.choix.slice(0, 60);
+      if (b.quoi === "moyens_humains") {
+        let dateDepot = null; try { const f = await lireFiche(db, await lireVeille(db, e.veilleId)); dateDepot = f ? f.date_limite : null; } catch (x) { dateDepot = null; }
+        const v = MPEtude.validerChoixMoyensHumains(choixValide, await personnelAvecCertifications(db, dateDepot));
+        if (!v.ok) { json(409, { error: "Choix non enregistré : " + v.erreurs.join(" ; "), erreurs: v.erreurs }); return true; }
+        const quand = maintenantISO();
+        choixValide = v.choix.map((p) => p.confirmations ? Object.assign({}, p, { confirmations: p.confirmations.map((c) => Object.assign({}, c, { par, le: quand })) }) : p);
+      }
+      e.validations[b.quoi] = { choix: choixValide, par, le: maintenantISO() };
       await C.items.upsert(e);
       json(200, { ok: true, validations: e.validations });
-      return true;
-    }
-    /* Certifications des salariés lues chez RH pour le dossier de réponse (boîte MP 012-013, 22/12/2026) : etude/certifs-rh.js. */
-    if (fn === "certificationsRh") {
-      const C = db.container(C_ETUDES);
-      const r = await CRH.traiter(req, {
-        appelRH: DEPS.appelRH, par, maintenant: maintenantISO,
-        lireEtude: async (id, veilleId) => { try { return (await C.item(id, veilleId).read()).resource || null; } catch (x) { return null; } },
-        ecrireEtude: (e) => C.items.upsert(e),
-        dateDepot: async (e) => { try { const f = await lireFiche(db, await lireVeille(db, e.veilleId)); return f ? f.date_limite : null; } catch (x) { return null; } },
-        jours: async () => (await lireParams(db)).coffre_rappel_jours,
-        ecrireScan: async (nom, octets, mime) => (await conteneurBlob(B_ETUDES)).getBlockBlobClient(nom).uploadData(octets, { blobHTTPHeaders: { blobContentType: mime } })
-      });
-      if (r.binaire) context.res = { status: 200, isRaw: true, body: r.binaire.octets, headers: { "Content-Type": r.binaire.mime, "X-Content-Type-Options": "nosniff", "Content-Disposition": "inline; filename=\"" + r.binaire.nom + "\"", "Cache-Control": "no-store" } };
-      else { json(r.status, r.body); context.res.headers["Cache-Control"] = "no-store"; }
       return true;
     }
     if (fn === "etudeFichier") {
@@ -1173,7 +1166,7 @@ module.exports = async function routesEtude(fn, context, req, outils) {
       const c = await contextePieces(db, e);
       let buf, nom;
       if (q.quoi === "dossier") { buf = await dossierComplet(db, e, c); nom = "Dossier de reponse - AO " + String(e.ref || "").replace(/[\\/:*?"<>|]/g, "-") + ".zip"; }
-      else if (q.quoi === "personnel") { json(200, { personnel: await personnelAvecCertifications(db, c.fiche ? c.fiche.date_limite : null) }); return true; }
+      else if (q.quoi === "personnel") { const dd = c.fiche ? MPEtude.dateISO(c.fiche.date_limite) : null; json(200, { personnel: await personnelAvecCertifications(db, dd), base: dd ? "depot" : "jour", date_reference: dd || new Date().toISOString().slice(0, 10) }); return true; }
       else if (PIECES[q.quoi]) { buf = await PIECES[q.quoi].gen(c); nom = PIECES[q.quoi].nom; }
       else { json(400, { error: "Pièce inconnue" }); return true; }
       const rep = reponseFichier(q, buf, nom);

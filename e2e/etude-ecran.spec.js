@@ -211,9 +211,6 @@ test('Référentiels : références clients et certifications des salariés (DG 
   await expect(page.locator('tr[data-cert-etat="expire"]')).toHaveCount(1);
   await expect(page.locator('button[data-cert-voir="cert_a"]')).toHaveCount(1);
   await expect(page.locator('[data-ecran="certifications"]')).toContainText('hors de la liste RH');
-  // Message 014 (22/12/2026) : la source de référence est la fiche du salarié chez RH, dit en une ligne avec le lien.
-  await expect(page.locator('[data-source-rh]')).toContainText('La source de référence est désormais la fiche du salarié chez RH');
-  await expect(page.locator('[data-source-rh] [data-crh="etudes"]')).toHaveCount(1);
   lis = await controlerLisibilite(page);
   expect(lis.petits).toEqual([]); expect(lis.tronques).toEqual([]);
   // Choix par AO : l'onglet Dossier propose toutes les références (les proposées cochées) et le personnel avec ses certifications.
