@@ -1167,7 +1167,8 @@ module.exports = async function routesEtude(fn, context, req, outils) {
       const CLOT = await conteneurFiches(db, C_LOTS), CCERT = await conteneurFiches(db, C_CERTIFS);
       const r = await CIMP.traiter(req, {
         par, maintenant: maintenantISO, nouvelId: (p) => p + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 7), params: () => lireParams(db),
-        lots: { lire: async (id) => { try { return (await CLOT.item(id, id).read()).resource || null; } catch (x) { return null; } }, creer: (l) => CLOT.items.create(l), ecrire: (l) => CLOT.items.upsert(l) },
+        lots: { lire: async (id) => { try { return (await CLOT.item(id, id).read()).resource || null; } catch (x) { return null; } }, creer: (l) => CLOT.items.create(l), ecrire: (l) => CLOT.items.upsert(l),
+          lister: async () => (await CLOT.items.query("SELECT * FROM c WHERE c.type_doc = 'lot_certificats'").fetchAll()).resources },
         blobs: { ecrire: (nom, oct, mime) => DEPS.televerser(nom, oct, mime), lire: (nom) => DEPS.telecharger(nom) },
         pdf: LP, lire: (oct, mime) => OCRC.lirePageCertificat(oct, mime), lectureDisponible: () => OCRC.disponible(), annuaire: annuaireRH,
         certifications: { lister: () => lireFiches(db, C_CERTIFS), creer: (f) => CCERT.items.create(f) }

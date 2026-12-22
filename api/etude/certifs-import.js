@@ -8,6 +8,7 @@
  * tout ou rien : l'attestation est copiée, la fiche créée, puis la ligne marquée — une ligne déjà faite n'est jamais refaite.
  *
  *   GET  /api/certifications-import                          → limites, lecture disponible
+ *   GET  /api/certifications-import?quoi=lots                → les lots déposés, en NOMBRES seulement (lecture seule, aucun nom)
  *   GET  /api/certifications-import?lot_id=                  → la revue du lot (lignes, bilan, annuaire)
  *   GET  /api/certifications-import?lot_id=&ligne=&quoi=page → la page d'attestation de la ligne (affichée par le navigateur)
  *   POST { action: "ouvrir" }                                 → un lot vide
@@ -50,6 +51,15 @@ async function revue(lot, deps) {
 
 async function traiter(req, deps) {
   const q = (req && req.query) || {}, b = (req && req.body) || {}, post = String((req && req.method) || "GET").toUpperCase() === "POST";
+  if (!post && q.quoi === "lots") {
+    // Relecture des dépôts (boîte MP message 017) : des nombres et des dates techniques, rien d'autre — ni nom, ni intitulé, ni nom de fichier.
+    const P = await deps.params(), A = await lireAnnuaire(deps), existants = await deps.certifications.lister();
+    const lots = (await deps.lots.lister()).filter((l) => l && l.type_doc === "lot_certificats").sort((x, y) => (x.cree_le < y.cree_le ? 1 : -1));
+    return { status: 200, body: { nombre: lots.length, annuaire_illisible: A.personnes ? null : A.illisible, lots: lots.slice(0, 20).map((l) => {
+      const b = M.bilan(l, (l.lignes || []).map((x) => M.revueLigne(x, A.personnes, existants, P)));
+      return Object.assign({ cree_le: l.cree_le }, b, { lignes_corrigees: (l.lignes || []).filter((x) => x.corrige).length, pages: (l.fichiers || []).reduce((n, f) => n + (f.pages || 0), 0) });
+    }) } };
+  }
   if (!post && !q.lot_id) return { status: 200, body: { limites: M.params(await deps.params()), lecture_disponible: !!deps.lectureDisponible() } };
   if (post && b.action === "ouvrir") {
     const lot = { id: deps.nouvelId("lotcert_"), type_doc: "lot_certificats", cree_le: deps.maintenant(), cree_par: deps.par, fichiers: [], lignes: [] };

@@ -49,7 +49,7 @@ function monde(o) {
   var deps = {
     par: 'utilisateur.test', maintenant: function () { return '2026-12-22T10:00:00.000Z'; }, nouvelId: function (p) { return p + (++n); },
     params: function () { return Promise.resolve(o.params || {}); },
-    lots: { lire: function (id) { return Promise.resolve(lots[id] ? JSON.parse(JSON.stringify(lots[id])) : null); }, creer: function (l) { lots[l.id] = JSON.parse(JSON.stringify(l)); return Promise.resolve(); }, ecrire: function (l) { lots[l.id] = JSON.parse(JSON.stringify(l)); return Promise.resolve(); } },
+    lots: { lister: function () { return Promise.resolve(Object.keys(lots).map(function (k) { return JSON.parse(JSON.stringify(lots[k])); })); }, lire: function (id) { return Promise.resolve(lots[id] ? JSON.parse(JSON.stringify(lots[id])) : null); }, creer: function (l) { lots[l.id] = JSON.parse(JSON.stringify(l)); return Promise.resolve(); }, ecrire: function (l) { lots[l.id] = JSON.parse(JSON.stringify(l)); return Promise.resolve(); } },
     blobs: { ecrire: function (nom, oct) { if (o.blobKO && /^certifications\//.test(nom)) return Promise.reject(new Error('stockage indisponible')); blobs[nom] = Buffer.from(oct); return Promise.resolve(); }, lire: function (nom) { return blobs[nom] ? Promise.resolve(blobs[nom]) : Promise.reject(new Error('absent')); } },
     /* PDF factice : « nom|pages » ; une page extraite = « nom:p ». */
     pdf: { nombrePages: function (oct) { var t = oct.toString(); if (t.indexOf('CASSE') === 0) return Promise.reject(new Error('x')); return Promise.resolve(parseInt(t.split('|')[1] || '1', 10)); },
@@ -199,6 +199,12 @@ function L(rv, id) { return rv.body.lignes.filter(function (x) { return x.id ===
   eq('fichier arrêté par le navigateur (déclaré sans contenu) : refusé avec sa raison, compté dans le lot, rien de stocké', [/trop lourd : 30 Mo/.test(dec.refuse), m6.lots[lot6].fichiers.filter(function (x) { return x.refuse; }).length, Object.keys(m6.blobs).length], [true, 3, 1]);
   eq('fichier déclaré sans contenu et sans motif de refus : « non transmis », jamais accepté vide', /fichier (vide|non transmis)/.test((await post(monde().deps ? m3 : m3, { action: 'fichier', lot_id: lot3, nom_fichier: 'vide.pdf', mime: 'application/pdf', contenu: '' })).body.refuse), true);
   eq('lot inconnu → 404 ; action inconnue → 400', [(await get(m6, { lot_id: 'x' })).status, (await post(m6, { action: 'detruire', lot_id: lot6 })).status], [404, 400]);
+
+  console.log('\n=== Relecture des lots : nombres seulement ===');
+  var ll = await get(m, { quoi: 'lots' });
+  eq('liste des lots : un lot, ses nombres', [ll.status, ll.body.nombre, ll.body.lots[0].fichiers_deposes, ll.body.lots[0].fichiers_refuses, ll.body.lots[0].certificats_lus, ll.body.lots[0].confirmes, ll.body.lots[0].pages], [200, 1, 5, 2, 4, 3, 4]);
+  check('liste des lots : ni nom, ni intitulé, ni nom de fichier, ni identifiant', !/Exemple|Modele|Essai|Fictive|Habilitation|Travail|\.pdf|\.jpg|lotcert_/.test(JSON.stringify(ll.body)), JSON.stringify(ll.body).slice(0, 200));
+  eq('liste vide : zéro dit', (await get(monde(), { quoi: 'lots' })).body.nombre, 0);
 
   console.log('\n=== Rien de lu n\'est journalisé ===');
   var fs = require('fs'), path = require('path');
