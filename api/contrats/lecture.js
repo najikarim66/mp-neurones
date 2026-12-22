@@ -76,6 +76,10 @@ async function traiter(req, deps) {
   if (!post && q.quoi === "lectures") {
     // Relecture des dépôts (boîte MP message 019) : des nombres, des oui/non et des dates techniques — ni nom, ni référence, ni nom de fichier, ni montant.
     const P = await deps.params(), L = (await deps.lectures.lister()).filter((l) => l && l.type_doc === "lecture_contrat").sort((x, y) => (x.cree_le < y.cree_le ? 1 : -1));
+    const tousContrats = deps.contrats.lister ? await deps.contrats.lister() : [];
+    const instant = (id) => { const m = String(id || "").match(/(\d{13})/); return m ? new Date(+m[1]).toISOString() : null; };
+    const chiffres = (s) => String(s || "").replace(/\D+/g, " ").trim();
+    const fiches = {}; for (const l of L.slice(0, 20)) if (!fiches[l.marche_id]) fiches[l.marche_id] = await deps.marches.lire(l.marche_id);
     return { status: 200, body: { nombre: L.length, lectures: L.slice(0, 20).map((l) => {
       const dur = Object.keys(l.durees || {}).map((k) => l.durees[k]), pagesLues = Object.keys(l.lectures || {}).map((k) => l.lectures[k]);
       const o = { cree_le: l.cree_le, depot: l.depot ? l.depot.mode : "un_appel", depot_parties: l.depot ? l.depot.parties : 1, depot_acheve: l.fichier.pages != null, taille_mo: Math.round((l.fichier.taille || 0) / 1024 / 1024 * 10) / 10,
@@ -83,7 +87,18 @@ async function traiter(req, deps) {
         pages_par_tranches: pagesLues.filter((p) => p.tranches).length, tranches_max: pagesLues.reduce((n, p) => Math.max(n, p.tranches || 0), 0), relectures: l.relectures || 0,
         duree_max_ms: dur.length ? Math.max.apply(null, dur.map((d) => d.max_ms)) : null, duree_moyenne_ms: dur.length ? Math.round(dur.reduce((n, d) => n + d.total_ms / d.appels, 0) / dur.length) : null, appels: dur.reduce((n, d) => n + d.appels, 0),
         corrigee: !!l.corrige, confirmee: !!l.confirmee, contrat_cree: l.confirmee ? !!l.confirmee.cree : null };
-      if (l.fichier.pages != null) { const rv = M.revue(M.assembler(pagesLues), l.saisie, P, { marche_ref: l.marche_ref }); Object.assign(o, { rubriques: { sures: rv.bilan.sures, douteuses: rv.bilan.douteuses, a_la_main: rv.bilan.a_la_main, non_trouvees: rv.bilan.non_trouvees, a_choisir: rv.bilan.a_choisir }, bordereau_present: rv.bordereau.present, lignes: rv.bilan.lignes, lignes_a_verifier: rv.bilan.lignes_a_verifier, ecarts: rv.bilan.ecarts, pages_vierges: rv.bilan.pages_vierges, compte_bancaire_mentionne: !!rv.compte_bancaire, autre_marche_cite: !!rv.alerte_marche, confirmable: rv.confirmable }); }
+      // Sous quelle fiche de marché ce contrat est-il déposé ? (oui/non et dates techniques : aucune référence, aucun nom)
+      const fm = fiches[l.marche_id] || null, cr = fm ? instant(fm.id) : null;
+      o.fiche_de_depot = fm ? { type: fm.type || null, statut: fm.statut || null, creee_le: cr ? cr.slice(0, 16) + "Z" : null, creee_le_jour_du_depot: !!cr && cr.slice(0, 10) === String(l.cree_le).slice(0, 10), contrats_deja_rattaches: tousContrats.filter((c) => String(c.marche_id) === String(fm.id)).length, sur_contrat_existant: !!l.contrat_id } : { introuvable: true };
+      if (l.fichier.pages != null) { const rv = M.revue(M.assembler(pagesLues), l.saisie, P, { marche_ref: l.marche_ref });
+        // Ce qui reste à faire et où le contrat se contredit : noms des rubriques, nombre de lectures et pages — jamais les valeurs.
+        const norm = (s) => String(s == null ? "" : s).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+        o.reste = rv.reste.map((x) => x.replace(/ : .*$/, "")).filter((x, i, a) => a.indexOf(x) === i);
+        o.a_choisir_detail = Object.keys(rv.rubriques).filter((k) => rv.rubriques[k].lectures).map((k) => { const X = rv.rubriques[k], V = X.lectures.map((y) => norm(y.valeur)); return { rubrique: k, lectures: X.lectures.length, pages: X.lectures.map((y) => y.page), deja_choisie: X.cadre !== "a_choisir",
+          variantes_d_ecriture: V.every((a) => V.every((b) => a.indexOf(b) >= 0 || b.indexOf(a) >= 0)), memes_chiffres: V.every((a) => chiffres(a) === chiffres(V[0])) }; });
+        o.non_trouvees_detail = Object.keys(rv.rubriques).filter((k) => rv.rubriques[k].cadre === "non_trouvee");
+        o.lignes_a_verifier_motifs = rv.bordereau.lignes.filter((x) => x.a_verifier).map((x) => x.motifs);
+        o.marche_cite = { lu: rv.rubriques.marche_ref.valeur != null, alerte: !!rv.alerte_marche, memes_chiffres_que_la_fiche: rv.rubriques.marche_ref.valeur != null && chiffres(rv.rubriques.marche_ref.valeur) === chiffres(l.marche_ref), chiffres_de_la_fiche_dans_le_contrat: rv.rubriques.marche_ref.valeur != null && !!chiffres(l.marche_ref) && chiffres(rv.rubriques.marche_ref.valeur).indexOf(chiffres(l.marche_ref)) >= 0 }; Object.assign(o, { rubriques: { sures: rv.bilan.sures, douteuses: rv.bilan.douteuses, a_la_main: rv.bilan.a_la_main, non_trouvees: rv.bilan.non_trouvees, a_choisir: rv.bilan.a_choisir }, bordereau_present: rv.bordereau.present, lignes: rv.bilan.lignes, lignes_a_verifier: rv.bilan.lignes_a_verifier, ecarts: rv.bilan.ecarts, pages_vierges: rv.bilan.pages_vierges, compte_bancaire_mentionne: !!rv.compte_bancaire, autre_marche_cite: !!rv.alerte_marche, confirmable: rv.confirmable }); }
       return o;
     }) } };
   }

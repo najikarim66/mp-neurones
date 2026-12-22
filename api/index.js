@@ -1055,7 +1055,7 @@ module.exports = async function (context, req) {
         params: () => require("./etude/routes.js")._interne.lireParams(db),
         horloge: () => Date.now(),
         lectures: { lire: lireDoc(CL), creer: (l) => CL.items.create(l), ecrire: (l) => CL.items.upsert(l), lister: async () => (await CL.items.query("SELECT * FROM c WHERE c.type_doc = 'lecture_contrat'").fetchAll()).resources },
-        marches: { lire: lireDoc(CM) }, contrats: { lire: lireDoc(CC), creer: (c) => CC.items.create(c), ecrire: (c) => CC.items.upsert(c) },
+        marches: { lire: lireDoc(CM) }, contrats: { lire: lireDoc(CC), creer: (c) => CC.items.create(c), ecrire: (c) => CC.items.upsert(c), lister: async () => (await CC.items.query("SELECT c.id, c.marche_id FROM c").fetchAll()).resources },
         blobs: { ecrire: async (nom, oct, mime) => (await blobC()).getBlockBlobClient(nom).uploadData(oct, { blobHTTPHeaders: { blobContentType: mime } }), lire: async (nom) => (await blobC()).getBlobClient(nom).downloadToBuffer(),
           // Envoi par parties : chaque partie est un bloc du stockage, le fichier n'existe qu'une fois les blocs assemblés.
           ecrirePartie: async (nom, n, oct) => (await blobC()).getBlockBlobClient(nom).stageBlock(Buffer.from("partie-" + String(n).padStart(4, "0")).toString("base64"), oct, oct.length),

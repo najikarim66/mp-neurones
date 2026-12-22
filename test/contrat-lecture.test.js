@@ -215,6 +215,10 @@ async function lireTout(m, id, pages) { for (var p = 1; p <= pages; p++) await p
   eq('relecture des dépôts : nombres et oui/non', [ll.status, ll.body.nombre, x7.depot, x7.depot_parties, x7.depot_acheve, x7.pages, x7.pages_lues, x7.pages_non_lues, x7.pages_par_tranches, x7.tranches_max, x7.relectures, x7.lignes, x7.ecarts, x7.confirmee, x7.bordereau_present], [200, 1, 'parties', 2, true, 3, 2, 1, 1, 3, 1, 19, 0, false, true]);
   eq('durées de lecture gardées : la plus lente et la moyenne (horloge factice de 7 s par appel)', [x7.duree_max_ms, x7.duree_moyenne_ms, x7.appels], [7000, 7000, 9]);
   check('relecture des dépôts : ni nom de fichier, ni référence, ni objet, ni montant, ni identifiant', !/scan\.pdf|CM-77|Maintenance|Prestation|18\/2026|leccontrat_|1900|2280/.test(JSON.stringify(ll.body)), JSON.stringify(ll.body).slice(0, 300));
+  eq('relecture : sous quelle fiche, ce qui reste à faire, où le contrat se contredit — sans aucune valeur', [x7.fiche_de_depot.type, x7.fiche_de_depot.statut, x7.fiche_de_depot.contrats_deja_rattaches, x7.reste, x7.a_choisir_detail, x7.marche_cite.alerte], ['services', 'en_cours', 0, [], [], false]);
+  var xm = (await get(m, { quoi: 'lectures' })).body.lectures[0];
+  eq('relecture du contrat piégé : la contradiction est nommée par sa rubrique, ses pages, et dite « déjà choisie »', xm.a_choisir_detail, [{ rubrique: 'objet', lectures: 2, pages: [1, 2], deja_choisie: true, variantes_d_ecriture: false, memes_chiffres: true }]);
+  eq('rubriques non trouvées nommées ; motifs des lignes à vérifier', [xm.non_trouvees_detail.indexOf('mandataire') >= 0, xm.lignes_a_verifier_motifs.length, xm.marche_cite], [true, 2, { lu: true, alerte: false, memes_chiffres_que_la_fiche: true, chiffres_de_la_fiche_dans_le_contrat: true }]);
   eq('dépôt en un appel : dit comme tel', (await get(m, { quoi: 'lectures' })).body.lectures[0].depot, 'un_appel');
   var OC = require('../api/lib/ocr-contrat.js');
   check('lecture bornée : réponse courte et délai d\'abandon sous la limite de 45 s d\'un appel', OC.SORTIE_MAX <= 2000 && OC.DELAI_MS < 40000 && OC.LIGNES_PAR_TRANCHE === 8);
