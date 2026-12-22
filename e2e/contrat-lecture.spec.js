@@ -197,7 +197,8 @@ test('fiche de marché : une lecture déjà faite se reprend sans redéposer le 
   await vue.locator('[data-ctl="confirmer"]').click();
   await expect(page.locator('#m_contrat_cartes [data-contrat-piece]')).toHaveCount(1);
   expect([Object.keys(m.contrats).length, m.fiche.bordereau.lignes.length, Object.keys(m.lectures).length]).toEqual([0, 2, 1]);
-  await expect(page.locator('[data-lectures-ouvertes]')).toHaveCount(0);
+  // L'encadré reste : il dit quelle lecture est confirmée, et qu'aucune autre n'est ouverte.
+  await expect(page.locator('[data-lectures-confirmees="1"]')).toHaveAttribute('data-lectures-ouvertes', '0');
 });
 
 test('au téléphone : les cartes du contrat sur la fiche de marché ne débordent pas ; le bordereau défile dans sa carte', async ({ page }) => {
