@@ -499,6 +499,7 @@
   function boutonsImport(cle, opts) {
     opts = opts || {};
     return '<div class="et-btns" style="margin-bottom:10px"><button class="et-btn pri" data-' + cle + '-ajouter="1">' + (cle === 'ref' ? 'Ajouter une référence' : 'Ajouter une certification') + '</button>' +
+      (cle === 'cert' ? '<button class="et-btn pri" data-ci="ouvrir">Importer des certificats</button>' : '') +
       (cle === 'ref' && opts.analyse_ia ? '<button class="et-btn pri" data-ref-scanner="1">Scanner des attestations (lecture par l\'IA)</button>' : '') +
       (cle === 'ref' ? '<button class="et-btn" data-telecharger-url="/api/references-tableau">Tableau des références (Word)</button>' : '') +
       '<button class="et-btn" data-' + cle + '-importer="1">Importer un tableau (Excel ou CSV)</button>' + (cle === 'cert' ? '<button class="et-btn" data-telecharger-url="/api/moyens-techniques">Moyens humains et techniques (Word)</button>' : '') +
@@ -560,6 +561,7 @@
     var corps = total ? '<div class="et-tbl"><table><thead><tr><th>Certification</th><th>Organisme</th><th>Numéro</th><th>Obtenue le</th><th>Validité</th><th>Fichier</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>'
       : '<div class="et-info" data-vide="1">Aucune certification enregistrée. Ajoutez-les une à une (salarié choisi dans la liste RH), ou importez un tableau (Excel ou CSV : colonnes Nom et Certification au moins, puis organisme, numéro, date d\'obtention, fin de validité).</div>';
     return cssTag() + '<div class="et-wrap" data-ecran="certifications">' + alertes + '<section class="et-card"><h2>Certifications techniques des salariés <small>' + total + ' certification' + (total > 1 ? 's' : '') + ' pour ' + groupes.length + ' salarié' + (groupes.length > 1 ? 's' : '') + '</small></h2>' +
+      (opts.annuaire_illisible ? '<div class="et-alerte" data-annuaire-illisible="1" style="margin-bottom:10px">Annuaire illisible : ' + e(opts.annuaire_illisible) + '. Le nom du salarié se saisit à la main.</div>' : '') +
       boutonsImport('cert') + corps +
       '<p class="et-note">Le personnel vient de RH (lecture seule : nom et fonction). Dans le dossier de réponse d\'un AO, « Moyens humains » liste les certifications des personnes choisies ; les certificats scannés encore valides sont joints au dossier complet. Une certification expirée reste affichée et nommée, jamais jointe.</p></section>' +
       sectionAnnulees(certs, 'cert', function (f) { return (f.personne_nom || 'salarié non renseigné') + ' — ' + M.libelleCertification(f); }) + '</div>';
@@ -649,6 +651,8 @@
       '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px">' + champ('ep-seuil', 'Seuil de score pour la pré-étude automatique', pa.seuil_pre_etude) + champ('ep-pe', 'Plafond par étude', pa.plafond_etude_usd, 'USD') + champ('ep-pm', 'Plafond par mois', pa.plafond_mois_usd, 'USD') +
       /* Kit AO (DG 04/12/2026) : marges par catégorie et coefficient PA du bordereau v4, en pourcentage à l'écran. */
       champ('ep-ma', 'Marge sur les équipements actifs', Math.round(((pa.marges || M.MARGES_DEFAUT).active) * 100), '%') + champ('ep-mp', 'Marge sur le passif (câblage, baies, prises)', Math.round(((pa.marges || M.MARGES_DEFAUT).passive) * 100), '%') + champ('ep-ms', 'Marge sur les services (pose, études, mise en service)', Math.round(((pa.marges || M.MARGES_DEFAUT).service) * 100), '%') + champ('ep-coef', 'Coefficient sur le prix d\x27achat (1 = tarif, 0,75 = remise négociée)', pa.coef_pa == null ? M.COEF_PA_DEFAUT : pa.coef_pa) + champ('ep-rappel', 'Rappel de renouvellement des documents de la société', pa.coffre_rappel_jours == null ? M.COFFRE_RAPPEL_JOURS : pa.coffre_rappel_jours, 'jours avant la fin de validité') +
+      /* Import des certificats (boîte MP 015-016, 22/12/2026) : seuil de lecture sûre et limites d'un lot. */
+      champ('ep-cseuil', 'Import des certificats : seuil de lecture sûre', pa.certificats_seuil_lecture_sure == null ? 80 : pa.certificats_seuil_lecture_sure, 'sur 100') + champ('ep-cfich', 'Import des certificats : fichiers par lot', pa.certificats_lot_max_fichiers == null ? 20 : pa.certificats_lot_max_fichiers) + champ('ep-cmo', 'Import des certificats : taille d\'un fichier', pa.certificats_fichier_max_mo == null ? 10 : pa.certificats_fichier_max_mo, 'Mo') +
       '<label style="display:flex;gap:6px;align-items:center;font-size:13px;color:#4a5672"><input type="checkbox" id="ep-actif"' + (pa.pre_etude_active !== false ? ' checked' : '') + (estDg ? '' : ' disabled') + '> Pré-étude automatique active</label>' +
       '<label style="display:flex;gap:6px;align-items:center;font-size:13px;color:var(--charte-encre2)"><input type="checkbox" id="ep-ia"' + (pa.coffre_analyse_ia !== false ? ' checked' : '') + (estDg ? '' : ' disabled') + '> Lecture des dates par l\'IA au dépôt d\'un document de la société (un appel par document, jamais avec l\'étude)</label></div>' +
       reglesTable(pa, estDg) +
@@ -724,7 +728,133 @@
   var CRH_TON = { valide: 'succes', bientot: 'alerte', expire: 'refus', expire_avant_depot: 'refus', sans_validite: '', absente: 'refus' };
   function pluriel(n, un, plusieurs) { return n + ' ' + (n > 1 ? plusieurs : un); }
 
-  return { CSS: CSS, htmlEtude: htmlEtude, htmlEtudes: htmlEtudes, htmlCoffre: htmlCoffre, htmlParams: htmlParams, lignesDossier: lignesDossier, EN_COURS: EN_COURS, dateHeure: dateHeure, usd: usd,
+  /* ---------- « Importer des certificats » (maquette validée, boîte MP message 016, 22/12/2026) ----------
+   * Constructeur PUR (exécuté par la gate d'écran). etat = { rev: réponse de GET /api/certifications-import?lot_id (ou null avant le dépôt),
+   * limites, lecture_disponible, edition: id de la ligne en correction, progres: texte, erreur: texte }. Jetons de la charte seulement. */
+  var CI_CSS = '<style>' +
+    '.ci{font-size:14px;line-height:1.45;color:var(--charte-encre);max-width:1180px}' +
+    '.ci-fil{font-size:13px;color:var(--charte-encre2);margin-bottom:6px}' +
+    '.ci h3{font-size:22px;font-weight:600;margin:0 0 4px}' +
+    '.ci-sous{color:var(--charte-encre2);margin:0 0 14px}' +
+    '.ci-carte{background:var(--charte-carte);border:1px solid var(--charte-bord);border-radius:8px;padding:14px;margin-bottom:14px}' +
+    '.ci-carte h4{font-size:16px;font-weight:600;margin:0 0 10px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}' +
+    '.ci-muet{font-size:12px;color:var(--charte-encre2);font-weight:400}' +
+    '.ci-statut{display:inline-block;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:600;border:1px solid var(--charte-bord);white-space:nowrap;color:var(--charte-statut-desactive-texte);background:var(--charte-statut-desactive-fond)}' +
+    '.ci-statut.succes{color:var(--charte-statut-succes-texte);background:var(--charte-statut-succes-fond);border-color:var(--charte-statut-succes-bord)}' +
+    '.ci-statut.alerte{color:var(--charte-statut-alerte-texte);background:var(--charte-statut-alerte-fond);border-color:var(--charte-statut-alerte-bord)}' +
+    '.ci-statut.refus{color:var(--charte-statut-refus-texte);background:var(--charte-statut-refus-fond);border-color:var(--charte-statut-refus-bord)}' +
+    '.ci-statut.marque{color:var(--charte-marque);background:var(--charte-marque-fond);border-color:var(--charte-marque-bord)}' +
+    '.ci-btn{font:inherit;font-size:14px;padding:8px 13px;border-radius:6px;border:1px solid var(--charte-bord);background:var(--charte-carte);color:var(--charte-encre);cursor:pointer}' +
+    '.ci-btn.prim{background:var(--charte-marque);border-color:var(--charte-marque);color:var(--nav-texte);font-weight:600}' +
+    '.ci-btn.sm{font-size:13px;padding:5px 10px}.ci-btn[disabled]{opacity:.5;cursor:not-allowed}' +
+    '.ci-btn:focus,.ci input:focus,.ci select:focus{outline:3px solid var(--charte-marque-bord);outline-offset:1px}' +
+    '.ci-lien{color:var(--charte-marque);text-decoration:underline;font-size:13px;background:transparent;border:0;padding:0;cursor:pointer;font-family:inherit}' +
+    '.ci-depot{border:2px dashed var(--charte-marque-bord);background:var(--charte-marque-fond);border-radius:8px;padding:16px;display:flex;gap:14px;align-items:center;justify-content:space-between;flex-wrap:wrap}' +
+    '.ci-depot.survol{border-color:var(--charte-marque)}' +
+    '.ci-bilan{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin:0 0 12px}' +
+    '.ci-bilan div{border:1px solid var(--charte-bord);border-radius:6px;padding:8px 10px;background:var(--charte-fond)}' +
+    '.ci-bilan b{display:block;font-size:22px;font-weight:600}.ci-bilan span{font-size:12px;color:var(--charte-encre2)}' +
+    '.ci-bilan .ok b{color:var(--charte-statut-succes-texte)}.ci-bilan .rev b{color:var(--charte-statut-alerte-texte)}.ci-bilan .ref b{color:var(--charte-statut-refus-texte)}' +
+    '.ci-legende{display:flex;gap:16px;flex-wrap:wrap;font-size:13px;color:var(--charte-encre2);margin:10px 0 0}' +
+    '.ci-legende i{display:inline-block;width:34px;height:16px;border-radius:4px;vertical-align:-3px;margin-right:6px;background:var(--charte-carte)}' +
+    '.ci .sur{border:2px solid var(--charte-marque)}.ci .douteux{border:2px dashed var(--charte-statut-alerte-texte)}.ci .non_lu{border:2px solid var(--charte-bord)}.ci .main{border:2px solid var(--charte-statut-succes-texte)}' +
+    '.ci-ligne{display:grid;grid-template-columns:150px minmax(0,1fr);gap:16px;border:1px solid var(--charte-bord);border-left-width:6px;border-radius:8px;padding:14px;margin-bottom:12px;background:var(--charte-carte)}' +
+    '.ci-ligne.prete{border-left-color:var(--charte-marque)}.ci-ligne.a_revoir{border-left-color:var(--charte-statut-alerte-texte)}.ci-ligne.ecartee{border-left-color:var(--charte-bord);background:var(--charte-fond)}.ci-ligne.confirmee{border-left-color:var(--charte-statut-succes-texte);background:var(--charte-fond)}' +
+    '.ci-apercu{display:block;width:100%;height:190px;border:1px solid var(--charte-bord);border-radius:4px;background:var(--charte-fond);object-fit:contain}' +
+    '.ci-entete{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px}.ci-entete b{font-size:15px}' +
+    '.ci-champs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px 12px}' +
+    '.ci-champ label{display:block;font-size:12px;color:var(--charte-encre2);margin-bottom:3px}' +
+    '.ci-champ input[type=text],.ci-champ input[type=date],.ci-champ select{width:100%;font:inherit;font-size:14px;padding:7px 9px;border-radius:6px;background:var(--charte-carte);color:var(--charte-encre)}' +
+    '.ci-champ .note{font-size:12px;color:var(--charte-encre2);margin-top:3px}.ci-champ .note.al{color:var(--charte-statut-alerte-texte)}' +
+    '.ci-champ.large{grid-column:span 2}' +
+    '.ci-coche{display:flex;gap:6px;align-items:center;font-size:13px;margin-top:5px}' +
+    '.ci-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;align-items:center}' +
+    '.ci-etat{border-radius:6px;padding:10px 12px;font-size:13px;margin-top:8px}' +
+    '.ci-etat.refus{background:var(--charte-statut-refus-fond);border:1px solid var(--charte-statut-refus-bord)}.ci-etat.alerte{background:var(--charte-statut-alerte-fond);border:1px solid var(--charte-statut-alerte-bord)}' +
+    '.ci-tete{display:flex;gap:12px;justify-content:space-between;align-items:center;flex-wrap:wrap;margin-bottom:12px}' +
+    '@media (max-width:760px){.ci-bilan{grid-template-columns:repeat(2,minmax(0,1fr))}.ci-ligne{grid-template-columns:minmax(0,1fr)}.ci-apercu{height:120px}.ci-champs{grid-template-columns:minmax(0,1fr)}.ci-champ.large{grid-column:auto}.ci h3{font-size:20px}}' +
+    '</style>';
+  var CI_NOTE = { douteux: 'Lecture douteuse : à vérifier sur la page.', non_lu: 'Non lue : à saisir, jamais devinée.', main: 'Saisie ou vérifiée à la main.' };
+  function ciPages(l) { var p = l.pages || []; return (l.ext === 'pdf' ? (p.length > 1 ? 'pages ' + p[0] + ' à ' + p[p.length - 1] : 'page ' + p[0]) + ' sur ' + (l.pages_fichier || p.length) : 'image'); }
+  function ciLigne(l, rev, edition) {
+    var url = '/api/certifications-import?lot_id=' + encodeURIComponent(rev.lot.id) + '&ligne=' + encodeURIComponent(l.id) + '&quoi=page', v = l.valeurs, ed = edition === l.id, A = rev.annuaire || {};
+    var titre = e(v.intitule.valeur || 'Intitulé non lu'), plusieurs = l.lignes_fichier > 1 ? '<span class="ci-muet">fichier à ' + l.lignes_fichier + ' certificats : ligne ' + l.rang + ' sur ' + l.lignes_fichier + '</span>' : '';
+    var apercu = '<div>' + (l.ext === 'pdf' ? '<iframe class="ci-apercu" title="Aperçu de la page du certificat" src="' + url + '#toolbar=0&navpanes=0"></iframe>' : '<img class="ci-apercu" alt="Aperçu du certificat" src="' + url + '">') +
+      '<a class="ci-lien" target="_blank" rel="noopener" href="' + url + '">Ouvrir la page en grand</a><div class="ci-muet">' + e(l.fichier || 'fichier') + ' · ' + ciPages(l) + '</div></div>';
+    if (l.etat === 'ecartee') return '<article class="ci-ligne ecartee" data-ligne="' + e(l.id) + '" data-etat="ecartee" aria-label="Certificat écarté"><div class="ci-muet">' + e(l.fichier || 'fichier') + ' · ' + ciPages(l) + '</div><div><div class="ci-entete"><span class="ci-statut">Écartée</span><b>' + titre + '</b><span class="ci-muet">écartée de ce lot : rien n\'est écrit</span></div><div class="ci-actions" style="margin-top:0"><button class="ci-btn sm" data-ci="reprendre" data-id="' + e(l.id) + '">Reprendre la ligne</button></div></div></article>';
+    if (l.etat === 'confirmee') return '<article class="ci-ligne confirmee" data-ligne="' + e(l.id) + '" data-etat="confirmee" aria-label="Certificat confirmé"><div class="ci-muet">' + e(l.fichier || 'fichier') + ' · ' + ciPages(l) + '</div><div><div class="ci-entete"><span class="ci-statut succes">Confirmée</span><b>' + titre + '</b><span class="ci-muet">' + e(l.personne ? l.personne.nom : '') + ' · entrée dans le référentiel le ' + e(dateHeure(l.confirme_le)) + ' par ' + e(l.confirme_par || 'utilisateur non renseigné') + '</span></div></div></article>';
+    function champ(k, lib, large) {
+      var c = v[k], date = k.indexOf('date_') === 0, val = c.valeur == null ? '' : (date && !ed ? M.dateFR(c.valeur) : c.valeur), note = CI_NOTE[c.cadre] ? '<div class="note' + (c.cadre === 'main' ? '' : ' al') + '">' + CI_NOTE[c.cadre] + '</div>' : '';
+      var plus = '';
+      if (k === 'date_validite') {
+        plus = '<label class="ci-coche"><input type="checkbox" data-ci-sans-fin="' + e(l.id) + '"' + (l.sans_fin ? ' checked' : '') + (ed ? '' : ' disabled') + '> Sans date de fin</label>';
+        if (l.sans_fin) { val = ''; note = '<div class="note">Sans date de fin, cochée à la main.</div>'; }
+        else if (c.cadre === 'non_lu') note = '<div class="note al">Aucune date lue ne veut pas dire « sans date de fin » : à saisir ou à cocher.</div>';
+      }
+      return '<div class="ci-champ' + (large ? ' large' : '') + '"><label for="ci_' + e(l.id) + '_' + k + '">' + lib + '</label><input id="ci_' + e(l.id) + '_' + k + '" type="' + (date && ed ? 'date' : 'text') + '" class="' + c.cadre + '" data-ci-champ="' + k + '" data-cadre="' + c.cadre + '" data-origine="' + e(c.valeur == null ? '' : c.valeur) + '" value="' + e(val) + '"' +
+        (c.cadre === 'non_lu' && !ed ? ' placeholder="non lue"' : '') + (ed ? '' : ' readonly') + '>' + plus + note + '</div>';
+    }
+    var s = l.salarie, sel, cadreS = l.personne ? (s.etat === 'propose' ? 'sur' : 'main') : 'non_lu';
+    if (A.illisible) sel = '<input id="ci_' + e(l.id) + '_nom" type="text" class="' + cadreS + '" data-ci-nom="1" value="' + e(l.personne ? l.personne.nom : '') + '"' + (ed ? '' : ' readonly') + ' placeholder="nom du salarié, saisi à la main">';
+    else {
+      var opts = '<option value="">' + (l.personne ? '— retirer le rattachement —' : 'À choisir' + (s.candidats && s.candidats.length ? ' — ' + pluriel(s.candidats.length, 'fiche possible', 'fiches possibles') : ' — aucune fiche à ce nom')) + '</option>', vus = {}, i;
+      var opt = function (p) { if (vus[p.cle]) return ''; vus[p.cle] = 1; var nom = p.nom || 'nom non renseigné'; return '<option value="' + e(p.cle) + '"' + (l.personne && l.personne.cle === p.cle ? ' selected' : '') + '>' + e(nom) + ' — ' + (p.statut === 'actif' ? e(p.poste || 'fonction non renseignée') : 'sortie de l\'effectif') + '</option>'; };
+      var cands = (s.candidats || []).map(function (p) { return { cle: p.cle, nom: [p.prenom, p.nom].filter(function (x) { return x; }).join(' ') || p.nom, poste: p.poste, statut: p.statut }; });
+      for (i = 0; i < cands.length; i++) opts += opt(cands[i]);
+      if (l.personne && l.personne.cle) opts += opt(l.personne);
+      if (ed) for (i = 0; i < (A.personnes || []).length; i++) opts += opt(A.personnes[i]);
+      sel = '<select id="ci_' + e(l.id) + '_sal" class="' + cadreS + '" data-ci-salarie="1"' + (ed ? '' : ' disabled') + '>' + opts + '</select>';
+    }
+    var salarie = '<div class="ci-champ large"><label for="ci_' + e(l.id) + (A.illisible ? '_nom' : '_sal') + '">Salarié rattaché (annuaire RH)</label>' + sel + '<div class="note' + (s.etat === 'propose' ? '' : ' al') + '" data-ci-rattachement="' + e(s.etat) + '">' + e(s.motif || '') + '</div></div>';
+    var chips = (l.doublon ? '<span class="ci-statut refus" data-ci-doublon="1">Doublon</span>' : '') + (s.sortie ? '<span class="ci-statut refus" data-ci-sortie="1">Personne sortie</span>' : '');
+    var alerte = l.doublon ? '<div class="ci-etat alerte" style="margin:0 0 10px">Le référentiel porte déjà cette certification pour la même personne : même intitulé, même date d\'obtention (' + e(M.dateFR(l.doublon.date_obtention)) + ').</div>' : '';
+    var actions, id = ' data-id="' + e(l.id) + '"';
+    if (ed) actions = '<button class="ci-btn prim" data-ci="enregistrer"' + id + '>Enregistrer la correction</button><button class="ci-btn" data-ci="annuler-correction"' + id + '>Annuler</button><span class="ci-muet">Une valeur enregistrée ici compte comme vérifiée à la main.</span>';
+    else if (l.doublon && l.confirmable) actions = '<button class="ci-btn prim" data-ci="ecarter"' + id + '>Écarter</button><button class="ci-btn" data-ci="confirmer-quand-meme"' + id + '>Confirmer quand même</button><button class="ci-btn" data-ci="corriger"' + id + '>Corriger</button>';
+    else actions = '<button class="ci-btn prim" data-ci="confirmer"' + id + (l.confirmable ? '' : ' disabled') + '>Confirmer la ligne</button><button class="ci-btn" data-ci="corriger"' + id + '>Corriger</button><button class="ci-btn" data-ci="ecarter"' + id + '>Écarter</button>' +
+      (l.reste && l.reste.length ? '<span class="ci-muet" data-ci-reste="' + l.reste.length + '">Reste à faire : ' + e(l.reste.join(', ')) + '.</span>' : '');
+    return '<article class="ci-ligne ' + l.etat + '" data-ligne="' + e(l.id) + '" data-etat="' + l.etat + '" data-sure="' + (l.sure ? 1 : 0) + '" aria-label="' + (l.etat === 'prete' ? 'Certificat prêt' : 'Certificat à revoir') + '">' + apercu + '<div>' +
+      '<div class="ci-entete"><span class="ci-statut ' + (l.etat === 'prete' ? 'marque' : 'alerte') + '">' + (l.etat === 'prete' ? 'Prête' : 'À revoir') + '</span><b>' + titre + '</b>' + chips + plusieurs + '</div>' + alerte +
+      '<div class="ci-champs">' + champ('titulaire', 'Titulaire lu sur le certificat') + salarie + champ('intitule', 'Intitulé') + champ('organisme', 'Organisme') + champ('date_obtention', 'Date d\'obtention') + champ('date_validite', 'Fin de validité') + '</div>' +
+      '<div class="ci-actions">' + actions + '</div></div></article>';
+  }
+  function htmlImportCertificats(etat) {
+    etat = etat || {};
+    var rev = etat.rev, lim = (rev && rev.limites) || etat.limites || { max_fichiers: 20, max_mo: 10 }, dispo = rev ? rev.lecture_disponible : etat.lecture_disponible;
+    var tete = '<div class="ci-fil">Documents de la société › <button class="ci-lien" data-ci="retour">Certifications des salariés</button> › Importer des certificats</div><h3>Importer des certificats</h3>' +
+      '<p class="ci-sous">Déposez plusieurs certificats d\'un coup. Chacun est lu : titulaire, intitulé, organisme, dates. Rien n\'entre dans le référentiel avant « Confirmer ». La saisie à la main reste possible.</p>';
+    var depot = '<section class="ci-carte" aria-label="Dépôt des fichiers"><h4>1. Déposer les fichiers</h4><div class="ci-depot" data-ci-depot="1"><div><b>Glisser les fichiers ici, ou les choisir</b><div class="ci-muet">PDF, JPEG ou PNG · ' + lim.max_fichiers + ' fichiers au plus par lot · ' + lim.max_mo + ' Mo au plus par fichier · un fichier peut contenir plusieurs certificats</div></div>' +
+      '<button class="ci-btn prim" data-ci="choisir"' + (etat.en_cours ? ' disabled' : '') + '>Choisir les fichiers</button><input type="file" id="ci_fichiers" multiple accept="application/pdf,image/jpeg,image/png" style="display:none"></div>' +
+      '<p class="ci-muet" style="margin:10px 0 0">Seul le document part vers le service de lecture. L\'annuaire (prénom, nom, poste, statut) est lu chez RH au moment du rapprochement.</p>' +
+      (etat.progres ? '<div class="ci-etat alerte" data-ci-progres="1" role="status">' + e(etat.progres) + '</div>' : '') +
+      (dispo === false ? '<div class="ci-etat alerte" data-ci-etat="lecture-indisponible"><span class="ci-statut alerte">Lecture indisponible</span> Le service de lecture ne répond pas. Rien n\'est lu, rien n\'est écrit. La saisie à la main reste possible : <button class="ci-lien" data-ci="main">ajouter une certification</button>.</div>' : '') +
+      (etat.erreur ? '<div class="ci-etat refus" data-ci-erreur="1" role="alert">' + e(etat.erreur) + '</div>' : '') + '</section>';
+    if (!rev) return CI_CSS + '<div class="ci" data-vue="import-certificats" data-lot="0">' + tete + depot + '</div>';
+    var b = rev.bilan, F = rev.lot.fichiers || [], i;
+    var revue = '<section class="ci-carte" aria-label="Revue du lot"><div class="ci-tete"><h4 style="margin:0">2. Revue du lot <span class="ci-muet">— déposé le ' + e(dateHeure(rev.lot.cree_le).replace(/,? (\d{2}:\d{2})$/, ' à $1')) + '</span></h4>' +
+      '<button class="ci-btn prim" data-ci="confirmer-sures"' + (b.surs && !etat.en_cours ? '' : ' disabled') + '>Confirmer toutes les lignes sûres (' + b.surs + ')</button></div>' +
+      '<div class="ci-bilan" data-ci-bilan="1"><div><b data-b="fichiers">' + b.fichiers_deposes + '</b><span>' + (b.fichiers_deposes > 1 ? 'fichiers déposés' : 'fichier déposé') + '</span></div><div><b data-b="lus">' + b.certificats_lus + '</b><span>' + (b.certificats_lus > 1 ? 'certificats lus' : 'certificat lu') + '</span></div>' +
+      '<div class="ok"><b data-b="prets">' + b.prets + '</b><span>' + (b.prets > 1 ? 'prêts' : 'prêt') + '</span></div><div class="rev"><b data-b="a_revoir">' + b.a_revoir + '</b><span>à revoir · ' + pluriel(b.ecartes, 'écarté', 'écartés') + '</span></div>' +
+      '<div class="ref"><b data-b="refuses">' + b.fichiers_refuses + '</b><span>' + (b.fichiers_refuses > 1 ? 'fichiers refusés' : 'fichier refusé') + '</span></div></div>' +
+      '<p class="ci-muet" style="margin:0 0 4px">« Confirmer toutes les lignes sûres » ne prend que les lignes dont le salarié est rattaché sans doute et dont toutes les valeurs sont de lecture sûre. Une case cochée à la main n\'est pas une lecture sûre.</p>' +
+      '<p class="ci-muet" data-ci-compte="1" style="margin:0 0 4px">' + pluriel(b.confirmes, 'certificat confirmé, entré dans le référentiel', 'certificats confirmés, entrés dans le référentiel') + ' · ' + pluriel(b.pages_sans_certificat, 'page sans certificat', 'pages sans certificat') + ' · ' + pluriel(b.pages_en_echec, 'page non lue', 'pages non lues') + (b.pages_a_lire ? ' · ' + pluriel(b.pages_a_lire, 'page reste à lire', 'pages restent à lire') : '') + '.</p>' +
+      '<div class="ci-legende"><span><i class="sur"></i>trait plein : lecture sûre</span><span><i class="douteux"></i>pointillé : lecture douteuse, à vérifier sur la page</span><span><i class="non_lu"></i>cadre vide « non lue » : à saisir, jamais devinée</span></div></section>';
+    var lignes = '', ordre = { prete: 0, a_revoir: 1, ecartee: 2, confirmee: 3 }, L = (rev.lignes || []).slice().sort(function (x, y) { return (ordre[x.etat] - ordre[y.etat]) || (x.id < y.id ? -1 : 1); });
+    for (i = 0; i < L.length; i++) lignes += ciLigne(L[i], rev, etat.edition);
+    var etats = '';
+    for (i = 0; i < F.length; i++) {
+      if (F[i].refuse) etats += '<div class="ci-etat refus" data-ci-refuse="1"><span class="ci-statut refus">Fichier refusé</span> <b>' + e(F[i].nom) + '</b> — ' + e(F[i].refuse) + '. Les autres fichiers du lot continuent.</div>';
+      else {
+        if ((F[i].sans_certificat || []).length) etats += '<div class="ci-etat alerte" data-ci-sans-certificat="1"><span class="ci-statut alerte">Sans certificat</span> <b>' + e(F[i].nom) + '</b> — ' + (F[i].sans_certificat.length > 1 ? 'pages ' : 'page ') + F[i].sans_certificat.join(', ') + ' : aucun certificat reconnu, rien n\'est proposé pour ' + (F[i].sans_certificat.length > 1 ? 'ces pages' : 'cette page') + '.</div>';
+        if ((F[i].echecs || []).length) etats += '<div class="ci-etat refus" data-ci-echec="1"><span class="ci-statut refus">Page non lue</span> <b>' + e(F[i].nom) + '</b> — ' + F[i].echecs.map(function (x) { return 'page ' + x.n + ' : ' + e(x.motif); }).join(' ; ') + '. La saisie à la main reste possible.</div>';
+      }
+    }
+    if (rev.annuaire && rev.annuaire.illisible) etats += '<div class="ci-etat alerte" data-ci-etat="annuaire-illisible"><span class="ci-statut alerte">Annuaire illisible</span> L\'annuaire n\'a pas pu être lu chez RH (' + e(rev.annuaire.illisible) + '). Les certificats sont lus, le rattachement au salarié se fait à la main, par le nom.</div>';
+    return CI_CSS + '<div class="ci" data-vue="import-certificats" data-lot="1">' + tete + depot + revue + lignes +
+      (etats ? '<section class="ci-carte" aria-label="Fichiers refusés et états"><h4>Fichiers refusés et lecture impossible</h4>' + etats + '</section>' : '') + '</div>';
+  }
+
+  return { htmlImportCertificats: htmlImportCertificats, CSS: CSS, htmlEtude: htmlEtude, htmlEtudes: htmlEtudes, htmlCoffre: htmlCoffre, htmlParams: htmlParams, lignesDossier: lignesDossier, EN_COURS: EN_COURS, dateHeure: dateHeure, usd: usd,
     htmlReferences: htmlReferences, htmlCertifications: htmlCertifications, htmlChoixReferences: htmlChoixReferences, htmlChoixPersonnel: htmlChoixPersonnel, htmlApercuImport: htmlApercuImport };
 }));
 
@@ -1012,14 +1142,15 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
     try { el.innerHTML = U.htmlReferences(RF.refs, K.docs || window.S.coffreDocs || [], Date.now(), { analyse_ia: RF.ia }); } catch (x) { el.innerHTML = '<div class="info-box info-amber">Références clients : affichage impossible (' + window.esc(x.message) + ').</div>'; }
   }
   function chargerCertifications() {
-    return api('/api/certifications').then(function (r) { CT.certs = (r && r.certifications) || []; CT.personnel = (r && r.personnel) || []; CT.rappel = r && r.rappel_jours != null ? r.rappel_jours : null; CT.erreur = null; if (window.S.page === 'certifications') dessinerCertifications(); })
+    return api('/api/certifications').then(function (r) { CT.certs = (r && r.certifications) || []; CT.personnel = (r && r.personnel) || []; CT.rappel = r && r.rappel_jours != null ? r.rappel_jours : null; CT.annuaireIllisible = (r && r.annuaire_illisible) || null; CT.erreur = null; if (window.S.page === 'certifications') dessinerCertifications(); })
       .catch(function (x) { CT.erreur = x.message; if (window.S.page === 'certifications') dessinerCertifications(); });
   }
   function dessinerCertifications() {
     var el = pb(); if (!el || window.S.page !== 'certifications') return;
     if (CT.erreur) { el.innerHTML = '<div class="info-box info-amber">Certifications illisibles : ' + window.esc(CT.erreur) + '</div>'; return; }
+    if (CI.ouvert) { ciDessiner(); return; }
     if (!CT.certs) { el.innerHTML = '<div style="padding:20px;font-size:14px">Chargement des certifications…</div>'; return; }
-    try { el.innerHTML = U.htmlCertifications(CT.certs, CT.personnel, Date.now(), { rappel_jours: CT.rappel }); } catch (x) { el.innerHTML = '<div class="info-box info-amber">Certifications : affichage impossible (' + window.esc(x.message) + ').</div>'; }
+    try { el.innerHTML = U.htmlCertifications(CT.certs, CT.personnel, Date.now(), { rappel_jours: CT.rappel, annuaire_illisible: CT.annuaireIllisible }); } catch (x) { el.innerHTML = '<div class="info-box info-amber">Certifications : affichage impossible (' + window.esc(x.message) + ').</div>'; }
   }
   function ficheDe(liste, id) { return (liste || []).filter(function (f) { return f.id === id; })[0] || null; }
   function envoyerFiche(route, body, ok, apres) {
@@ -1181,7 +1312,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
   window.etudeEnregistrerParams = function () {
     var pct = function (id) { var v = Number(String(document.getElementById(id).value).replace(',', '.')); return isFinite(v) ? v / 100 : null; };
     var body = { marges: { active: pct('ep-ma'), passive: pct('ep-mp'), service: pct('ep-ms') }, coef_pa: Number(String(document.getElementById('ep-coef').value).replace(',', '.')), seuil_pre_etude: document.getElementById('ep-seuil').value, plafond_etude_usd: document.getElementById('ep-pe').value, plafond_mois_usd: document.getElementById('ep-pm').value, pre_etude_active: document.getElementById('ep-actif').checked,
-      coffre_rappel_jours: document.getElementById('ep-rappel') ? document.getElementById('ep-rappel').value : null, coffre_analyse_ia: document.getElementById('ep-ia') ? document.getElementById('ep-ia').checked : null };
+      coffre_rappel_jours: document.getElementById('ep-rappel') ? document.getElementById('ep-rappel').value : null, coffre_analyse_ia: document.getElementById('ep-ia') ? document.getElementById('ep-ia').checked : null,
+      certificats_seuil_lecture_sure: document.getElementById('ep-cseuil') ? document.getElementById('ep-cseuil').value : null, certificats_lot_max_fichiers: document.getElementById('ep-cfich') ? document.getElementById('ep-cfich').value : null, certificats_fichier_max_mo: document.getElementById('ep-cmo') ? document.getElementById('ep-cmo').value : null };
     var reg = {}, sels = document.querySelectorAll('[data-regle]');
     for (var i = 0; i < sels.length; i++) { var tc = sels[i].getAttribute('data-regle'), jr = document.querySelector('[data-regle-jours="' + tc + '"]'); if (sels[i].value) reg[tc] = { regle: sels[i].value, jours: jr && jr.value ? Number(jr.value) : null }; }
     if (sels.length) body.coffre_validite = reg;
@@ -1278,6 +1410,117 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
     var z = document.querySelector('#mbox .crh-conf[data-cert="' + t.getAttribute('data-mh-quand-meme') + '"]'); if (z) { z.hidden = false; var ta = z.querySelector('textarea'); if (ta) ta.focus(); }
   });
 
+  /* « Importer des certificats » (boîte MP messages 015-016, 22/12/2026) : sous-vue de la page « Certifications des salariés ».
+   * Le navigateur pilote des appels COURTS (un fichier, puis une page à la fois) : la fonction serveur est limitée à 45 s. */
+  var CI = { ouvert: false, rev: null, limites: null, lecture_disponible: null, edition: null, progres: null, erreur: null, en_cours: false };
+  function ciMessage(x) { var t = String((x && x.message) || x || ''), m = t.match(/"error"\s*:\s*"((?:[^"\\]|\\.)*)"/); if (m) { try { return JSON.parse('"' + m[1] + '"'); } catch (z) { return m[1]; } } return t; }
+  function ciDessiner() {
+    var el = pb(); if (!el || window.S.page !== 'certifications' || !CI.ouvert) return;
+    try { el.innerHTML = U.htmlImportCertificats(CI); } catch (x) { el.innerHTML = '<div class="info-box info-amber">Import des certificats : affichage impossible (' + window.esc(x.message) + ').</div>'; }
+  }
+  function ciPost(corps) { return api('/api/certifications-import', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corps) }); }
+  function ciRelire() { return api('/api/certifications-import?lot_id=' + encodeURIComponent(CI.rev.lot.id)).then(function (r) { CI.rev = r; ciDessiner(); }); }
+  function ciOuvrir() {
+    CI.ouvert = true; CI.rev = null; CI.edition = null; CI.progres = null; CI.erreur = null; CI.en_cours = false; ciDessiner();
+    api('/api/certifications-import').then(function (r) { CI.limites = r.limites; CI.lecture_disponible = r.lecture_disponible; ciDessiner(); }).catch(function (x) { CI.erreur = ciMessage(x); ciDessiner(); });
+  }
+  window.certificatsImporter = ciOuvrir;
+  function ciFermer() { CI.ouvert = false; CT.certs = null; dessinerCertifications(); chargerCertifications(); }
+  function ciLireFichier(f) {
+    return new Promise(function (ok, ko) { var r = new FileReader(); r.onload = function () { ok(String(r.result).replace(/^data:[^,]*,/, '')); }; r.onerror = function () { ko(new Error('fichier illisible par le navigateur')); }; r.readAsDataURL(f); });
+  }
+  /* Dépôt : chaque fichier est envoyé seul ; un fichier trop lourd ou d'un autre type est déclaré au serveur SANS son contenu, pour être
+   * refusé et compté dans le bilan du lot ; les autres continuent. Puis chaque page est lue, une par appel. */
+  function ciDeposer(fichiers) {
+    var L = Array.prototype.slice.call(fichiers || []); if (!L.length || CI.en_cours) return;
+    CI.en_cours = true; CI.erreur = null; CI.edition = null; CI.progres = 'Dépôt de ' + L.length + (L.length > 1 ? ' fichiers…' : ' fichier…'); ciDessiner();
+    var lim = (CI.rev && CI.rev.limites) || CI.limites || { max_mo: 10 }, chaine = CI.rev ? Promise.resolve() : ciPost({ action: 'ouvrir' }).then(function (r) { CI.rev = r; });
+    var arret = false;
+    L.forEach(function (f, i) {
+      chaine = chaine.then(function () {
+        if (arret) return null;
+        CI.progres = 'Fichier ' + (i + 1) + ' sur ' + L.length + ' : dépôt de « ' + f.name + ' »…'; ciDessiner();
+        var lot = CI.rev.lot.id, mime = f.type || '', refusLocal = !M.LISIBLE_IA || ['application/pdf', 'image/jpeg', 'image/png'].indexOf(mime) < 0 || f.size > lim.max_mo * 1024 * 1024;
+        var envoi = refusLocal ? ciPost({ action: 'fichier', lot_id: lot, nom_fichier: f.name, mime: mime, taille_declaree: f.size, contenu: '' })
+          : ciLireFichier(f).then(function (c) { return ciPost({ action: 'fichier', lot_id: lot, nom_fichier: f.name, mime: mime, contenu: c }); });
+        return envoi.then(function (d) {
+          if (!d || d.refuse || !d.pages) return null;
+          var lire = Promise.resolve();
+          for (var p = 1; p <= d.pages; p++) (function (page) {
+            lire = lire.then(function () {
+              if (arret) return null;
+              CI.progres = 'Fichier ' + (i + 1) + ' sur ' + L.length + ' : lecture de la page ' + page + ' sur ' + d.pages + ' de « ' + f.name + ' »…'; ciDessiner();
+              return ciPost({ action: 'page', lot_id: lot, fichier: d.fichier, page: page }).then(function (r) { if (r && r.lecture_indisponible) { arret = true; CI.lecture_disponible = false; } });
+            });
+          })(p);
+          return lire;
+        });
+      });
+    });
+    chaine.then(function () { return CI.rev ? ciRelire() : null; })
+      .then(function () { CI.en_cours = false; CI.progres = null; if (arret) CI.erreur = 'Lecture indisponible : les pages restantes ne sont pas lues. Rien n\'est écrit dans le référentiel.'; ciDessiner(); })
+      .catch(function (x) { CI.en_cours = false; CI.progres = null; CI.erreur = 'Dépôt interrompu : ' + ciMessage(x) + '. Ce qui est déjà lu reste dans la revue ; rien n\'est écrit dans le référentiel.'; if (CI.rev && CI.rev.lot) ciRelire().catch(function () { ciDessiner(); }); else ciDessiner(); });
+  }
+  function ciAction(corps, apres) {
+    corps.lot_id = CI.rev.lot.id; CI.erreur = null;
+    return ciPost(corps).then(function (r) { CI.rev = r; if (apres) apres(r); ciDessiner(); return r; }).catch(function (x) { CI.erreur = ciMessage(x); ciDessiner(); });
+  }
+  function ciBilanConfirmation(r) {
+    var c = r.confirmation || {}, refus = (c.refusees || []).length;
+    if (refus) CI.erreur = (c.faites ? c.faites + ' confirmée' + (c.faites > 1 ? 's' : '') + ' ; ' : '') + refus + ' ligne' + (refus > 1 ? 's' : '') + ' non confirmée' + (refus > 1 ? 's' : '') + ' : ' + c.refusees.map(function (x) { return x.motif; }).join(' · ');
+    else if (c.faites) msg(c.faites + (c.faites > 1 ? ' certificats entrés' : ' certificat entré') + ' dans le référentiel', true);
+  }
+  /* « Confirmer toutes les lignes sûres » : par paquets, jusqu'à ce qu'il n'en reste plus. */
+  function ciConfirmerSures(total) {
+    return ciAction({ action: 'confirmer_sures' }, function (r) { total += (r.confirmation || {}).faites || 0; }).then(function (r) {
+      if (r && r.confirmation && r.confirmation.faites && r.bilan.surs > 0) return ciConfirmerSures(total);
+      if (r) { if (r.confirmation && (r.confirmation.refusees || []).length) ciBilanConfirmation(r); else msg(total + (total > 1 ? ' certificats entrés' : ' certificat entré') + ' dans le référentiel', true); ciDessiner(); }
+    });
+  }
+  function ciEnregistrer(id) {
+    var art = document.querySelector('[data-ligne="' + id + '"]'); if (!art) return;
+    var saisie = {}, corps = { action: 'corriger', ligne: id };
+    art.querySelectorAll('[data-ci-champ]').forEach(function (inp) {
+      var k = inp.getAttribute('data-ci-champ'), v = inp.value.replace(/\s+/g, ' ').replace(/^ | $/g, '');
+      /* Une valeur sûre laissée telle quelle reste une lecture ; tout le reste est enregistré comme vérifié ou saisi à la main. */
+      if (inp.getAttribute('data-cadre') === 'sur' && v === inp.getAttribute('data-origine')) return;
+      if (inp.getAttribute('data-cadre') === 'non_lu' && !v) return;
+      saisie[k] = v;
+    });
+    var sf = art.querySelector('[data-ci-sans-fin]'); corps.sans_fin = !!(sf && sf.checked);
+    if (corps.sans_fin) delete saisie.date_validite;
+    var sel = art.querySelector('[data-ci-salarie]'), nom = art.querySelector('[data-ci-nom]');
+    if (sel) corps.personne = sel.value ? { cle: sel.value } : null;
+    else if (nom) corps.personne = nom.value.replace(/\s+/g, ' ').replace(/^ | $/g, '') ? { nom: nom.value } : null;
+    corps.saisie = saisie;
+    ciAction(corps, function () { CI.edition = null; });
+  }
+  document.addEventListener('click', function (ev) {
+    var t = ev.target && ev.target.closest ? ev.target.closest('[data-ci]') : null; if (!t) return;
+    var a = t.getAttribute('data-ci'), id = t.getAttribute('data-id');
+    if (a === 'ouvrir') { ciOuvrir(); return; }
+    if (a === 'retour') { ciFermer(); return; }
+    if (a === 'main') { ciFermer(); return; }
+    if (a === 'choisir') { var inp = document.getElementById('ci_fichiers'); if (inp) inp.click(); return; }
+    if (!CI.rev || CI.en_cours) return;
+    if (a === 'corriger') { CI.edition = id; CI.erreur = null; ciDessiner(); return; }
+    if (a === 'annuler-correction') { CI.edition = null; ciDessiner(); return; }
+    if (a === 'enregistrer') { ciEnregistrer(id); return; }
+    if (a === 'ecarter' || a === 'reprendre') { ciAction({ action: a, ligne: id }); return; }
+    if (a === 'confirmer') { ciAction({ action: 'confirmer', lignes: [id] }, ciBilanConfirmation); return; }
+    if (a === 'confirmer-quand-meme') { ciAction({ action: 'confirmer', lignes: [id], doublons_acceptes: [id] }, ciBilanConfirmation); return; }
+    if (a === 'confirmer-sures') { ciConfirmerSures(0); return; }
+  });
+  document.addEventListener('change', function (ev) {
+    var t = ev.target; if (!t) return;
+    if (t.id === 'ci_fichiers') { ciDeposer(t.files); return; }
+    /* « Sans date de fin » cochée : la date n'a plus lieu d'être saisie. */
+    if (t.hasAttribute && t.hasAttribute('data-ci-sans-fin')) { var art = t.closest('[data-ligne]'), d = art && art.querySelector('[data-ci-champ="date_validite"]'); if (d) { d.disabled = t.checked; if (t.checked) d.value = ''; } }
+  });
+  document.addEventListener('dragover', function (ev) { var z = ev.target && ev.target.closest ? ev.target.closest('[data-ci-depot]') : null; if (z) { ev.preventDefault(); z.classList.add('survol'); } });
+  document.addEventListener('dragleave', function (ev) { var z = ev.target && ev.target.closest ? ev.target.closest('[data-ci-depot]') : null; if (z) z.classList.remove('survol'); });
+  document.addEventListener('drop', function (ev) { var z = ev.target && ev.target.closest ? ev.target.closest('[data-ci-depot]') : null; if (z) { ev.preventDefault(); z.classList.remove('survol'); ciDeposer(ev.dataTransfer && ev.dataTransfer.files); } });
+
   function chargerATraiter() {
     return api('/api/etudes?quoi=a_traiter').then(function (r) { window.S.aTraiter = r || null; if (window.S.page === 'dashboard' && window.render) window.render(); }).catch(function () { window.S.aTraiter = null; });
   }
@@ -1290,7 +1533,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
     apres.parentNode.insertBefore(n, apres.nextSibling);
     n.addEventListener('click', function () { K.filtre = null; window.nav('coffre'); });
     // Référentiels de réponse (DG 03/12/2026), sous « Documents de la société ».
-    var liens = [['certifications', '🎓', 'Certifications des salariés', function () { CT.certs = null; CT.erreur = null; window.nav('certifications'); }], ['references', '🏢', 'Références clients', function () { RF.refs = null; RF.erreur = null; window.nav('references'); }]];
+    var liens = [['certifications', '🎓', 'Certifications des salariés', function () { CT.certs = null; CT.erreur = null; if (typeof CI !== 'undefined') CI.ouvert = false; window.nav('certifications'); }], ['references', '🏢', 'Références clients', function () { RF.refs = null; RF.erreur = null; window.nav('references'); }]];
     for (var li = 0; li < liens.length; li++) (function (L) {
       var x = document.createElement('div'); x.className = 'ni'; x.setAttribute('data-page', L[0]); x.style.paddingLeft = '34px'; x.style.fontSize = '12px';
       x.innerHTML = '<span class="ni-ic">' + L[1] + '</span>' + L[2];

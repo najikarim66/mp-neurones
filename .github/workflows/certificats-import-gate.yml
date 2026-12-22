@@ -1,0 +1,38 @@
+name: Gate import des certificats
+
+# Garde-fou : « Importer des certificats » (boite MP messages 015 et 016, 22/12/2026). Ce job EXECUTE le module pur et la route avec une base,
+# un stockage, un decoupeur de pages, un service de lecture et un annuaire factices : nom approchant de deux fiches jamais rattache d'office,
+# date illisible jamais inventee, fichier a deux certificats, doublon, fichier refuse au milieu d'un lot, personne sortie, annuaire illisible,
+# lecture indisponible, lignes sures, rien d'ecrit avant « Confirmer ».
+
+on:
+  push:
+    paths:
+      - 'public/certificats-import.js'
+      - 'api/certificats-import.js'
+      - 'api/etude/certifs-import.js'
+      - 'api/lib/ocr-certificat.js'
+      - 'public/etude-calc.js'
+      - 'api/etude-calc.js'
+      - 'test/certificats-import.test.js'
+      - '.github/workflows/certificats-import-gate.yml'
+  pull_request:
+    paths:
+      - 'public/certificats-import.js'
+      - 'api/certificats-import.js'
+      - 'api/etude/certifs-import.js'
+      - 'api/lib/ocr-certificat.js'
+      - 'public/etude-calc.js'
+      - 'api/etude-calc.js'
+      - 'test/certificats-import.test.js'
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Gate import des certificats (node, sans dependances)
+        run: node test/certificats-import.test.js

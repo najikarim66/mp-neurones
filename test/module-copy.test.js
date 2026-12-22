@@ -48,7 +48,7 @@ if (okSrc2 && okCpy2) {
 
 // Même règle pour les cautions (cycle de mainlevée) et les échéances de dépôt : la synthèse du cockpit du directeur
 // (api/cockpit/synthese.js, DG 21/12/2026) compte avec la MÊME implémentation que l'écran.
-[['cautions-calc.js', 'cautions'], ['echeances.js', 'echeances'], ['echeance-caution.js', 'echeance caution'], ['ordre-service.js', 'ordre de service']].forEach(function (p) {
+[['cautions-calc.js', 'cautions'], ['echeances.js', 'echeances'], ['echeance-caution.js', 'echeance caution'], ['ordre-service.js', 'ordre de service'], ['certificats-import.js', 'import des certificats']].forEach(function (p) {
   var S = path.join(__dirname, '..', 'public', p[0]), Cp = path.join(__dirname, '..', 'api', p[0]);
   console.log('\n=== Copie api/' + p[0] + ' == public/' + p[0] + ' ===');
   var oS = fs.existsSync(S), oC = fs.existsSync(Cp);

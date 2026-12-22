@@ -26,6 +26,9 @@
 "use strict";
 const { BlobServiceClient, BlobSASPermissions } = require("@azure/storage-blob");
 const MPEtude = require("../etude-calc.js");
+const CRH = require("./certifs-rh.js");
+const CIMP = require("./certifs-import.js");
+const OCRC = require("../lib/ocr-certificat.js");
 const DLG = require("./dialogue.js");
 const DCE = require("./dce.js");
 const APERCU = require("./apercu.js");
@@ -56,6 +59,8 @@ const PARAMS_DEFAUT = { id: "etude_params", seuil_pre_etude: 50, pre_etude_activ
   /* Kit AO (DG 04/12/2026) : marges par catégorie et coefficient PA du bordereau v4. */
   marges: { active: 0.08, passive: 0.15, service: 0.2 }, coef_pa: 0.75,
   coffre_rappel_jours: MPEtude.COFFRE_RAPPEL_JOURS, coffre_analyse_ia: true,
+  /* Import des certificats (boîte MP 015-016) : seuil de « lecture sûre » (sur 100) et limites d'un lot — des paramètres, jamais des valeurs en dur. */
+  certificats_seuil_lecture_sure: 80, certificats_lot_max_fichiers: 20, certificats_fichier_max_mo: 10,
   /* DG 20/12/2026 : règle de validité par type de document ({ type: { regle, jours } }, vide = « validité à renseigner ») et seuils des rappels d'échéance d'un AO en étude. */
   coffre_validite: {}, rappels_ao_jours: MPEtude.RAPPELS_AO_JOURS.slice() };
 
@@ -595,8 +600,22 @@ async function outillage(db) {
   try { return (await db.client.database("erp-db").container("gc_outillage").items.query("SELECT c.categorie, c.designation, c.marque, c.modele, c.etat FROM c WHERE NOT IS_DEFINED(c.etat) OR c.etat != 'rebut'").fetchAll()).resources; }
   catch (e) { return []; }
 }
-/* Personnel actif depuis RH, en LECTURE et limité au nom et à la fonction (rien d'autre n'est lu). */
+/* Annuaire lu CHEZ RH, de serveur à serveur, à la demande (boîte MP message 016, 22/12/2026 : une seule voie pour l'annuaire) : prénom, nom, poste,
+ * statut, et la clé stable de la personne (jamais affichée) qui rattache une certification. Rien n'est gardé. RH illisible : { illisible: raison }. */
+async function annuaireRH() {
+  let r; try { r = await DEPS.appelRH("mp-certifications", {}); } catch (e) { return { illisible: String((e && e.message) || "RH injoignable").slice(0, 120) }; }
+  if (!r || r.status !== 200 || !r.body || !Array.isArray(r.body.personnes)) { const x = CRH.refusRH(r); return { illisible: x.refusee || x.illisible }; }
+  return { personnes: r.body.personnes.filter((p) => p && /^[0-9a-f]{16}$/.test(String(p.cle || ""))).map((p) => ({ cle: p.cle, prenom: p.prenom || "", nom: p.nom || "", poste: p.poste || null, statut: p.statut === "actif" ? "actif" : "sorti" })) };
+}
+/* Personnel actif : l'annuaire de RH, personnes actives seulement ; « id » est la clé stable servie par RH. Annuaire illisible : erreur nommée. */
 async function personnel(db) {
+  const a = await annuaireRH();
+  if (!a.personnes) throw new Error("annuaire illisible chez RH (" + a.illisible + ")");
+  return a.personnes.filter((p) => p.statut === "actif").map((p) => ({ id: p.cle, nom: [p.prenom, p.nom].filter((x) => x).join(" ") || "nom non renseigné", poste: p.poste || "fonction non renseignée", matricule: null }))
+    .sort((x, y) => (MPEtude.sansAccents(x.nom) < MPEtude.sansAccents(y.nom) ? -1 : 1));
+}
+/* Ancienne voie (lecture directe de la base), retirée le 22/12/2026 : conservée ici pour mémoire, plus appelée. */
+async function personnelBaseRetire(db) {
   // Règle RH d'un salarié en activité (ni suspendu, ni parti, pas de date de sortie passée) : MPEtude.personnelActif, constat DG 03/12/2026.
   const r = await db.container("rh_personnel").items.query("SELECT c.id, c.nom, c.prenom, c.poste, c.matricule, c.statut, c.dateSortie FROM c").fetchAll();
   return MPEtude.personnelActif(r.resources, new Date().toISOString().slice(0, 10));
@@ -777,6 +796,7 @@ const DEPS = {
     catch (e) { lot.archive_erreur = e.message; }
   },
   telecharger: (blob) => blobSvc().getContainerClient(B_COFFRE).getBlobClient(blob).downloadToBuffer(),
+  appelRH: (action, query) => CRH.appelRHParDefaut(action, query),
   lireScanEtude: (blob) => blobSvc().getContainerClient(B_ETUDES).getBlobClient(blob).downloadToBuffer(),
   lire: (octets, mime, ctx, modele) => CIA.lire(octets, mime, ctx, modele),
   televerser: async (blob, octets, mime) => (await conteneurBlob(B_COFFRE)).getBlockBlobClient(blob).uploadData(octets, { blobHTTPHeaders: { blobContentType: mime } }),
@@ -1142,6 +1162,20 @@ module.exports = async function routesEtude(fn, context, req, outils) {
       json(200, { ok: true, validations: e.validations });
       return true;
     }
+    /* « Importer des certificats » (boîte MP messages 015-016, 22/12/2026) : etude/certifs-import.js. Droits : ceux de la page, toute personne connectée. */
+    if (fn === "certificationsImport") {
+      const CLOT = await conteneurFiches(db, C_LOTS), CCERT = await conteneurFiches(db, C_CERTIFS);
+      const r = await CIMP.traiter(req, {
+        par, maintenant: maintenantISO, nouvelId: (p) => p + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 7), params: () => lireParams(db),
+        lots: { lire: async (id) => { try { return (await CLOT.item(id, id).read()).resource || null; } catch (x) { return null; } }, creer: (l) => CLOT.items.create(l), ecrire: (l) => CLOT.items.upsert(l) },
+        blobs: { ecrire: (nom, oct, mime) => DEPS.televerser(nom, oct, mime), lire: (nom) => DEPS.telecharger(nom) },
+        pdf: LP, lire: (oct, mime) => OCRC.lirePageCertificat(oct, mime), lectureDisponible: () => OCRC.disponible(), annuaire: annuaireRH,
+        certifications: { lister: () => lireFiches(db, C_CERTIFS), creer: (f) => CCERT.items.create(f) }
+      });
+      if (r.binaire) context.res = { status: 200, isRaw: true, body: r.binaire.octets, headers: { "Content-Type": r.binaire.mime, "X-Content-Type-Options": "nosniff", "Content-Disposition": "inline; filename=\"" + r.binaire.nom + "\"", "Cache-Control": "no-store" } };
+      else { json(r.status, r.body); context.res.headers["Cache-Control"] = "no-store"; }
+      return true;
+    }
     if (fn === "etudeFichier") {
       const q = req.query || {};
       const C = db.container(C_ETUDES);
@@ -1198,6 +1232,9 @@ module.exports = async function routesEtude(fn, context, req, outils) {
         /* Kit AO (DG 04/12/2026) : marges par catégorie (0 à 100 %) et coefficient PA (0,3 à 1,5). */
         if (b.marges && typeof b.marges === "object") { const m = {}; for (const k of ["active", "passive", "service"]) { const n = num(b.marges[k], 0, 1); if (n == null) { json(400, { error: "Marge « " + k + " » entre 0 et 100 %" }); return true; } m[k] = n; } maj.marges = m; }
         if (b.coef_pa != null && b.coef_pa !== "") { const n = num(b.coef_pa, 0.3, 1.5); if (n == null) { json(400, { error: "Coefficient PA entre 0,3 et 1,5" }); return true; } maj.coef_pa = n; }
+        for (const [cle, min, max, lib] of [["certificats_seuil_lecture_sure", 50, 100, "Seuil de lecture sûre entre 50 et 100"], ["certificats_lot_max_fichiers", 1, 50, "Fichiers par lot entre 1 et 50"], ["certificats_fichier_max_mo", 1, 15, "Taille d'un fichier entre 1 et 15 Mo"]]) {
+          if (b[cle] != null && b[cle] !== "") { const n = num(b[cle], min, max); if (n == null) { json(400, { error: lib }); return true; } maj[cle] = Math.round(n); }
+        }
         if (b.coffre_rappel_jours != null && b.coffre_rappel_jours !== "") { const n = num(b.coffre_rappel_jours, 1, 365); if (n == null) { json(400, { error: "Rappel de renouvellement entre 1 et 365 jours" }); return true; } maj.coffre_rappel_jours = Math.round(n); }
         if (typeof b.coffre_analyse_ia === "boolean") maj.coffre_analyse_ia = b.coffre_analyse_ia;
         /* DG 20/12/2026 : règle de validité par type (document | duree + jours | sans_expiration ; vide = à renseigner) et seuils des rappels J-x. */
@@ -1296,8 +1333,9 @@ module.exports = async function routesEtude(fn, context, req, outils) {
       if ((req.method || "GET").toUpperCase() === "GET") {
         const fiches = await lireFiches(db, nomC);
         if (estRef) { const pr = await lireParams(db); json(200, { references: fiches, analyse_ia: pr.coffre_analyse_ia !== false && !!CL.client() }); return true; }
-        let pers = []; try { pers = await personnel(db); } catch (e) { pers = []; }
-        json(200, { certifications: fiches, personnel: pers, rappel_jours: (await lireParams(db)).coffre_rappel_jours });
+        // Annuaire illisible chez RH : dit avec sa raison (jamais une liste vide muette) ; le nom se saisit alors à la main.
+        let pers = [], annuaireIllisible = null; try { pers = await personnel(db); } catch (e) { pers = []; annuaireIllisible = e.message; }
+        json(200, { certifications: fiches, personnel: pers, annuaire_illisible: annuaireIllisible, rappel_jours: (await lireParams(db)).coffre_rappel_jours });
         return true;
       }
       const b = req.body || {}, le = maintenantISO();

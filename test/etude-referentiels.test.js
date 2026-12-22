@@ -210,9 +210,21 @@ var chaine = Promise.all(tests).then(function () { return appeler('references', 
   return appeler('certifications', 'POST', { action: 'creer', personne_id: 'p1', personne_nom: 'Ali Ben', poste: 'Technicien', intitule: 'CCNA', organisme: 'Cisco', date_validite: '31/12/2027' }, db);
 }).then(function (res) {
   check('POST certifications creer : fiche avec validité normalisée, sans scan', res.status === 200 && res.body.fiche.date_validite === '2027-12-31' && !res.body.fiche.scan);
+  /* Message 016 (22/12/2026) : une seule voie pour l'annuaire, la lecture chez RH de serveur à serveur ; la base n'est plus lue. */
+  R._interne.DEPS.appelRH = function (action) { return Promise.resolve({ status: 200, body: { lu_le: '2026-12-22T09:00:00Z', illisibles: [], personnes: [
+    { cle: 'a1a1a1a1a1a1a1a1', prenom: 'Ali', nom: 'Ben', poste: 'Technicien', statut: 'actif', certifications: [] }, { cle: 'b2b2b2b2b2b2b2b2', prenom: 'Parti', nom: 'Ancien', poste: 'Technicien', statut: 'sorti', certifications: [] }, { cle: 'pas-une-cle', prenom: 'Sans', nom: 'Cle', statut: 'actif' }] } }); };
   return appeler('certifications', 'GET', null, db);
 }).then(function (res) {
-  check('GET certifications : liste + personnel RH (nom et fonction) + rappel', res.status === 200 && res.body.certifications.length === 1 && res.body.personnel.length === 1 && res.body.personnel[0].nom === 'Ali Ben' && res.body.rappel_jours === 30, JSON.stringify(res.body.personnel));
+  check('GET certifications : liste + annuaire lu chez RH (actifs seulement, nom et fonction, clé stable) + rappel', res.status === 200 && res.body.certifications.length === 1 && res.body.personnel.length === 1 && res.body.personnel[0].nom === 'Ali Ben' && res.body.personnel[0].id === 'a1a1a1a1a1a1a1a1' && res.body.annuaire_illisible === null && res.body.rappel_jours === 30, JSON.stringify(res.body.personnel));
+  R._interne.DEPS.appelRH = function () { return Promise.resolve({ status: 503, body: { code: 'PERSONNEL_ILLISIBLE' } }); };
+  return appeler('certifications', 'GET', null, db);
+}).then(function (res) {
+  check('annuaire illisible chez RH : dit avec sa raison, jamais une liste vide muette', res.status === 200 && res.body.personnel.length === 0 && /personnel illisible/.test(res.body.annuaire_illisible), JSON.stringify(res.body.annuaire_illisible));
+  R._interne.DEPS.appelRH = function () { return Promise.reject(new Error('RH injoignable')); };
+  return appeler('certifications', 'GET', null, db);
+}).then(function (res) {
+  check('RH injoignable : dit', /RH injoignable/.test(res.body.annuaire_illisible));
+  R._interne.DEPS.appelRH = function () { return Promise.resolve({ status: 200, body: { lu_le: 'x', illisibles: [], personnes: [{ cle: 'a1a1a1a1a1a1a1a1', prenom: 'Ali', nom: 'Ben', poste: 'Technicien', statut: 'actif' }] } }); };
   return appeler('certifications', 'POST', { action: 'creer', personne_nom: 'Ali Ben', intitule: 'Refusé', fichier: { mime: 'application/zip', contenu: 'eA==', nom_fichier: 'x.zip' } }, db);
 }).then(function (res) {
   check('scan au format refusé : 400, fiche non créée', res.status === 400 && /Format du certificat refusé/.test(res.body.error) && Object.keys(db.store.mp_certifications).length === 1);

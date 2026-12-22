@@ -8,7 +8,7 @@
   `mp_config`, `mp_banques`, `mp_releves_banque`, `mp_paiements`, `mp_avenants`, `mp_avancements`, `mp_bordereau`, `mp_indices`,
   `mp_etudes_ao`, `mp_coffre_docs`, `mp_ocr_cache`, `mp_ocr_comparaisons`, `mp_mail_to`. Inventaire par `grep -rhoE "\bmp_[a-z_]+\b" api`.
 
-## Gates (43 fichiers dans `test/`, node pur, sans réseau ni base — `node test/<fichier>`)
+## Gates (44 fichiers dans `test/`, node pur, sans réseau ni base — `node test/<fichier>`)
 - Calculs métier (exécutent la logique pure, doctrine §3) : `echeances`, `cautions`, `avenant-date`, `rappr-lot`, `rapprochement-20-marches`,
   `releves-banque`, `piece-justif`, `pv-mainlevee`, `mainlevee-banque` (cycle DG 20/11, lettre PDF : `cd api && npm ci` d'abord), `dce-statut`, `acte-invariant-patch`, `apparier-acte`, `ocr-acte`, `ocr-mesure`.
 - Étude d'AO : `etude-sources`, `etude-ecarts`, `etude-coffre`, `etude-coffre-hors-api`, `etude-coffre-ia` (demande d'Imane 03/12 : coffre des documents de la
@@ -101,19 +101,31 @@
   (aucun lecteur — écrans, cockpit, relance, lecture directe de l'ERP — n'a de drapeau à connaître) ; `retablir { archiveId, marcheId }` remet la fiche telle
   quelle avec la trace ; `lister`. La route générique de données refuse `DELETE` sur `mp_cautions` (409) ; l'écran : bouton « Annuler » (motif demandé, même
   geste que la mainlevée manuelle) ; un marché qui porte des cautions ne se supprime pas. Écrans reproduits d'après les maquettes validées le 21/12 (message 012, CC-boite\MP\pieces\) : fenêtre de motif DANS LA PAGE (plus d'invite du navigateur) et bloc replié « Cautions annulées » avec « Rétablir » ; vue « lecture en regard de la page » d'un ordre de service (`ouvrirLectureOS` : page à gauche en aperçu, valeurs lues à droite avec repère et confiance, encart « Ce que Confirmer fera ») ; fiche contrat (frise des quatre dates avec origine, alerte cautionnement, cartes Contrat / Facturation lue par l'ERP). Styles `OSV_CSS` (jetons de la charte seulement). Aucune valeur de maquette ne devient une valeur par défaut.
-- Certifications des salariés : SOURCE UNIQUE = MP (décision du directeur, 22/12/2026 09h03, boîte MP message 015 : « Les certifications doivent être
-  uniquement dans MP »). Le référentiel local `mp_certifications` (page « Certifications des salariés ») fait foi ; RH ne sert plus que l'annuaire.
-  L'écran « Certifications du personnel (lues chez RH) » livré le 22/12 au matin (messages 012-013) est RETIRÉ de l'application : bouton, écran et route
-  `/api/certifications-rh` débranchés ; ne pas les remettre. Le module `api/etude/certifs-rh.js` et sa gate `certifications-rh` restent dans le dépôt,
-  ÉTEINTS (aucune route ne les appelle) : leur appel de serveur à serveur vers RH (clé d'échange existante, jamais affichée ni journalisée) resservira
-  pour l'annuaire du lot « Importer des certificats ». Le zip du dossier joint encore d'éventuelles pièces `certifications_rh.jointes[]` déjà posées
-  (zéro en production au 22/12). Les règles de l'écran retiré sont reportées sur le choix local « Moyens humains » : `MPEtude.etatCertification(c,
-  dateDepot, aujourdhui, jours)` (jugé à la date de dépôt, sinon au jour et dit ; `bientot` = paramètre `coffre_rappel_jours`, aucune durée en dur),
-  `validerChoixMoyensHumains` (une expirée ne part que par une confirmation écrite de 10 caractères au moins, revérifiée au serveur par
-  `/api/etude-valider` et tracée par/le dans `validations.moyens_humains.choix[].confirmations[]`), `pieceCertificat` (décision de jointure et nom de
-  la pièce avec la mention « expirée le … » ; sans attestation ou annulée : jamais jointe). Écran : `U.htmlChoixPersonnel(pers, dejaIds, opts)`
-  (« Joindre quand même… », attestation absente dite), e2e `choix-personnel.spec.js`. Lot « Importer des certificats » (dépôt en lot, lecture
-  automatique, revue puis confirmation) : maquette dans `CC-boite\MP\pieces\`, à coder après validation.
+- Certifications des salariés : SOURCE UNIQUE = MP (décision du directeur, 22/12/2026 09h03, boîte MP message 015). Le référentiel local `mp_certifications`
+  (page « Certifications des salariés ») fait foi ; RH ne sert plus que l'ANNUAIRE. L'écran « lues chez RH » du 22/12 au matin et sa route
+  `/api/certifications-rh` sont RETIRÉS : ne pas les remettre (`api/etude/certifs-rh.js` ne garde que l'appel de serveur à serveur ; sa gate
+  `certifications-rh` exécute encore ses règles). **Annuaire : UNE SEULE VOIE** (message 016) — `annuaireRH()` dans `api/etude/routes.js` lit
+  `GET https://rh-neurones-api-fc.azurewebsites.net/api/data?action=mp-certifications` par la clé d'échange existante (`MP_RELANCE_HEBDO_SECRET`, en-tête
+  `x-mp-relance-secret`, jamais affichée, journalisée ni renvoyée au navigateur) : prénom, nom, poste, statut, et `cle`, empreinte stable de la personne,
+  jamais affichée, qui rattache une certification (`personne_cle`, aussi posée dans `personne_id`). La base `rh_personnel` n'est plus lue ; la route du
+  scan chez RH ne s'appelle plus. Annuaire illisible : dit avec sa raison (`annuaire_illisible`), le nom se saisit à la main, jamais une liste vide muette.
+  Choix « Moyens humains » : `MPEtude.etatCertification(c, dateDepot, aujourdhui, jours)` (jugé à la date de dépôt, sinon au jour et dit ; `bientot` =
+  paramètre `coffre_rappel_jours`), `validerChoixMoyensHumains` (expirée = confirmation écrite de 10 caractères au moins, revérifiée par
+  `/api/etude-valider`, tracée), `pieceCertificat` (jointure et nom de la pièce, mention « expirée le … »), écran `U.htmlChoixPersonnel`, e2e `choix-personnel`.
+- « Importer des certificats » (boîte MP messages 015-016, 22/12/2026 ; page Certifications des salariés → bouton « Importer des certificats ») :
+  `certificats-import` — module pur `public/certificats-import.js` (MPCertImport, copie `api/certificats-import.js` tenue par `module-copy`) :
+  `controlerFichier` (PDF, JPEG, PNG ; limites en paramètres `certificats_lot_max_fichiers` 20, `certificats_fichier_max_mo` 10), `lireReponse` (date
+  strictement AAAA-MM-JJ et réelle, sinon « non lue », jamais redressée), `lignesDuFichier` (une ligne par certificat, une page « suite » rejoint
+  l'attestation), `rapprocher` (une fiche active exacte = proposée ; plusieurs, approchante, sortie ou aucune = « à choisir », jamais d'office),
+  `revueLigne` (cadres `sur` / `douteux` / `non_lu` / `main`, seuil `certificats_seuil_lecture_sure` 80 ; pas de fin lue ≠ « sans date de fin » ;
+  doublon = même personne, même intitulé, même date d'obtention ; `sure` = salarié proposé ET toutes valeurs sûres, rien posé à la main),
+  `ficheDeLigne`. Route `api/etude/certifs-import.js` `traiter(req, deps)` : `GET/POST /api/certifications-import` (`ouvrir`, `fichier` — refusé
+  avec sa raison sans arrêter les autres —, `page` — UNE page par appel, fonction limitée à 45 s —, `corriger`, `ecarter`, `reprendre`, `confirmer`,
+  `confirmer_sures` par paquets de 6) ; lot dans `mp_lots_scan` (`type_doc: lot_certificats`), originaux dans le Blob du coffre
+  `certificats-lots/<lot>/` ; RIEN dans `mp_certifications` avant « Confirmer » ; à la confirmation : attestation (la ou les pages du certificat)
+  copiée sous `certifications/<id>/1.<ext>`, puis fiche créée (`source: lecture`, `origine`, `confirme_par/le`), puis ligne marquée. Lecture :
+  `api/lib/ocr-certificat.js` (même chaîne et même clé que l'ordre de service, aucun cache, rien de lu n'est journalisé). Écran
+  `U.htmlImportCertificats` (maquette validée dans `CC-boite\MP\pieces\`), e2e `certificats-import.spec.js` joué contre la vraie route.
 - Contrats rattachés à un marché (boîte MP message 008, 21/12/2026) : `contrats` — l'ERP lit MP par LECTURE DIRECTE de la base (compte Cosmos partagé
   `btp-pointage-db`, base `btp-pointage`, conteneurs `mp_marches` et `mp_cautions`, règle ERP « lecture seule ») : la voie existante sert, on n'en crée pas
   d'autre. Un contrat (maintenance, prestations récurrentes) = UNE fiche du conteneur **`mp_contrats`** (clé de partition `id`, autorisé dans `ALLOWED` pour la
@@ -126,7 +138,7 @@
   avec `cible: 'contrat'` et `contratId` (blob `contrats/<id>/ordres-service/…`, cautions lues sur le marché d'origine) ; pièce servie par
   `/api/piece?type=ordre_service&contratId&pieceId`. Écran : fiche marché → section « Contrats rattachés » (+ Contrat rattaché, Ouvrir) ; fiche contrat =
   formulaire + section ordres de service (cible contrat) + « ← Retour au marché ».
-- CI : 28 workflows « Gate … » (un par fichier, sur `pull_request` et `main`, filtrés par chemins) + le workflow Azure Static Web Apps, qui
+- CI : 29 workflows « Gate … » (un par fichier, sur `pull_request` et `main`, filtrés par chemins) + le workflow Azure Static Web Apps, qui
   enchaîne AVANT le build : `node public/charte/outils/verifier-copie.cjs`, `node public/charte/outils/scan-hex.cjs --cliquet
   test/charte-cliquet-hex.json`, `node test/front-es5.test.js`, `node test/garde-version.test.js`. **Décision 011 (21/12/2026) : plus de déploiement de préproduction sur les PR** — sur l'événement `pull_request` ce workflow joue ses gates et s'arrête (étapes OIDC et « Build And Deploy » conditionnées à `push`) ; seul le run de **main** déploie. Tous les runs d'une PR doivent être VERTS : on ne tolère plus aucun rouge (l'ancienne tolérance « maximum number of staging environments » / Oryx est caduque).
 - Tout calcul nouveau extrait sa logique pure dans un module chargé par le navigateur ET par node (`public/echeances.js`,
