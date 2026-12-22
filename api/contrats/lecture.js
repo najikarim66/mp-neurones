@@ -37,7 +37,7 @@ const err = (status, error, plus) => ({ status, body: Object.assign({ error }, p
 const horloge = (deps) => (typeof deps.horloge === "function" ? deps.horloge() : Date.now());
 
 async function revue(lec, deps) {
-  const prop = M.assembler(Object.keys(lec.lectures || {}).map((k) => lec.lectures[k]));
+  const prop = M.assembler(Object.keys(lec.lectures || {}).map((k) => lec.lectures[k]), { regles: lec.regles || 1 });
   const rv = M.revue(prop, lec.saisie, await deps.params(), { marche_ref: lec.marche_ref });
   return { status: 200, body: Object.assign(rv, { lecture: { id: lec.id, fichier: lec.fichier.nom, pages: lec.fichier.pages, lues: Object.keys(lec.lectures || {}).length, cree_le: lec.cree_le, marche_ref: lec.marche_ref, contrat_existant: !!lec.contrat_id, confirmee: lec.confirmee || null },
     pages_non_lues: prop.pages_non_lues, pages_vierges: prop.pages_vierges, pages_sans_rubrique: prop.pages_sans_rubrique, rubriques_def: M.RUBRIQUES, lecture_disponible: !!deps.lectureDisponible() }) };
@@ -63,7 +63,7 @@ async function controlerPdf(octets, deps) {
 const INDISPONIBLE = { status: 200, body: { lecture_indisponible: true, raison: "Le service de lecture n'est pas disponible : rien n'est déposé. La fiche du contrat se saisit à la main." } };
 function nouvelleLecture(deps, c, b, id, blob, taille, pages) {
   return { id, type_doc: "lecture_contrat", marche_id: String(c.marche.id), marche_ref: c.marche.ref || null, contrat_id: c.contrat ? c.contrat.id : null, cree_le: deps.maintenant(), cree_par: deps.par,
-    fichier: { nom: String(b.nom_original || "contrat.pdf").slice(0, 200), taille, pages, blob }, lectures: {}, en_cours: {}, durees: {}, saisie: {} };
+    regles: M.REGLES, fichier: { nom: String(b.nom_original || "contrat.pdf").slice(0, 200), taille, pages, blob }, lectures: {}, en_cours: {}, durees: {}, saisie: {} };
 }
 
 async function traiter(req, deps) {
@@ -82,7 +82,7 @@ async function traiter(req, deps) {
     const fiches = {}; for (const l of L.slice(0, 20)) if (!fiches[l.marche_id]) fiches[l.marche_id] = await deps.marches.lire(l.marche_id);
     return { status: 200, body: { nombre: L.length, lectures: L.slice(0, 20).map((l) => {
       const dur = Object.keys(l.durees || {}).map((k) => l.durees[k]), pagesLues = Object.keys(l.lectures || {}).map((k) => l.lectures[k]);
-      const o = { cree_le: l.cree_le, depot: l.depot ? l.depot.mode : "un_appel", depot_parties: l.depot ? l.depot.parties : 1, depot_acheve: l.fichier.pages != null, taille_mo: Math.round((l.fichier.taille || 0) / 1024 / 1024 * 10) / 10,
+      const o = { cree_le: l.cree_le, regles: l.regles || 1, depot: l.depot ? l.depot.mode : "un_appel", depot_parties: l.depot ? l.depot.parties : 1, depot_acheve: l.fichier.pages != null, taille_mo: Math.round((l.fichier.taille || 0) / 1024 / 1024 * 10) / 10,
         pages: l.fichier.pages, pages_lues: pagesLues.filter((p) => !p.echec).length, pages_non_lues: pagesLues.filter((p) => p.echec).length, pages_en_cours: Object.keys(l.en_cours || {}).length,
         pages_par_tranches: pagesLues.filter((p) => p.tranches).length, tranches_max: pagesLues.reduce((n, p) => Math.max(n, p.tranches || 0), 0), relectures: l.relectures || 0,
         duree_max_ms: dur.length ? Math.max.apply(null, dur.map((d) => d.max_ms)) : null, duree_moyenne_ms: dur.length ? Math.round(dur.reduce((n, d) => n + d.total_ms / d.appels, 0) / dur.length) : null, appels: dur.reduce((n, d) => n + d.appels, 0),
@@ -90,7 +90,7 @@ async function traiter(req, deps) {
       // Sous quelle fiche de marché ce contrat est-il déposé ? (oui/non et dates techniques : aucune référence, aucun nom)
       const fm = fiches[l.marche_id] || null, cr = fm ? instant(fm.id) : null;
       o.fiche_de_depot = fm ? { type: fm.type || null, statut: fm.statut || null, creee_le: cr ? cr.slice(0, 16) + "Z" : null, creee_le_jour_du_depot: !!cr && cr.slice(0, 10) === String(l.cree_le).slice(0, 10), contrats_deja_rattaches: tousContrats.filter((c) => String(c.marche_id) === String(fm.id)).length, sur_contrat_existant: !!l.contrat_id } : { introuvable: true };
-      if (l.fichier.pages != null) { const rv = M.revue(M.assembler(pagesLues), l.saisie, P, { marche_ref: l.marche_ref });
+      if (l.fichier.pages != null) { const rv = M.revue(M.assembler(pagesLues, { regles: l.regles || 1 }), l.saisie, P, { marche_ref: l.marche_ref });
         // Ce qui reste à faire et où le contrat se contredit : noms des rubriques, nombre de lectures et pages — jamais les valeurs.
         const norm = (s) => String(s == null ? "" : s).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
         o.reste = rv.reste.map((x) => x.replace(/ : .*$/, "")).filter((x, i, a) => a.indexOf(x) === i);

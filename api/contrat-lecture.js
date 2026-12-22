@@ -25,7 +25,7 @@
 }(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var SEUIL_DEFAUT = 80, MAX_PAGES = 60, MAX_MO = 20, TOLERANCE = 0.011;
+  var SEUIL_DEFAUT = 80, MAX_PAGES = 60, MAX_MO = 20, TOLERANCE = 0.011, REGLES = 2;
   var OUI_NON = ['oui', 'non'];
   /* Les rubriques lues, sous des NOMS STABLES (ils sont servis à l'ERP : ne jamais les renommer). t = texte | nombre | enum. */
   var RUBRIQUES = [
@@ -81,6 +81,20 @@
     if (r.t === 'enum') { var k = sansAccents(v).replace(/[^a-z]+/g, '_').replace(/^_|_$/g, ''); if (v === true) k = 'oui'; if (v === false) k = 'non'; return r.v.indexOf(k) >= 0 ? k : null; }
     return texte(v);
   }
+  /* Règles 2 (message 022, premier contrat réel : l'objet était lu de six façons sur six pages) — un contrat redit son objet, son client, son titulaire
+   * à chaque page avec des mots un peu différents. Deux textes sont la MÊME lecture quand l'un contient l'autre, ou quand ils partagent au moins
+   * quatre cinquièmes de leurs mots. Deux textes réellement différents restent une contradiction, montrée avec ses pages. Jamais pour un nombre. */
+  function motsDe(v) { return sansAccents(v).replace(/[^a-z0-9]+/g, ' ').split(' ').filter(function (x) { return x.length > 2; }); }
+  function memeValeur2(r, a, b) {
+    if (memeValeur(r, a, b)) return true;
+    if (r.t !== 'texte') return false;
+    var x = sansAccents(a).replace(/[^a-z0-9]+/g, ' ').replace(/^ | $/g, ''), y = sansAccents(b).replace(/[^a-z0-9]+/g, ' ').replace(/^ | $/g, '');
+    if (x.length >= 4 && y.length >= 4 && (x.indexOf(y) >= 0 || y.indexOf(x) >= 0)) return true;
+    var A = motsDe(a), B = motsDe(b), commun = 0, vus = {}, i; if (A.length < 3 || B.length < 3) return false;
+    for (i = 0; i < A.length; i++) vus[A[i]] = 1;
+    var uni = Object.keys(vus).length; for (i = 0; i < B.length; i++) { if (vus[B[i]] === 1) { commun++; vus[B[i]] = 2; } else if (!vus[B[i]]) { vus[B[i]] = 3; uni++; } }
+    return commun / uni >= 0.8;
+  }
   function memeValeur(r, a, b) { return r.t === 'texte' ? sansAccents(a).replace(/[^a-z0-9]+/g, ' ').replace(/^ | $/g, '') === sansAccents(b).replace(/[^a-z0-9]+/g, ' ').replace(/^ | $/g, '') : a === b; }
 
   /* ---------- Lecture d'UNE page : la réponse du service → normalisée. Ce qui n'est pas lu reste absent ---------- */
@@ -126,7 +140,8 @@
 
   /* ---------- Assemblage des pages : une proposition par rubrique, les contradictions gardées, le bordereau dans l'ordre des pages ---------- */
   /* pages = [{ n, type, rubriques, lignes, totaux, compte_bancaire } | { n, echec }] */
-  function assembler(pages) {
+  function assembler(pages, o) {
+    var meme = o && o.regles >= 2 ? memeValeur2 : memeValeur;
     var P = (pages || []).slice().sort(function (a, b) { return a.n - b.n; }), rub = {}, lignes = [], totaux = null, compte = null, echecs = [], vierges = [], autres = [], i, k;
     for (i = 0; i < P.length; i++) {
       var p = P[i];
@@ -141,7 +156,7 @@
     var rubriques = {};
     for (i = 0; i < RUBRIQUES.length; i++) {
       var r = RUBRIQUES[i], L = rub[r.cle] || [], distincts = [];
-      for (k = 0; k < L.length; k++) { var deja = false; for (var d = 0; d < distincts.length; d++) if (memeValeur(r, distincts[d].valeur, L[k].valeur)) { deja = true; if (L[k].confiance > distincts[d].confiance) distincts[d] = L[k]; } if (!deja) distincts.push(L[k]); }
+      for (k = 0; k < L.length; k++) { var deja = false; for (var d = 0; d < distincts.length; d++) if (meme(r, distincts[d].valeur, L[k].valeur)) { deja = true; if (L[k].confiance > distincts[d].confiance || (L[k].confiance === distincts[d].confiance && !distincts[d].article && L[k].article)) distincts[d] = L[k]; } if (!deja) distincts.push(L[k]); }
       rubriques[r.cle] = !distincts.length ? { trouvee: false } : (distincts.length === 1 ? { trouvee: true, valeur: distincts[0].valeur, confiance: distincts[0].confiance, page: distincts[0].page, article: distincts[0].article }
         : { trouvee: true, contradiction: true, lectures: distincts });
     }
@@ -266,6 +281,6 @@
     return c;
   }
 
-  return { SEUIL_DEFAUT: SEUIL_DEFAUT, MAX_PAGES: MAX_PAGES, MAX_MO: MAX_MO, RUBRIQUES: RUBRIQUES, NATURES: NATURES, CHAMPS_LIGNE: CHAMPS_LIGNE, params: params, nombre: nombre, rubrique: rubrique,
+  return { REGLES: REGLES, SEUIL_DEFAUT: SEUIL_DEFAUT, MAX_PAGES: MAX_PAGES, MAX_MO: MAX_MO, RUBRIQUES: RUBRIQUES, NATURES: NATURES, CHAMPS_LIGNE: CHAMPS_LIGNE, params: params, nombre: nombre, rubrique: rubrique,
     lireReponsePage: lireReponsePage, fusionnerTranches: fusionnerTranches, assembler: assembler, revue: revue, champsContrat: champsContrat, fusionner: fusionner };
 }));

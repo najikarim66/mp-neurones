@@ -240,11 +240,19 @@
     if ((v.date_commencement || null) !== (c.date_commencement || null)) { c.date_commencement = v.date_commencement; c.date_commencement_source = v.date_commencement ? 'saisie' : null; }
     return c;
   }
+  /* Doublon de marché (boîte MP messages 021-022, 22/12/2026 : un contrat saisi deux fois comme un marché) : les AUTRES marchés qui portent la même
+   * référence pour le même client, sans casse, accents ni ponctuation. Sert à avertir à l'enregistrement ; la personne peut continuer. */
+  function marchesDeMemeReference(marches, s) {
+    var n = function (x) { return String(x == null ? '' : x).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').replace(/^ | $/g, ''); };
+    var ref = n(s && s.ref), mo = n(s && s.maitre_ouvrage);
+    if (!ref || !mo) return [];
+    return (marches || []).filter(function (m) { return m && String(m.id) !== String(s.id) && n(m.ref) === ref && n(m.maitre_ouvrage) === mo; });
+  }
   function contratsDe(contrats, marcheId) { return (contrats || []).filter(function (c) { return String(c.marche_id) === String(marcheId); }); }
 
   return {
     PERIODICITES: PERIODICITES, LIBELLES_PERIODICITE: LIBELLES_PERIODICITE, TYPES_CONTRAT: TYPES_CONTRAT, LIBELLES_CONTRAT: LIBELLES_CONTRAT,
-    validerContrat: validerContrat, nouveauContrat: nouveauContrat, majContrat: majContrat, contratsDe: contratsDe,
+    validerContrat: validerContrat, nouveauContrat: nouveauContrat, majContrat: majContrat, contratsDe: contratsDe, marchesDeMemeReference: marchesDeMemeReference,
     TYPES_OS: TYPES_OS, LIBELLES_OS: LIBELLES_OS, TYPES_DOC: TYPES_DOC, LIBELLES_DOC: LIBELLES_DOC, CHAMPS_OS_MARCHE: CHAMPS_OS_MARCHE,
     dateISO: dateISO, normaliserRef: normaliserRef, refsCorrespondent: refsCorrespondent, assemblerDocuments: assemblerDocuments,
     proposer: proposer, dateFin: dateFin, confirmer: confirmer, datesDerivees: datesDerivees, echeancesCautionDefinitive: echeancesCautionDefinitive,

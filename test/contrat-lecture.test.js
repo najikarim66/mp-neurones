@@ -224,6 +224,25 @@ async function lireTout(m, id, pages) { for (var p = 1; p <= pages; p++) await p
   check('lecture bornée : réponse courte et délai d\'abandon sous la limite de 45 s d\'un appel', OC.SORTIE_MAX <= 2000 && OC.DELAI_MS < 40000 && OC.LIGNES_PAR_TRANCHE === 8);
   check('consigne d\'une tranche : seulement les lignes de son rang, sans rubriques après la première', /rang 9 à 16/.test(OC.consigne(2)) && /Ne rends PAS les rubriques/.test(OC.consigne(2)) && /Rends aussi les rubriques/.test(OC.consigne(1)) && /TOUTES les lignes/.test(OC.consigne(0)));
 
+  console.log('\n=== Message 022 : un contrat réel redit son objet à chaque page — les redites ne sont plus des contradictions ===');
+  var redites = [
+    { n: 1, type: 'contrat', rubriques: { objet: v('Maintenance des installations techniques du siège', 90), client: v('Commune de Testville', 95), titulaire: v('Société Exemple', 95), lieu_depot: v('bureau d\'ordre', 90) }, lignes: [] },
+    { n: 2, type: 'contrat', rubriques: { objet: v('La maintenance des installations techniques du siège de la commune', 92, 'article 1'), client: v('La Commune de Testville, représentée par son président', 93), titulaire: v('SOCIÉTÉ EXEMPLE', 96), lieu_depot: v('Bureau d\'ordre de la commune', 90) }, lignes: [] },
+    { n: 3, type: 'contrat', rubriques: { objet: v('Fourniture de mobilier de bureau', 91), duree_mois: v(12), tva_pct: v(20) }, lignes: [] },
+    { n: 4, type: 'contrat', rubriques: { duree_mois: v(24), tva_pct: v(20) }, lignes: [] }];
+  var a1 = M.assembler(redites, { regles: 1 }), a2 = M.assembler(redites, { regles: 2 });
+  eq('règles 1 (lectures déjà ouvertes) : inchangées, chaque redite reste une lecture distincte', [a1.rubriques.objet.lectures.length, !!a1.rubriques.client.contradiction, !!a1.rubriques.lieu_depot.contradiction], [3, true, true]);
+  eq('règles 2 : client, titulaire et lieu de dépôt redits ne sont plus à choisir', [!!a2.rubriques.client.contradiction, !!a2.rubriques.titulaire.contradiction, !!a2.rubriques.lieu_depot.contradiction, a2.rubriques.client.trouvee], [false, false, false, true]);
+  eq('règles 2 : l\'objet redit en d\'autres mots est UNE lecture ; l\'objet réellement différent reste une contradiction, avec ses pages', [a2.rubriques.objet.contradiction, a2.rubriques.objet.lectures.length, a2.rubriques.objet.lectures.map(function (x) { return x.page; })], [true, 2, [2, 3]]);
+  eq('règles 2 : à confiance égale, la lecture qui porte un article est gardée ; sinon la plus sûre', [a2.rubriques.lieu_depot.valeur, a2.rubriques.titulaire.valeur], ['bureau d\'ordre', 'SOCIÉTÉ EXEMPLE']);
+  eq('règles 2 : un NOMBRE lu de deux façons reste toujours une contradiction', [a2.rubriques.duree_mois.contradiction, a2.rubriques.duree_mois.lectures.length, !!a2.rubriques.tva_pct.contradiction], [true, 2, false]);
+  eq('sans option : les règles d\'origine (aucune lecture ancienne ne change de sens)', JSON.stringify(M.assembler(redites).rubriques), JSON.stringify(a1.rubriques));
+  var m8 = monde(), d8 = await deposer(m8, 'c|6');
+  eq('une lecture nouvelle porte les règles 2 ; une lecture sans marque est lue aux règles 1', [m8.lectures[d8.body.lecture_id].regles, M.REGLES, (await get(m8, { quoi: 'lectures' })).body.lectures[0].regles], [2, 2, 2]);
+  delete m8.lectures[d8.body.lecture_id].regles;
+  eq('lecture ancienne (sans marque) : relue en règles 1', (await get(m8, { quoi: 'lectures' })).body.lectures[0].regles, 1);
+  check('consigne de lecture : les rubriques d\'identité ne se rendent que là où le contrat les définit', /SEULEMENT là où le contrat les définit/.test(require('../api/lib/ocr-contrat.js').consigne(0)));
+
   console.log('\n=== Rien de lu n\'est journalisé ===');
   var fs = require('fs'), path = require('path');
   ['api/contrats/lecture.js', 'api/lib/ocr-contrat.js'].forEach(function (f) { check(f + ' : aucune journalisation', !/console\.(log|error|warn)|context\.log/.test(fs.readFileSync(path.join(__dirname, '..', f), 'utf8'))); });

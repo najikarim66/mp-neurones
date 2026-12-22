@@ -141,6 +141,12 @@ var PDF_B64 = Buffer.from('%PDF-1.4 fictif').toString('base64');
   var rc4 = await R.traiter({ method: 'POST', body: { action: 'lire', cible: 'autre', marcheId: 'm_7', content_type: 'application/pdf', data_base64: PDF_B64 } }, depsC);
   eq('cible inconnue → 400', rc4.status, 400);
 
+  console.log('\n=== Doublon de marché : même référence pour le même client (messages 021-022) ===');
+  var MM = [{ id: 'a', ref: 'MRC-2026-014', maitre_ouvrage: 'Commune de Testville' }, { id: 'b', ref: 'mrc 2026/014', maitre_ouvrage: 'COMMUNE DE TESTVILLE' }, { id: 'c', ref: 'MRC-2026-014', maitre_ouvrage: 'Autre client' }, { id: 'd', ref: 'MRC-2026-015', maitre_ouvrage: 'Commune de Testville' }];
+  eq('nouveau marché de même référence et même client : les fiches existantes sont rendues (sans casse ni ponctuation)', MPOS.marchesDeMemeReference(MM, { id: null, ref: 'MRC-2026-014', maitre_ouvrage: 'commune de testville' }).map(function (x) { return x.id; }), ['a', 'b']);
+  eq('la fiche elle-même n\'est pas son propre doublon', MPOS.marchesDeMemeReference(MM, MM[0]).map(function (x) { return x.id; }), ['b']);
+  eq('même référence chez un autre client, ou autre référence : pas un doublon ; référence ou client vide : rien', [MPOS.marchesDeMemeReference(MM, { ref: 'MRC-2026-014', maitre_ouvrage: 'Troisième client' }).length, MPOS.marchesDeMemeReference(MM, { ref: 'MRC-2026-016', maitre_ouvrage: 'Commune de Testville' }).length, MPOS.marchesDeMemeReference(MM, { ref: '', maitre_ouvrage: 'Commune de Testville' }).length], [0, 0, 0]);
+
   console.log('\n---------------------------------------------------------------');
   if (fails.length) { console.log('ROUGE : ' + fails.length + ' / ' + count + ' échecs -> ' + fails.join(' | ')); process.exit(1); }
   console.log('VERT : ' + count + ' / ' + count + ' assertions OK'); process.exit(0);

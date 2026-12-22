@@ -160,6 +160,13 @@
   `api/lib/ocr-contrat.js` (même modèle et même clé que l'ordre de service, réponse plus longue, aucun cache, rien de lu n'est journalisé). Écran :
   `public/contrat-lecture-ui.js` (`MPContratLectureUI.html`, chargé après le script principal ; `contratDepotHTML` et `contratLuHTML` dans `index.html`),
   e2e `contrat-lecture.spec.js` joué contre la vraie route. Droits : ceux de la fiche de marché aujourd'hui (toute personne connectée).
+- Doublon de marché et contrat saisi comme un marché (boîte MP messages 021-022, 22/12/2026, cas réel) : `MPOS.marchesDeMemeReference` (même référence
+  pour le même client, sans casse ni ponctuation) ; `marcheDoublonOK` affiche l'avertissement DANS la fiche (zone `#m_doublon`, « Revenir à la fiche » /
+  « Enregistrer quand même », aucune invite du navigateur) ; `marcheFormHTML` porte la ligne « un contrat se range sous son marché, par + Contrat rattaché ».
+  Lecture du contrat : règles VERSIONNÉES (`lecture.regles`, `MPContratLecture.REGLES` = 2) — `assembler(pages, { regles })` ; en règles 2 un texte redit
+  (contenu dans un autre, ou mêmes mots à 80 %) est une seule lecture, un nombre lu de deux façons reste une contradiction ; une lecture déjà ouverte garde
+  ses règles (les choix enregistrés désignent une lecture par son rang : ne jamais changer l'assemblage d'une lecture en cours). Relecture en nombres :
+  `GET /api/contrat-lecture?quoi=lectures` (fiche de dépôt, reste à faire, rubriques à choisir, sans aucune valeur). e2e `marche-doublon.spec.js`.
 - CI : 30 workflows « Gate … » (un par fichier, sur `pull_request` et `main`, filtrés par chemins) + le workflow Azure Static Web Apps, qui
   enchaîne AVANT le build : `node public/charte/outils/verifier-copie.cjs`, `node public/charte/outils/scan-hex.cjs --cliquet
   test/charte-cliquet-hex.json`, `node test/front-es5.test.js`, `node test/garde-version.test.js`. **Décision 011 (21/12/2026) : plus de déploiement de préproduction sur les PR** — sur l'événement `pull_request` ce workflow joue ses gates et s'arrête (étapes OIDC et « Build And Deploy » conditionnées à `push`) ; seul le run de **main** déploie. Tous les runs d'une PR doivent être VERTS : on ne tolère plus aucun rouge (l'ancienne tolérance « maximum number of staging environments » / Oryx est caduque).

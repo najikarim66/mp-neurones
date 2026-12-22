@@ -30,6 +30,8 @@ const REGLES = [
   "reconduction_duree_max_mois (nombre), preavis_valeur (nombre), preavis_unite (jours|mois), periodicite (mensuelle|bimestrielle|trimestrielle|",
   "semestrielle|annuelle|a_la_prestation), terme (echu|a_echoir), tva_pct (nombre), retenue_garantie (oui|non), retenue_garantie_taux_pct (nombre),",
   "cautionnement_taux_pct (nombre), cautionnement_delai_jours (nombre), mentions_facture, pieces_a_joindre, exemplaires (nombre), lieu_depot.",
+  "objet, client, titulaire, mandataire, numero, marche_ref, ao_ref : rends-les SEULEMENT là où le contrat les définit (page de garde, préambule qui désigne les",
+  "parties, article « Objet ») — pas à chaque rappel en en-tête, en pied de page, dans une signature ou un cachet. Recopie le texte tel qu'écrit.",
   "« bordereau » : la page porte des lignes du bordereau des prix ou du détail estimatif ; rends chaque ligne telle qu'écrite, sans rien calculer :",
   "ne déduis ni quantité, ni prix, ni montant, ni total. nature = forfait_periode si le prix est un forfait par mois, trimestre ou an ; au_realise si",
   "le prix se paie à la prestation réalisée (bon de commande, intervention, pièce) — alors plafond_ht si un plafond est écrit.",
