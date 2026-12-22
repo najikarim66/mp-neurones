@@ -25,7 +25,7 @@
 }(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var SEUIL_DEFAUT = 80, MAX_PAGES = 60, MAX_MO = 20, TOLERANCE = 0.011, REGLES = 3;
+  var SEUIL_DEFAUT = 80, MAX_PAGES = 60, MAX_MO = 20, TOLERANCE = 0.011, REGLES = 4;
   var OUI_NON = ['oui', 'non'];
   /* Les rubriques lues, sous des NOMS STABLES (ils sont servis à l'ERP : ne jamais les renommer). t = texte | nombre | enum. */
   var RUBRIQUES = [
@@ -101,7 +101,10 @@
    * montrées avec leur page et la personne peut en changer. Une VRAIE contradiction (une lecture qui n'est pas une variante) reste « à choisir ».
    * Variante d'un nom (client, titulaire) : mêmes mots propres une fois retirés les mots de forme (société, groupement, SARL…), ou sigle du nom entier.
    * Variante d'un objet : les trois quarts au moins des mots du plus court se retrouvent dans l'autre. */
-  var PROPOSABLES = { objet: 'objet', client: 'nom', titulaire: 'nom' };
+  /* Règles 4 (boîte MP message 026, 22/12/2026) : le mandataire du groupement suit la même règle. Il n'est presque jamais sur la page de garde ni dans un
+   * article numéroté (il est dans l'exposé des parties) : à défaut des deux, c'est la PREMIÈRE page qui l'écrit qui est proposée — toujours et seulement
+   * quand toutes les lectures sont des variantes d'écriture. Le repli « première page » vaut pour les quatre rubriques. */
+  var PROPOSABLES = { objet: 'objet', client: 'nom', titulaire: 'nom', mandataire: 'nom' }, PROPOSABLES_4 = { mandataire: 1 };
   var MOTS_DE_FORME = { de: 1, du: 1, des: 1, la: 1, le: 1, les: 1, et: 1, en: 1, au: 1, aux: 1, sa: 1, sarl: 1, sarlau: 1, sas: 1, snc: 1, ste: 1, societe: 1, groupement: 1, par: 1, pour: 1 };
   function motsPropres(v) { return sansAccents(v).replace(/[^a-z0-9]+/g, ' ').split(' ').filter(function (x) { return x.length >= 2 && !MOTS_DE_FORME[x]; }); }
   function sigleDe(v) { return sansAccents(v).replace(/[^a-z0-9]+/g, ' ').split(' ').filter(function (x) { return x && !MOTS_DE_FORME[x]; }).map(function (x) { return x.charAt(0); }).join(''); }
@@ -172,10 +175,10 @@
       if (p.totaux) totaux = Object.assign({ page: p.n }, p.totaux);
       if (p.compte_bancaire && !compte) compte = { article: p.compte_bancaire.article, page: p.n };
     }
-    var rubriques = {}, regles3 = !!(o && o.regles >= 3), garde = null;
+    var rubriques = {}, regles3 = !!(o && o.regles >= 3), regles4 = !!(o && o.regles >= 4), garde = null;
     for (k in rub) if (Object.prototype.hasOwnProperty.call(rub, k)) for (i = 0; i < rub[k].length; i++) if (garde == null || rub[k][i].page < garde) garde = rub[k][i].page;
     for (i = 0; i < RUBRIQUES.length; i++) {
-      var r = RUBRIQUES[i], L = rub[r.cle] || [], distincts = [], proposable = regles3 && !!PROPOSABLES[r.cle];
+      var r = RUBRIQUES[i], L = rub[r.cle] || [], distincts = [], proposable = regles3 && !!PROPOSABLES[r.cle] && (regles4 || !PROPOSABLES_4[r.cle]);
       for (k = 0; k < L.length; k++) { var deja = false; for (var d = 0; d < distincts.length; d++) if (meme(r, distincts[d].valeur, L[k].valeur)) { deja = true; if (proposable && distincts[d].page === garde) continue; if (L[k].confiance > distincts[d].confiance || (L[k].confiance === distincts[d].confiance && !distincts[d].article && L[k].article)) distincts[d] = L[k]; } if (!deja) distincts.push(L[k]); }
       rubriques[r.cle] = !distincts.length ? { trouvee: false } : (distincts.length === 1 ? { trouvee: true, valeur: distincts[0].valeur, confiance: distincts[0].confiance, page: distincts[0].page, article: distincts[0].article }
         : { trouvee: true, contradiction: true, lectures: distincts });
@@ -183,6 +186,7 @@
         var ip = -1, motif = null;
         for (k = 0; k < distincts.length; k++) if (distincts[k].page === garde) { ip = k; motif = 'page_de_garde'; break; }
         if (ip < 0) for (k = 0; k < distincts.length; k++) if (distincts[k].article) { ip = k; motif = 'article'; break; }
+        if (ip < 0 && regles4) { ip = 0; motif = 'premiere_page'; for (k = 1; k < distincts.length; k++) if (distincts[k].page < distincts[ip].page) ip = k; }
         var toutes = ip >= 0;
         for (k = 0; toutes && k < distincts.length; k++) if (k !== ip && !varianteDe(r.cle, distincts[ip].valeur, distincts[k].valeur)) toutes = false;
         if (toutes) { rubriques[r.cle].proposee = ip; rubriques[r.cle].proposee_motif = motif; }

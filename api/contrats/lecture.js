@@ -109,8 +109,8 @@ async function traiter(req, deps) {
         o.a_choisir_detail = Object.keys(rv.rubriques).filter((k) => rv.rubriques[k].lectures).map((k) => { const X = rv.rubriques[k], V = X.lectures.map((y) => norm(y.valeur)); return { rubrique: k, lectures: X.lectures.length, pages: X.lectures.map((y) => y.page), deja_choisie: X.cadre !== "a_choisir",
           variantes_d_ecriture: V.every((a) => V.every((b) => a.indexOf(b) >= 0 || b.indexOf(a) >= 0)), memes_chiffres: V.every((a) => chiffres(a) === chiffres(V[0])) }; });
         // Ce que donneraient les règles 2 sur cette même lecture (nombres seulement) : sert à vérifier une correction sur le cas réel.
-        const r3 = M.assembler(pagesLues, { regles: 3 }).rubriques;
-        o.avec_regles_3 = { a_choisir: Object.keys(r3).filter((k) => r3[k].contradiction && r3[k].proposee == null).length, proposees_d_office: Object.keys(r3).filter((k) => r3[k].proposee != null).map((k) => ({ rubrique: k, d_apres: r3[k].proposee_motif, autres_lectures: r3[k].lectures.length - 1 })) };
+        const r3 = M.assembler(pagesLues, { regles: M.REGLES }).rubriques;
+        o.avec_regles_courantes = { a_choisir: Object.keys(r3).filter((k) => r3[k].contradiction && r3[k].proposee == null).length, proposees_d_office: Object.keys(r3).filter((k) => r3[k].proposee != null).map((k) => ({ rubrique: k, d_apres: r3[k].proposee_motif, autres_lectures: r3[k].lectures.length - 1 })) };
         const r2 = M.assembler(pagesLues, { regles: 2 }).rubriques;
         o.avec_regles_2 = { a_choisir: Object.keys(r2).filter((k) => r2[k].contradiction).length, detail: Object.keys(r2).filter((k) => r2[k].contradiction).map((k) => ({ rubrique: k, lectures: r2[k].lectures.length, pages: r2[k].lectures.map((y) => y.page) })) };
         o.non_trouvees_detail = Object.keys(rv.rubriques).filter((k) => rv.rubriques[k].cadre === "non_trouvee");

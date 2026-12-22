@@ -238,7 +238,7 @@ async function lireTout(m, id, pages) { for (var p = 1; p <= pages; p++) await p
   eq('règles 2 : un NOMBRE lu de deux façons reste toujours une contradiction', [a2.rubriques.duree_mois.contradiction, a2.rubriques.duree_mois.lectures.length, !!a2.rubriques.tva_pct.contradiction], [true, 2, false]);
   eq('sans option : les règles d\'origine (aucune lecture ancienne ne change de sens)', JSON.stringify(M.assembler(redites).rubriques), JSON.stringify(a1.rubriques));
   var m8 = monde(), d8 = await deposer(m8, 'c|6');
-  eq('une lecture nouvelle porte les règles courantes (3) ; une lecture sans marque est lue aux règles 1', [m8.lectures[d8.body.lecture_id].regles, M.REGLES, (await get(m8, { quoi: 'lectures' })).body.lectures[0].regles], [3, 3, 3]);
+  eq('une lecture nouvelle porte les règles courantes (4) ; une lecture sans marque est lue aux règles 1', [m8.lectures[d8.body.lecture_id].regles, M.REGLES, (await get(m8, { quoi: 'lectures' })).body.lectures[0].regles], [4, 4, 4]);
   eq('relecture : ce que donneraient les règles 2, en nombres', typeof (await get(m8, { quoi: 'lectures' })).body.lectures[0].avec_regles_2.a_choisir, 'number');
   delete m8.lectures[d8.body.lecture_id].regles;
   eq('lecture ancienne (sans marque) : relue en règles 1', (await get(m8, { quoi: 'lectures' })).body.lectures[0].regles, 1);
@@ -288,9 +288,9 @@ async function lireTout(m, id, pages) { for (var p = 1; p <= pages; p++) await p
   mr.lectures[d1.body.lecture_id].regles = 1; mr.lectures[d2.body.lecture_id].regles = 1;
   await post(mr, { action: 'corriger', lecture_id: d1.body.lecture_id, saisie: { rubriques: { pieces_a_joindre: 'PV' } } });
   var ov = await get(mr, { quoi: 'ouvertes', marcheId: 'm1' });
-  eq('la fiche liste ses lectures ouvertes : la corrigée garde ses règles, la jamais corrigée passera aux règles courantes', [ov.body.ouvertes.length, ov.body.ouvertes.map(function (x) { return [x.corrigee, x.regles_a_la_reprise]; }).sort()], [2, [[false, 3], [true, 1]]]);
+  eq('la fiche liste ses lectures ouvertes : la corrigée garde ses règles, la jamais corrigée passera aux règles courantes', [ov.body.ouvertes.length, ov.body.ouvertes.map(function (x) { return [x.corrigee, x.regles_a_la_reprise]; }).sort()], [2, [[false, 4], [true, 1]]]);
   var rv1 = await get(mr, { lecture_id: d2.body.lecture_id, cible: 'marche' });
-  eq('regarder une lecture en « reprise » ne l\'écrit pas', [rv1.body.cible, rv1.body.lecture.regles, mr.lectures[d2.body.lecture_id].cible, mr.lectures[d2.body.lecture_id].regles], ['marche', 3, 'contrat', 1]);
+  eq('regarder une lecture en « reprise » ne l\'écrit pas', [rv1.body.cible, rv1.body.lecture.regles, mr.lectures[d2.body.lecture_id].cible, mr.lectures[d2.body.lecture_id].regles], ['marche', 4, 'contrat', 1]);
   await post(mr, { action: 'corriger', lecture_id: d2.body.lecture_id, cible: 'marche', saisie: { choix: { objet: 1 } } });
   var cr = await post(mr, { action: 'confirmer', lecture_id: d2.body.lecture_id, cible: 'marche' });
   eq('reprise confirmée SUR LA FICHE DE MARCHÉ : aucun contrat rattaché, la fiche porte le bordereau', [cr.body.cible, mr.creations(), mr.marches.m1.bordereau.lignes.length, mr.lectures[d2.body.lecture_id].reprise_sur_marche], ['marche', 0, 5, true]);
@@ -314,7 +314,7 @@ async function lireTout(m, id, pages) { for (var p = 1; p <= pages; p++) await p
   var sansGarde = M.assembler([{ n: 1, type: 'contrat', rubriques: { numero: v('CM-7') }, lignes: [] }, { n: 2, type: 'contrat', rubriques: { objet: v('Maintenance de la solution de contrôle d\'accès pour la Régie, en lot unique', 80) }, lignes: [] }, art], { regles: 3 });
   eq('l\'objet n\'est pas sur la page de garde : à défaut, la lecture de l\'article qui le définit est proposée', [sansGarde.rubriques.objet.proposee_motif, sansGarde.rubriques.objet.lectures[sansGarde.rubriques.objet.proposee].article], ['article', 'article 1']);
   var niNi = M.assembler([{ n: 1, type: 'contrat', rubriques: { numero: v('CM-7') }, lignes: [] }, { n: 2, type: 'contrat', rubriques: { client: v('Régie Autonome de Distribution') }, lignes: [] }, { n: 4, type: 'contrat', rubriques: { client: v('RAD') }, lignes: [] }], { regles: 3 });
-  eq('ni page de garde ni article : rien n\'est proposé, la rubrique reste à choisir', [niNi.rubriques.client.proposee, niNi.rubriques.client.contradiction], [undefined, true]);
+  eq('ni page de garde ni article, règles 3 : rien n\'est proposé, la rubrique reste à choisir', [niNi.rubriques.client.proposee, niNi.rubriques.client.contradiction], [undefined, true]);
   eq('variantes d\'un nom : sigle du nom entier oui ; mots de forme ignorés ; un mot propre de plus ou de moins dans chacun : non', [M.varianteDe('client', 'RAD', 'Régie Autonome de Distribution'), M.varianteDe('titulaire', 'Société Alpha SARL', 'ALPHA'), M.varianteDe('titulaire', 'Société Générale des Travaux Alpha', 'Société Générale des Travaux Bêta'), M.varianteDe('client', 'Commune urbaine de Testville', 'Commune urbaine de Autreville'), M.varianteDe('client', 'RAT', 'Régie Autonome de Distribution')], [true, true, false, false, false]);
   eq('une autre rubrique en texte (mandataire, lieu de dépôt) n\'est jamais proposée d\'office', M.assembler([{ n: 1, type: 'contrat', rubriques: { lieu_depot: v('bureau d\'ordre') }, lignes: [] }, { n: 2, type: 'contrat', rubriques: { lieu_depot: v('tribunal de commerce') }, lignes: [] }], { regles: 3 }).rubriques.lieu_depot.proposee, undefined);
   var m25 = monde(); var da = await deposer(m25, 'c|6'), db = await deposer(m25, 'c|6'), dc2 = await deposer(m25, 'c|6'); await lireTout(m25, da.body.lecture_id, 6); await lireTout(m25, db.body.lecture_id, 6); await lireTout(m25, dc2.body.lecture_id, 6);
@@ -326,7 +326,16 @@ async function lireTout(m, id, pages) { for (var p = 1; p <= pages; p++) await p
   var ap = await get(m25, { quoi: 'ouvertes', marcheId: 'm1' });
   eq('après la confirmation : l\'encadré sait laquelle est confirmée (par qui, quand) et quelles autres restent à fermer', [cf.status, ap.body.confirmees.length, ap.body.confirmees[0].confirmee_par, ap.body.confirmees[0].confirmee_le, ap.body.ouvertes.length, ap.body.ouvertes[0].lecture_id === dc2.body.lecture_id], [200, 1, 'utilisateur.test', '2026-12-22T12:00:00.000Z', 1, true]);
   eq('une lecture confirmée ne se ferme pas', (await post(m25, { action: 'abandonner', lecture_id: db.body.lecture_id, marcheId: 'm1' })).status, 409);
-  eq('relecture en nombres : ce que donneraient les règles 3', typeof (await get(m25, { quoi: 'lectures' })).body.lectures[0].avec_regles_3.a_choisir, 'number');
+  eq('relecture en nombres : ce que donneraient les règles 3', typeof (await get(m25, { quoi: 'lectures' })).body.lectures[0].avec_regles_courantes.a_choisir, 'number');
+  console.log('\n=== Message 026 : règles 4 — mandataire du groupement, même règle ; repli sur la première page ; consigne du lieu de dépôt ===');
+  var md = [{ n: 1, type: 'contrat', rubriques: { numero: v('CM-7') }, lignes: [] }, { n: 3, type: 'contrat', rubriques: { mandataire: v('ALPHA SERVICES, représentée par son gérant', 90) }, lignes: [] }, { n: 5, type: 'contrat', rubriques: { mandataire: v('ALPHA SERVICES (son gérant)', 95) }, lignes: [] }];
+  var m4 = M.assembler(md, { regles: 4 }), m3 = M.assembler(md, { regles: 3 });
+  eq('règles 4 : mandataire écrit de deux façons, ni page de garde ni article → la première page qui l\'écrit est proposée ; règles 3 : rien', [m4.rubriques.mandataire.proposee_motif, m4.rubriques.mandataire.lectures[m4.rubriques.mandataire.proposee].page, M.revue(m4, {}, {}, { cible: 'marche' }).rubriques.mandataire.cadre, m3.rubriques.mandataire.proposee, M.revue(m3, {}, {}, { cible: 'marche' }).rubriques.mandataire.cadre], ['premiere_page', 3, 'sur', undefined, 'a_choisir']);
+  var mv = M.assembler(md.concat([{ n: 7, type: 'contrat', rubriques: { mandataire: v('BÊTA INDUSTRIES', 95) }, lignes: [] }]), { regles: 4 });
+  eq('règles 4 : un autre mandataire sur une page = vraie contradiction, rien n\'est proposé', [mv.rubriques.mandataire.proposee, M.revue(mv, {}, {}, { cible: 'marche' }).rubriques.mandataire.cadre], [undefined, 'a_choisir']);
+  var pl = M.assembler([{ n: 1, type: 'contrat', rubriques: { periodicite: v('annuelle', 55, 'article 2'), lieu_depot: v('bureau d\'ordre', 90, 'article 14') }, lignes: [] }, { n: 2, type: 'contrat', rubriques: { periodicite: v('trimestrielle', 90, 'article 14'), lieu_depot: v('division courrier', 90) }, lignes: [] }], { regles: 4 });
+  eq('périodicité et lieu de dépôt : JAMAIS proposés d\'office, la personne tranche sur la page', [pl.rubriques.periodicite.proposee, pl.rubriques.lieu_depot.proposee, M.revue(pl, {}, {}, { cible: 'marche' }).bilan.a_choisir], [undefined, undefined, 2]);
+  check('consigne : un lieu de dépôt n\'est ni un tribunal ni un lieu de règlement des litiges', /lieu_depot : SEULEMENT l'endroit où les factures se déposent/.test(OC.PROMPT_CONTRAT) && /Jamais le tribunal compétent/.test(OC.PROMPT_CONTRAT));
 
   console.log('\n=== Rien de lu n\'est journalisé ===');
   var fs = require('fs'), path = require('path');

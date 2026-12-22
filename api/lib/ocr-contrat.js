@@ -30,6 +30,7 @@ const REGLES = [
   "reconduction_duree_max_mois (nombre), preavis_valeur (nombre), preavis_unite (jours|mois), periodicite (mensuelle|bimestrielle|trimestrielle|",
   "semestrielle|annuelle|a_la_prestation), terme (echu|a_echoir), tva_pct (nombre), retenue_garantie (oui|non), retenue_garantie_taux_pct (nombre),",
   "cautionnement_taux_pct (nombre), cautionnement_delai_jours (nombre), mentions_facture, pieces_a_joindre, exemplaires (nombre), lieu_depot.",
+  "lieu_depot : SEULEMENT l'endroit où les factures se déposent ou s'envoient (bureau d'ordre, service, adresse), dit par la clause de facturation ou de paiement. Jamais le tribunal compétent, le lieu de règlement des litiges, l'élection de domicile ni le lieu d'exécution des prestations : si la page ne dit pas où déposer les factures, ne rends pas lieu_depot.",
   "objet, client, titulaire, mandataire, numero, marche_ref, ao_ref : rends-les SEULEMENT là où le contrat les définit (page de garde, préambule qui désigne les",
   "parties, article « Objet ») — pas à chaque rappel en en-tête, en pied de page, dans une signature ou un cachet. Recopie le texte tel qu'écrit.",
   "« bordereau » : la page porte des lignes du bordereau des prix ou du détail estimatif ; rends chaque ligne telle qu'écrite, sans rien calculer :",

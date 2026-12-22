@@ -78,7 +78,7 @@
     var choix = '';
     if (x.lectures) {
       var prop = x.proposee != null && x.choisie == null;
-      choix = '<div class="ctl-choix" data-ctl-contradiction="' + r.cle + '"' + (prop ? ' data-ctl-proposee="' + x.proposee_motif + '"' : '') + '><b>Le contrat écrit cette rubrique de ' + x.lectures.length + ' façons.</b> ' + (prop ? 'La lecture ' + (x.proposee_motif === 'article' ? 'de l\'article qui la définit' : 'de la page de garde') + ' est proposée ; les autres restent ci-dessous, avec leur page : en choisir une autre si besoin.' : 'Choisir la bonne lecture :');
+      choix = '<div class="ctl-choix" data-ctl-contradiction="' + r.cle + '"' + (prop ? ' data-ctl-proposee="' + x.proposee_motif + '"' : '') + '><b>Le contrat écrit cette rubrique de ' + x.lectures.length + ' façons.</b> ' + (prop ? 'La lecture ' + (x.proposee_motif === 'article' ? 'de l\'article qui la définit' : (x.proposee_motif === 'premiere_page' ? 'de la première page qui l\'écrit' : 'de la page de garde')) + ' est proposée ; les autres restent ci-dessous, avec leur page : en choisir une autre si besoin.' : 'Choisir la bonne lecture :');
       for (var k = 0; k < x.lectures.length; k++) choix += '<label><input type="radio" name="ctl_choix_' + r.cle + '" data-ctl-choix="' + r.cle + '" value="' + k + '"' + (x.choisie === k ? ' checked' : '') + '><span>« ' + e(r.t === 'enum' ? (LIB_ENUM[x.lectures[k].valeur] || x.lectures[k].valeur) : x.lectures[k].valeur) + ' » — ' + origine(x.lectures[k]) + (x.proposee === k && x.choisie == null ? ' <span class="ctl-statut marque" data-ctl-marque-proposee="1">proposée</span>' : '') + '</span></label>';
       choix += '</div>';
     }
