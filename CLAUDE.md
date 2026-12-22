@@ -183,6 +183,15 @@
   concernée par la dénonciation ; `preavis_denonciation` en mois lu). Le « contrat rattaché » (`mp_contrats`) reste en place, vide, non mis en avant. Le
   bordereau ancien (`mp_bordereau`, révision des prix, onglet de la fiche) reste à part : il vit dans un AUTRE conteneur et sous un autre titre ; le
   bordereau du contrat vit sur la fiche (`bordereau`) sous le titre « Bordereau des prix — lu par l'ERP ».
+- **Lecture du contrat, règles 3 et fermeture d'une lecture** (par délégation du directeur, 22/12/2026, boîte MP message 025) : `MPContratLecture.REGLES = 3`.
+  Pour `objet`, `client`, `titulaire` seulement, la lecture de la PAGE DE GARDE (la plus petite page qui porte une rubrique), à défaut celle qui cite un
+  article, est PROPOSÉE d'office (`proposee`, `proposee_motif` : `page_de_garde` | `article`) quand TOUTES les autres lectures n'en sont que des variantes
+  (`varianteDe` : sigle du nom entier, mêmes mots propres une fois retirés les mots de forme, trois quarts des mots d'un objet). Une lecture qui n'est pas
+  une variante = vraie contradiction, la rubrique reste « à choisir ». La valeur proposée garde son niveau de confiance (jamais « à la main ») ; les autres
+  lectures restent montrées avec leur page et un choix de la personne prime. Les règles restent VERSIONNÉES par lecture (`lecture.regles`) : une lecture
+  déjà corrigée ne change jamais d'assemblage. `POST { action: "abandonner", lecture_id }` ferme UNE lecture sans rien poser (tracé qui, quand, motif ;
+  PDF et lecture gardés ; refusé sur une lecture confirmée) ; `GET ?quoi=ouvertes` rend aussi `confirmees`. Sur la fiche, la confirmation de fermeture se
+  fait DANS la page (jamais de fenêtre du navigateur) ; après une confirmation, les autres lectures ne se reprennent plus, elles se ferment.
 - CI : 30 workflows « Gate … » (un par fichier, sur `pull_request` et `main`, filtrés par chemins) + le workflow Azure Static Web Apps, qui
   enchaîne AVANT le build : `node public/charte/outils/verifier-copie.cjs`, `node public/charte/outils/scan-hex.cjs --cliquet
   test/charte-cliquet-hex.json`, `node test/front-es5.test.js`, `node test/garde-version.test.js`. **Décision 011 (21/12/2026) : plus de déploiement de préproduction sur les PR** — sur l'événement `pull_request` ce workflow joue ses gates et s'arrête (étapes OIDC et « Build And Deploy » conditionnées à `push`) ; seul le run de **main** déploie. Tous les runs d'une PR doivent être VERTS : on ne tolère plus aucun rouge (l'ancienne tolérance « maximum number of staging environments » / Oryx est caduque).
