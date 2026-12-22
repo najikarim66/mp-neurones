@@ -1037,6 +1037,38 @@ module.exports = async function (context, req) {
     }
   }
 
+  // Route contrat-lecture : GET/POST /api/contrat-lecture (lot « Déposer le contrat (PDF) », boîte MP message 018, 22/12/2026).
+  // Le PDF du contrat rattaché est lu PAGE PAR PAGE (même moyen de lecture, même clé) ; rubriques et bordereau des prix sont PROPOSÉS en regard
+  // de la page ; rien n'est écrit sur un contrat avant « Confirmer ». Logique dans api/contrats/lecture.js + api/contrat-lecture.js (gate
+  // test/contrat-lecture.test.js). Droits : ceux de la fiche de marché (toute personne connectée), comme l'ordre de service.
+  if (fn === "contratLecture") {
+    try {
+      const user = getAuthenticatedUser(req);
+      if (!user) { context.res = { status: 401, body: { error: "Authentification requise" } }; return; }
+      const ocrC = require("./lib/ocr-contrat.js"), lotPdf = require("./etude/lot-pdf.js"), db = getDb(), conn = process.env.STORAGE_CONNECTION_STRING;
+      const conteneur = async (id) => { try { return (await db.containers.createIfNotExists({ id, partitionKey: { paths: ["/id"] } })).container; } catch (e) { return db.container(id); } };
+      const CL = await conteneur("mp_contrats_lectures"), CC = await conteneur("mp_contrats"), CM = db.container("mp_marches");
+      const lireDoc = (C) => async (id) => { if (!id) return null; try { return (await C.item(id, id).read()).resource || null; } catch (e) { return null; } };
+      const blobC = async () => { if (!conn) throw new Error("STORAGE_CONNECTION_STRING non configure cote serveur"); const c = BlobServiceClient.fromConnectionString(conn).getContainerClient(PV_CONTAINER); await c.createIfNotExists(); return c; };
+      const r = await require("./contrats/lecture.js").traiter(req, {
+        par: user.userDetails || null, maintenant: () => new Date().toISOString(), nouvelId: (p) => p + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 7),
+        params: () => require("./etude/routes.js")._interne.lireParams(db),
+        lectures: { lire: lireDoc(CL), creer: (l) => CL.items.create(l), ecrire: (l) => CL.items.upsert(l) },
+        marches: { lire: lireDoc(CM) }, contrats: { lire: lireDoc(CC), creer: (c) => CC.items.create(c), ecrire: (c) => CC.items.upsert(c) },
+        blobs: { ecrire: async (nom, oct, mime) => (await blobC()).getBlockBlobClient(nom).uploadData(oct, { blobHTTPHeaders: { blobContentType: mime } }), lire: async (nom) => (await blobC()).getBlobClient(nom).downloadToBuffer() },
+        pdf: { nombrePages: lotPdf.nombrePages, extrairePages: lotPdf.extrairePages },
+        lire: (oct, mime) => ocrC.lirePageContrat(oct, mime), lectureDisponible: () => ocrC.disponible()
+      });
+      if (r.binaire) context.res = { status: 200, isRaw: true, body: r.binaire.octets, headers: { "Content-Type": r.binaire.mime, "X-Content-Type-Options": "nosniff", "Content-Disposition": "inline; filename=\"" + r.binaire.nom + "\"", "Cache-Control": "no-store" } };
+      else context.res = { status: r.status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" }, body: r.body };
+      return;
+    } catch (e) {
+      context.log.error("contratLecture error:", e.message);
+      context.res = { status: 500, body: { error: e.message } };
+      return;
+    }
+  }
+
   // Route ordre-service : POST /api/ordre-service (lot « ordre de service », boîte MP message 005, 21/12/2026).
   // Déposer l'OS (PDF/image), le lire PAGE PAR PAGE avec la même chaîne que les actes (modèle, cache par empreinte), reconnaître
   // plusieurs documents dans un même fichier, vérifier la référence du marché, PROPOSER ; confirmer pose les dates avec origine

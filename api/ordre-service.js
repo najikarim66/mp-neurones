@@ -153,7 +153,9 @@
     var duree = parseInt(marche.duree_mois, 10);
     var finPeriode = dc ? (duree > 0 ? item(ajouterJours(ajouterMois(dc, duree), -1)) : item(null, 'durée de la période (mois) à renseigner')) : item(null, 'date de commencement à confirmer');
     var preavis = parseInt(marche.preavis_denonciation_jours, 10);
-    var denonciation = finPeriode.date ? (preavis >= 0 && marche.preavis_denonciation_jours !== '' && marche.preavis_denonciation_jours != null ? item(ajouterJours(finPeriode.date, -preavis)) : item(null, 'préavis de dénonciation (jours) à renseigner')) : item(null, finPeriode.raison);
+    /* Préavis lu en MOIS dans le contrat (boîte MP message 018) : la date recule de mois civils, jamais d'un nombre de jours approché. */
+    var pm = marche.preavis_denonciation && marche.preavis_denonciation.unite === 'mois' ? parseInt(marche.preavis_denonciation.valeur, 10) : NaN;
+    var denonciation = finPeriode.date ? (preavis >= 0 && marche.preavis_denonciation_jours !== '' && marche.preavis_denonciation_jours != null ? item(ajouterJours(finPeriode.date, -preavis)) : (pm > 0 ? item(ajouterMois(finPeriode.date, -pm)) : item(null, 'préavis de dénonciation (jours) à renseigner'))) : item(null, finPeriode.raison);
     var dn = dateISO(marche.date_notification);
     var delaiCaution = parseInt(marche.delai_caution_definitive_jours, 10);
     var limiteCaution = dn ? (delaiCaution > 0 ? item(ajouterJours(dn, delaiCaution)) : item(null, 'délai de dépôt du cautionnement définitif (jours) à renseigner')) : item(null, 'date de notification à confirmer');
@@ -230,7 +232,10 @@
     var c = JSON.parse(JSON.stringify(contrat || {})), v = valeurs || {};
     ['ref', 'objet', 'type', 'statut', 'montant', 'duree_mois', 'reconduction_tacite', 'preavis_denonciation_jours', 'delai_caution_definitive_jours'].forEach(function (k) { c[k] = v[k]; });
     c.montant_nature = v.montant == null ? null : 'HT';
-    c.facturation = { periodicite: v.periodicite, tva_pct: v.tva_pct, mentions_facture: v.mentions_facture, pieces_a_joindre: v.pieces_a_joindre };
+    /* Ce que la lecture du contrat a posé en plus (terme, exemplaires, lieu de dépôt…) est préservé : le formulaire ne porte que ses quatre champs. */
+    c.facturation = Object.assign({}, c.facturation || {}, { periodicite: v.periodicite, tva_pct: v.tva_pct, mentions_facture: v.mentions_facture, pieces_a_joindre: v.pieces_a_joindre });
+    /* Un préavis saisi en jours dans le formulaire remplace un préavis lu en mois. */
+    if (v.preavis_denonciation_jours != null && c.preavis_denonciation) c.preavis_denonciation = { valeur: v.preavis_denonciation_jours, unite: 'jours' };
     if ((v.date_notification || null) !== (c.date_notification || null)) { c.date_notification = v.date_notification; c.date_notification_source = v.date_notification ? 'saisie' : null; }
     if ((v.date_commencement || null) !== (c.date_commencement || null)) { c.date_commencement = v.date_commencement; c.date_commencement_source = v.date_commencement ? 'saisie' : null; }
     return c;

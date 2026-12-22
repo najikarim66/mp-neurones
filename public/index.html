@@ -1498,6 +1498,42 @@ function contratsSectionHTML(m){
   }).join(''):'';
   return '<div class="sec" id="contrats-rattaches" data-contrats="'+cs.length+'"><div class="sec-t">Contrats rattachés (maintenance, prestations récurrentes)</div><div class="info-box info-blue">Un contrat de maintenance ou de prestations récurrentes se range ici, rattaché à ce marché d\'origine : l\'ERP le lit pour facturer. L\'ordre de service de commencement se dépose dans la fiche du contrat.</div>'+(cs.length?'<table class="mini-table" style="margin-bottom:10px"><thead><tr><th>Référence</th><th>Objet</th><th>Type</th><th>Commencement</th><th>Fin de période</th><th>Facturation</th><th>Statut</th><th></th></tr></thead><tbody>'+lignes+'</tbody></table>':'<div style="font-size:12px;color:var(--ink-muted);margin-bottom:8px">Aucun contrat rattaché.</div>')+'<button class="btn btn-sm" data-action="ajouter-contrat" onclick="showAddContrat(\''+esc(m.id)+'\')">+ Contrat rattaché</button></div>';
 }
+/* « Déposer le contrat (PDF) » (boîte MP message 018, 22/12/2026) : le PDF est lu page par page, ses rubriques et son bordereau sont proposés en regard
+   de la page (public/contrat-lecture-ui.js) ; rien n'est écrit avant « Confirmer ». Le champ de fichier porte son propre déclencheur. */
+function contratDepotHTML(marcheId,c){
+  var pieces=(c&&c.contrat_pieces)||[];
+  var liste=pieces.map(function(p){return '<div class="osv-note" data-contrat-piece="'+esc(p.id)+'">Contrat déposé : <a href="/api/contrat-lecture?quoi=piece&contratId='+encodeURIComponent(c.id)+'&pieceId='+encodeURIComponent(p.id)+'" target="_blank" rel="noopener">'+esc(p.nom_original||'contrat.pdf')+'</a> · '+p.pages+' page'+(p.pages>1?'s':'')+' · confirmé le '+fdat(String(p.confirme_le||'').slice(0,10))+' par '+esc(p.confirme_par||'utilisateur non renseigné')+'</div>';}).join('');
+  return '<div class="osv-carte" data-section="contrat-depot"><h4>Contrat (PDF) <span class="osv-muet">— déposé une fois, lu par MP, lu par l\'ERP : rien à ressaisir</span></h4>'+
+    '<div class="osv-legende">Déposer le PDF du contrat (un PDF scanné convient). Il est lu page par page : numéro, objet, durée, reconduction, préavis, facturation, retenue, cautionnement et bordereau des prix sont proposés en regard de la page, à confirmer. La saisie à la main reste possible ci-dessous.</div>'+liste+
+    '<div class="osv-actions" style="margin-top:8px"><button class="btn btn-prim" data-action="deposer-contrat" onclick="document.getElementById(\'ct_pdf\').click()">Déposer le contrat (PDF)</button>'+
+    '<input type="file" id="ct_pdf" accept="application/pdf" style="display:none" onchange="window.contratDeposer(this.files,\''+esc(marcheId)+'\','+(c?'\''+esc(c.id)+'\'':'null')+')"></div></div>';
+}
+/* Ce qui a été lu dans le contrat et confirmé : rubriques avec leur origine, bordereau des prix avec ses écarts gardés. */
+function contratNb(n){ if(n==null) return ''; var p=(Math.round(n*100)/100).toFixed(2).split('.'); return p[0].replace(/\B(?=(\d{3})+(?!\d))/g,'\u00a0')+','+p[1]; }
+function contratLuHTML(c){
+  if(!c||!c.origines) return '';
+  var o=c.origines, f=c.facturation||{}, rg=c.retenue_garantie||{}, cd=c.cautionnement_definitif||{}, rec=c.reconduction||{}, pv=c.preavis_denonciation;
+  function ouinon(v){ return v===true?'oui':(v===false?'non':null); }
+  function l(cle,lib,val){ var x=o[cle]; if(val==null||val==='') return '<div class="osv-champ" data-lu="'+cle+'" data-cadre="non_trouvee"><span></span><div><label>'+lib+'</label><div style="color:var(--charte-encre2);font-style:italic">non trouvée dans le contrat</div></div></div>';
+    return '<div class="osv-champ" data-lu="'+cle+'" data-cadre="'+esc(x?x.cadre:'')+'"><span></span><div><label>'+lib+'</label><div>'+esc(val)+(x&&x.cadre==='douteux'?' <span class="osv-chip alerte">lecture douteuse</span>':'')+'</div>'+(x?'<div class="osv-note">'+(x.source==='contrat'?'contrat, page '+x.page+(x.article?', '+esc(x.article):''):'saisie à la main')+' · confirmé par '+esc(x.confirme_par||'utilisateur non renseigné')+'</div>':'')+'</div></div>'; }
+  var rub=l('ao_ref','Appel d\'offres d\'origine',c.ao_ref)+l('titulaire','Titulaire',c.titulaire)+l('groupement','Groupement',ouinon(c.groupement))+l('mandataire','Mandataire du groupement',c.mandataire)+
+    l('reconduction_nombre_max','Nombre de reconductions',rec.nombre_max)+l('reconduction_duree_max_mois','Durée maximale, reconductions comprises (mois)',rec.duree_max_mois)+l('preavis_valeur','Préavis de dénonciation',pv?pv.valeur+' '+pv.unite:null)+
+    l('terme','Terme',f.terme==='echu'?'terme échu':(f.terme==='a_echoir'?'terme à échoir':null))+l('retenue_garantie','Retenue de garantie',ouinon(rg.applicable)==null?null:ouinon(rg.applicable)+(rg.taux_pct!=null?' · '+rg.taux_pct+' %':''))+
+    l('cautionnement_taux_pct','Cautionnement définitif',cd.taux_pct!=null?cd.taux_pct+' %'+(cd.delai_depot_jours!=null?' · dépôt sous '+cd.delai_depot_jours+' jours':''):null)+l('exemplaires','Nombre d\'exemplaires des factures',f.exemplaires)+l('lieu_depot','Lieu de dépôt des factures',f.lieu_depot);
+  var cb=c.compte_bancaire_mention?'<div class="osv-legende" data-compte-mention="1" style="margin-top:10px">Un compte bancaire est désigné '+(c.compte_bancaire_mention.article?'à l\''+esc(c.compte_bancaire_mention.article)+', ':'')+'page '+c.compte_bancaire_mention.page+' du contrat. Il n\'est pas repris dans MP : le bon compte se choisit dans l\'ERP.</div>':'';
+  var B=c.bordereau||{}, bord;
+  if(!B.present) bord='<div class="osv-legende" data-bordereau="0">Aucun bordereau des prix trouvé dans le contrat déposé.</div>';
+  else {
+    var NAT={forfait_periode:'forfait par période',au_realise:'au réalisé'};
+    var rows=B.lignes.map(function(x){return '<tr data-bordereau-ligne="1" data-a-verifier="'+(x.a_verifier?1:0)+'"><td>'+esc(x.num||'')+'</td><td>'+esc(x.designation||'désignation non lue')+'</td><td>'+esc(x.unite||'')+'</td><td style="text-align:right">'+(x.quantite==null?'':String(x.quantite).replace('.',','))+'</td><td style="text-align:right;white-space:nowrap">'+contratNb(x.prix_unitaire_ht)+'</td><td style="text-align:right;white-space:nowrap">'+contratNb(x.montant_ht)+'</td><td>'+esc(NAT[x.nature]||'nature non lue')+(x.nature==='au_realise'&&x.plafond_ht!=null?' · plafond '+contratNb(x.plafond_ht):'')+'</td><td>'+(x.a_verifier?'<span class="osv-chip alerte">à vérifier</span><div class="osv-note">'+esc((x.motifs||[]).join(' ; '))+'</div>':'<span class="osv-chip succes">confirmée</span>')+'<div class="osv-note">page '+x.page+'</div></td></tr>';}).join('');
+    var T=B.totaux||{};
+    var LIB={ligne:'Quantité × prix ≠ montant',total_ht:'Somme des lignes ≠ total hors taxes lu',total_ttc:'Total hors taxes + TVA ≠ total TTC lu'};
+    var ec=(B.ecarts||[]).map(function(e){return '<div class="osv-legende" data-bordereau-ecart="'+esc(e.type)+'" style="margin-top:6px"><b>Écart gardé</b> — '+LIB[e.type]+(e.ligne?' (ligne '+esc(e.ligne)+')':'')+' : '+contratNb(e.attendu)+' calculé, '+contratNb(e.lu)+' lu dans le contrat.</div>';}).join('');
+    bord='<div style="overflow-x:auto"><table class="mini-table" data-bordereau="1"><thead><tr><th>N°</th><th>Désignation</th><th>Unité</th><th>Quantité</th><th>Prix unitaire HT</th><th>Montant HT</th><th>Nature</th><th>Lecture</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+
+      '<div class="osv-note" style="margin-top:6px">Total hors taxes lu : '+(T.total_ht==null?'non lu':contratNb(T.total_ht))+' · TVA lue : '+(T.tva==null?'non lue':contratNb(T.tva))+' · Total TTC lu : '+(T.total_ttc==null?'non lu':contratNb(T.total_ttc))+' · somme des lignes : '+contratNb(B.somme_lignes_ht)+'</div>'+ec;
+  }
+  return '<div class="osv-deux" data-section="contrat-lu"><div class="osv-carte"><h4>Lu dans le contrat <span class="osv-muet">— chaque valeur garde sa page</span></h4>'+rub+cb+'</div><div class="osv-carte"><h4>Bordereau des prix <span class="osv-muet">— lu par l\'ERP</span></h4>'+bord+'</div></div>';
+}
 /* Les deux cartes « Contrat » et « Facturation — lue par l'ERP » : libellé à gauche, valeur (champ) à droite. */
 function contratFormHTML(c,m){
   c=c||{}; var f=c.facturation||{}; m=m||{};
@@ -1526,7 +1562,7 @@ function contratFormHTML(c,m){
       ligne('TVA (%)','<input class="fc" id="ct_tva" type="number" min="0" max="100" step="0.1" value="'+(f.tva_pct!=null?f.tva_pct:'')+'">')+
       ligne('Mentions exigées sur la facture','<input class="fc" id="ct_mentions" value="'+esc(f.mentions_facture||'')+'">')+
       ligne('Pièces à joindre','<input class="fc" id="ct_pieces" value="'+esc(f.pieces_a_joindre||'')+'">')+
-      ligne('Bordereau des prix','<i>non détenu par MP</i> — l\'ERP le dit si c\'est chez lui')+
+      ligne('Bordereau des prix',(c&&c.bordereau&&c.bordereau.present)?('<span data-bordereau-detenu="1">détenu par MP : '+c.bordereau.lignes.length+' ligne'+(c.bordereau.lignes.length>1?'s':'')+' lue'+(c.bordereau.lignes.length>1?'s':'')+' dans le contrat, voir plus bas</span>'):((c&&c.bordereau&&c.bordereau.present===false)?'<i>aucun bordereau trouvé dans le contrat déposé</i>':'<i>non détenu par MP</i> — déposer le contrat (PDF) pour le lire'))+
       ligne('Retenue de garantie',(m.garantie!=null&&m.garantie!=='')?(esc(String(m.garantie))+' % (règle du marché d\'origine)'):'<i>non renseignée sur le marché d\'origine</i>')+
     '</section></div>';
 }
@@ -1552,7 +1588,7 @@ function _contratSaisie(marcheId){
 }
 function showAddContrat(marcheId){
   var m=S.marches.find(function(x){return x.id===marcheId;});if(!m)return;
-  var html=OSV_CSS+'<div class="osv"><div class="osv-fil">Marchés › '+esc(m.ref||'')+(m.titre?' — '+esc(m.titre):'')+' › Nouveau contrat rattaché</div><div class="osv-entete"><div><h3>Nouveau contrat rattaché</h3><div class="osv-identite">Rattaché au marché <b>'+esc(m.ref||'')+'</b>'+(m.maitre_ouvrage?' · Client <b>'+esc(m.maitre_ouvrage)+'</b>':'')+'</div></div><div><button class="btn" data-action="retour-marche" onclick="editMarche(\''+esc(m.id)+'\')">← Retour au marché</button></div></div>'+contratFormHTML(null,m)+'</div>';
+  var html=OSV_CSS+'<div class="osv"><div class="osv-fil">Marchés › '+esc(m.ref||'')+(m.titre?' — '+esc(m.titre):'')+' › Nouveau contrat rattaché</div><div class="osv-entete"><div><h3>Nouveau contrat rattaché</h3><div class="osv-identite">Rattaché au marché <b>'+esc(m.ref||'')+'</b>'+(m.maitre_ouvrage?' · Client <b>'+esc(m.maitre_ouvrage)+'</b>':'')+'</div></div><div><button class="btn" data-action="retour-marche" onclick="editMarche(\''+esc(m.id)+'\')">← Retour au marché</button></div></div>'+contratDepotHTML(m.id,null)+contratFormHTML(null,m)+'</div>';
   openMod('Nouveau contrat rattaché - '+esc(m.ref||''),html,function(){
     var val=MPOS.validerContrat(_contratSaisie(marcheId));
     if(val.erreur){alert(val.erreur);return;}
@@ -1568,7 +1604,7 @@ function ouvrirContrat(id){
   var html=OSV_CSS+'<div class="osv" data-vue="contrat">'+
     '<div class="osv-fil">Marchés › '+esc(m.ref||'')+(m.titre?' — '+esc(m.titre):'')+' › Contrat '+esc(c.ref||'')+'</div>'+
     '<div class="osv-entete"><div><h3>Contrat '+esc(c.ref||'')+(c.objet?' — '+esc(c.objet):'')+'</h3><div class="osv-identite">Rattaché au marché <b>'+esc(m.ref||'')+'</b>'+(m.maitre_ouvrage?' · Client <b>'+esc(m.maitre_ouvrage)+'</b>':'')+' · Type <b>'+esc(MPOS.LIBELLES_CONTRAT[c.type]||'Contrat')+'</b></div><div class="osv-badges"><span class="osv-chip'+((c.statut||'en_cours')==='en_cours'?' succes':'')+'">'+esc((SMM[c.statut||'en_cours']||{l:c.statut}).l)+'</span><span class="osv-chip marque">Lu par l\'ERP pour la facturation</span></div></div><div><button class="btn" data-action="retour-marche" onclick="editMarche(\''+esc(c.marche_id)+'\')">← Retour au marché</button></div></div>'+
-    contratDatesHTML(c)+contratFormHTML(c,m)+osPiecesSectionHTML(c,'contrat')+'</div>';
+    contratDatesHTML(c)+contratDepotHTML(c.marche_id,c)+contratFormHTML(c,m)+contratLuHTML(c)+osPiecesSectionHTML(c,'contrat')+'</div>';
   openMod('Contrat '+esc(c.ref||''),html,function(){
     var val=MPOS.validerContrat(_contratSaisie(c.marche_id));
     if(val.erreur){alert(val.erreur);return;}
@@ -5246,5 +5282,7 @@ window.onload=function(){sbStats();nav('dashboard');loadUser();addIndicesNavLink
 </script>
 <!-- Étude d'AO + Documents de la société : APRÈS le script principal (surcharge render / pgDash). -->
 <script src="etude-ui.js"></script>
+<!-- Lecture du contrat (PDF) en regard de la page : APRÈS le script principal (boîte MP message 018). -->
+<script src="contrat-lecture-ui.js"></script>
 </body>
 </html>

@@ -8,7 +8,7 @@
   `mp_config`, `mp_banques`, `mp_releves_banque`, `mp_paiements`, `mp_avenants`, `mp_avancements`, `mp_bordereau`, `mp_indices`,
   `mp_etudes_ao`, `mp_coffre_docs`, `mp_ocr_cache`, `mp_ocr_comparaisons`, `mp_mail_to`. Inventaire par `grep -rhoE "\bmp_[a-z_]+\b" api`.
 
-## Gates (44 fichiers dans `test/`, node pur, sans réseau ni base — `node test/<fichier>`)
+## Gates (45 fichiers dans `test/`, node pur, sans réseau ni base — `node test/<fichier>`)
 - Calculs métier (exécutent la logique pure, doctrine §3) : `echeances`, `cautions`, `avenant-date`, `rappr-lot`, `rapprochement-20-marches`,
   `releves-banque`, `piece-justif`, `pv-mainlevee`, `mainlevee-banque` (cycle DG 20/11, lettre PDF : `cd api && npm ci` d'abord), `dce-statut`, `acte-invariant-patch`, `apparier-acte`, `ocr-acte`, `ocr-mesure`.
 - Étude d'AO : `etude-sources`, `etude-ecarts`, `etude-coffre`, `etude-coffre-hors-api`, `etude-coffre-ia` (demande d'Imane 03/12 : coffre des documents de la
@@ -138,7 +138,29 @@
   avec `cible: 'contrat'` et `contratId` (blob `contrats/<id>/ordres-service/…`, cautions lues sur le marché d'origine) ; pièce servie par
   `/api/piece?type=ordre_service&contratId&pieceId`. Écran : fiche marché → section « Contrats rattachés » (+ Contrat rattaché, Ouvrir) ; fiche contrat =
   formulaire + section ordres de service (cible contrat) + « ← Retour au marché ».
-- CI : 29 workflows « Gate … » (un par fichier, sur `pull_request` et `main`, filtrés par chemins) + le workflow Azure Static Web Apps, qui
+- « Déposer le contrat (PDF) » (boîte MP message 018, 22/12/2026 — directeur : « Pourquoi ne pas récupérer les infos de MP » ; plus rien ne se ressaisit
+  dans l'ERP) : `contrat-lecture` — fiche du marché → « + Contrat rattaché », ou fiche d'un contrat → bouton « Déposer le contrat (PDF) ». Module pur
+  `public/contrat-lecture.js` (MPContratLecture, copie `api/contrat-lecture.js` tenue par `module-copy`) : `RUBRIQUES` (25 noms STABLES servis à l'ERP,
+  ne jamais les renommer), `lireReponsePage` (nombres français, énumérations ramenées à leur liste, valeur hors liste non gardée ; du compte bancaire on
+  ne garde QUE l'article), `assembler` (une rubrique lue de deux façons = `contradiction`, les lectures gardées avec leur page), `revue` (cadres `sur` /
+  `douteux` / `non_trouvee` / `main` / `a_choisir` au seuil `certificats_seuil_lecture_sure` ; contrôles quantité × prix = montant, somme des lignes =
+  total HT lu, total + TVA = TTC lu : un écart est AFFICHÉ avec les deux nombres et GARDÉ, jamais corrigé ; ligne incertaine `a_verifier` ; contrat sans
+  bordereau dit ; marché cité ≠ marché de la fiche dit), `champsContrat` + `fusionner` (ce qui est lu complète la fiche, rien n'est vidé). Route
+  `api/contrats/lecture.js` `traiter(req, deps)` : `GET/POST /api/contrat-lecture` (`deposer` — PDF seul, 20 Mo, 60 pages ; lecture indisponible dite
+  AVANT tout dépôt —, `page` — UNE page par appel —, `corriger`, `confirmer`) ; lecture en cours dans le conteneur `mp_contrats_lectures`, PDF dans le
+  Blob des pièces `contrats-lectures/<id>/contrat.pdf` ; RIEN sur `mp_contrats` avant « Confirmer ». À la confirmation, la fiche `mp_contrats` reçoit, SANS
+  renommer l'existant : `ao_ref`, `marche_ref_lu`, `client_lu`, `titulaire`, `groupement`, `mandataire`, `reconduction { tacite, nombre_max,
+  duree_max_mois }`, `preavis_denonciation { valeur, unite: jours | mois }` (`preavis_denonciation_jours` seulement si l'unité est le jour ; un préavis en
+  mois recule de mois civils dans `MPOS.datesDerivees`), `facturation.terme` (echu | a_echoir), `facturation.exemplaires`, `facturation.lieu_depot`,
+  `retenue_garantie { applicable, taux_pct }`, `cautionnement_definitif { taux_pct, delai_depot_jours }`, `compte_bancaire_mention { article, page }`
+  (JAMAIS de numéro de compte ni de banque, nulle part), `bordereau { present, lignes[{ num, designation, unite, quantite, prix_unitaire_ht, montant_ht,
+  nature: forfait_periode | au_realise, plafond_ht, a_verifier, motifs, cadre, page }], totaux { total_ht, tva, total_ttc, page }, somme_lignes_ht,
+  ecarts[{ type: ligne | total_ht | total_ttc, attendu, lu, ligne }], origine }`, `origines { <rubrique>: { source, page, article, cadre, confirme_par,
+  confirme_le } }`, `contrat_pieces[]`. `MPOS.majContrat` FUSIONNE `facturation` (le formulaire n'efface plus ce que la lecture a posé). Lecture :
+  `api/lib/ocr-contrat.js` (même modèle et même clé que l'ordre de service, réponse plus longue, aucun cache, rien de lu n'est journalisé). Écran :
+  `public/contrat-lecture-ui.js` (`MPContratLectureUI.html`, chargé après le script principal ; `contratDepotHTML` et `contratLuHTML` dans `index.html`),
+  e2e `contrat-lecture.spec.js` joué contre la vraie route. Droits : ceux de la fiche de marché aujourd'hui (toute personne connectée).
+- CI : 30 workflows « Gate … » (un par fichier, sur `pull_request` et `main`, filtrés par chemins) + le workflow Azure Static Web Apps, qui
   enchaîne AVANT le build : `node public/charte/outils/verifier-copie.cjs`, `node public/charte/outils/scan-hex.cjs --cliquet
   test/charte-cliquet-hex.json`, `node test/front-es5.test.js`, `node test/garde-version.test.js`. **Décision 011 (21/12/2026) : plus de déploiement de préproduction sur les PR** — sur l'événement `pull_request` ce workflow joue ses gates et s'arrête (étapes OIDC et « Build And Deploy » conditionnées à `push`) ; seul le run de **main** déploie. Tous les runs d'une PR doivent être VERTS : on ne tolère plus aucun rouge (l'ancienne tolérance « maximum number of staging environments » / Oryx est caduque).
 - Tout calcul nouveau extrait sa logique pure dans un module chargé par le navigateur ET par node (`public/echeances.js`,

@@ -1454,5 +1454,5 @@ module.exports = async function routesEtude(fn, context, req, outils) {
   }
   return false;
 };
-module.exports._interne = { calculerATraiter, detecterAdditifs, etudesPretes, C_COURRIERS, MIME_DCE, INLINE_DCE, reponseFichier, preparer, soumettreAnalyse, soumettreOcr, soumettreConformite, finaliserConformite, terminer, articlesTableur, contextePieces, tick, lancer, finaliser, PIECES, semainesDe, catalogueAchats, PARAMS_DEFAUT, texteOcrEnPages, cleRefusCourante, purgerRefusees, PURGE_LOT, analyserVersionCoffre, DEPS,
+module.exports._interne = { lireParams, calculerATraiter, detecterAdditifs, etudesPretes, C_COURRIERS, MIME_DCE, INLINE_DCE, reponseFichier, preparer, soumettreAnalyse, soumettreOcr, soumettreConformite, finaliserConformite, terminer, articlesTableur, contextePieces, tick, lancer, finaliser, PIECES, semainesDe, catalogueAchats, PARAMS_DEFAUT, texteOcrEnPages, cleRefusCourante, purgerRefusees, PURGE_LOT, analyserVersionCoffre, DEPS,
   lignesTableur, celluleTexte, referencesPour, choixReference, avecCertifications, C_REFERENCES, C_CERTIFS, C_LOTS, IMPORT_MAX_LIGNES, LOT_MAX_PAGES, LOT_GROUPES_PAR_APPEL, scannerAttestation, lireAttestationIA, enregistrerAttestation, rattacherDoublon, lotOuvrir, lotPage, lotAssembler };

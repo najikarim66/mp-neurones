@@ -1,0 +1,175 @@
+/* =========================================================================
+ * GATE — « Déposer le contrat (PDF) » : lecture page par page, rubriques et bordereau proposés, contrôles, confirmation (boîte MP message 018, 22/12/2026).
+ *
+ * EXÉCUTE le module pur public/contrat-lecture.js ET la route api/contrats/lecture.js avec une base, un stockage, un découpeur de pages et
+ * un service de lecture factices (aucun réseau, montants fictifs) sur une fixture PIÉGÉE :
+ *  - total qui ne tombe pas juste → écart AFFICHÉ avec les deux nombres, jamais corrigé ;
+ *  - ligne au réalisé avec plafond ; ligne au réalisé SANS plafond → « à vérifier » ;
+ *  - objet écrit de deux façons (couverture / article 1) → les deux lectures avec leur page, la personne choisit ;
+ *  - préavis en MOIS → gardé en mois, jamais converti en jours ; la date de dénonciation recule de mois civils ;
+ *  - PDF scanné de travers → lectures douteuses, dites ; page illisible → nommée, rien d'inventé ;
+ *  - contrat sans bordereau → dit, aucune ligne ;
+ *  - lecture indisponible → dite, rien de déposé, la saisie à la main intacte ;
+ *  - compte bancaire : seulement « un compte est désigné à l'article n, page n », aucun numéro nulle part ;
+ *  - rien n'est écrit sur un contrat avant « Confirmer » ; chaque valeur garde son origine ; le PDF est classé dans les pièces.
+ * Lancer : node test/contrat-lecture.test.js   (exit 0 = vert, 1 = rouge)
+ * ========================================================================= */
+'use strict';
+var M = require('../public/contrat-lecture.js');
+var MPOS = require('../public/ordre-service.js');
+var R = require('../api/contrats/lecture.js');
+
+var fails = [], count = 0;
+function check(name, cond, detail) { count++; if (cond) console.log('  OK   ' + name); else { console.log('  FAIL ' + name + (detail ? '  -> ' + detail : '')); fails.push(name); } }
+function eq(name, a, b) { var sa = JSON.stringify(a), sb = JSON.stringify(b); check(name, sa === sb, sa + ' != ' + sb); }
+function v(valeur, confiance, article) { return { valeur: valeur, confiance: confiance == null ? 95 : confiance, article: article || null }; }
+function li(num, des, unite, q, pu, m, nature, plafond, c) { return { num: num, designation: des, unite: unite, quantite: q, prix_unitaire_ht: pu, montant_ht: m, nature: nature, plafond_ht: plafond == null ? null : plafond, confiance: c == null ? 95 : c }; }
+
+/* Ce que le service de lecture rend, par page du « PDF » factice (nom|pages ; une page extraite = nom:p). */
+var PAGES = {
+  /* Contrat piégé de 6 pages. */
+  'c:1': { type: 'contrat', rubriques: { numero: v('CM-18/2026'), objet: v('Maintenance des équipements de la gare routière', 92), marche_ref: v('Marché n° 18/2026'), ao_ref: v('AO 07/2026'), client: v('Commune de Testville') }, compte_bancaire: { present: false } },
+  'c:2': { type: 'contrat', rubriques: { objet: v('Maintenance préventive et curative des installations techniques', 90, 'article 1'), titulaire: v('Société Exemple', 96, 'article 2'), groupement: v('non'), duree_mois: v(12, 97, 'article 4'), reconduction_tacite: v('oui', 93, 'article 4'), reconduction_nombre_max: v(2, 91, 'article 4'), preavis_valeur: v(3, 94, 'article 5'), preavis_unite: v('mois', 94, 'article 5') } },
+  /* Page scannée de travers : tout est lu, mais mal. */
+  'c:3': { type: 'contrat', rubriques: { periodicite: v('trimestrielle', 64, 'article 9'), terme: v('échu', 58, 'article 9'), tva_pct: v('20', 71, 'article 10'), retenue_garantie: v('oui', 66, 'article 11'), retenue_garantie_taux_pct: v(10, 62, 'article 11'), cautionnement_taux_pct: v(3, 88, 'article 12'), cautionnement_delai_jours: v(30, 85, 'article 12'), mentions_facture: v('référence du contrat, période facturée', 90, 'article 13'), exemplaires: v(4, 90, 'article 13'), lieu_depot: v('bureau d\'ordre de la commune', 90, 'article 13') },
+    compte_bancaire: { present: true, article: 'article 14', numero: '011 780 0000123456789012 34', banque: 'Banque Exemple' } },
+  'c:4': 'ECHEC',
+  'c:5': { type: 'bordereau', rubriques: {}, lignes: [li('1', 'Visite préventive trimestrielle', 'trimestre', 4, 1000, 4000, 'forfait_periode'), li('2', 'Astreinte', 'mois', 12, '250,50', 3006, 'forfait_periode'), li('3', 'Intervention curative', 'intervention', 10, 300, 3500, 'au_realise', 6000), li('4', 'Pièces de rechange', 'ensemble', null, null, null, 'au_realise', null, 60)] },
+  'c:6': { type: 'bordereau', rubriques: {}, lignes: [li('5', 'Rapport annuel', 'unité', 1, 500, 500, 'forfait_periode')], totaux: { total_ht: 12000, tva: 2400, total_ttc: 14500, confiance: 96 } },
+  /* Contrat sans bordereau, deux pages. */
+  's:1': { type: 'contrat', rubriques: { numero: v('CM-02/2026'), objet: v('Prestations de conseil') } },
+  's:2': { type: 'vierge', rubriques: {} },
+  /* Contrat juste. */
+  'j:1': { type: 'contrat', rubriques: { numero: v('CM-30/2026'), objet: v('Entretien des ascenseurs'), tva_pct: v(20), preavis_valeur: v(60), preavis_unite: v('jours') }, lignes: [li('1', 'Entretien mensuel', 'mois', 12, 100, 1200, 'forfait_periode')], totaux: { total_ht: 1200, tva: 240, total_ttc: 1440, confiance: 97 } }
+};
+function monde(o) {
+  o = o || {};
+  var lectures = {}, blobs = {}, contrats = o.contrats || {}, n = 0, creations = 0, ecritures = 0, appels = 0;
+  var marches = { m1: { id: 'm1', ref: '18/2026', maitre_ouvrage: 'Commune de Testville', type: 'services', statut: 'en_cours' } };
+  var cp = function (x) { return JSON.parse(JSON.stringify(x)); };
+  return { lectures: lectures, blobs: blobs, contrats: contrats, creations: function () { return creations; }, ecritures: function () { return ecritures; }, appels: function () { return appels; }, deps: {
+    par: 'utilisateur.test', maintenant: function () { return '2026-12-22T12:00:00.000Z'; }, nouvelId: function (p) { return p + (++n); }, params: function () { return Promise.resolve(o.params || {}); },
+    lectures: { lire: function (id) { return Promise.resolve(lectures[id] ? cp(lectures[id]) : null); }, creer: function (l) { lectures[l.id] = cp(l); return Promise.resolve(); }, ecrire: function (l) { lectures[l.id] = cp(l); return Promise.resolve(); } },
+    marches: { lire: function (id) { return Promise.resolve(marches[id] ? cp(marches[id]) : null); } },
+    contrats: { lire: function (id) { return Promise.resolve(contrats[id] ? cp(contrats[id]) : null); }, creer: function (c) { creations++; contrats[c.id] = cp(c); return Promise.resolve(); }, ecrire: function (c) { ecritures++; contrats[c.id] = cp(c); return Promise.resolve(); } },
+    blobs: { ecrire: function (nom, oct) { blobs[nom] = Buffer.from(oct); return Promise.resolve(); }, lire: function (nom) { return Promise.resolve(blobs[nom]); } },
+    pdf: { nombrePages: function (oct) { var t = oct.toString(); if (t.indexOf('CASSE') === 0) return Promise.reject(new Error('x')); return Promise.resolve(parseInt(t.split('|')[1] || '1', 10)); }, extrairePages: function (oct, pages) { return Promise.resolve(Buffer.from(pages.map(function (p) { return oct.toString().split('|')[0] + ':' + p; }).join('+'))); } },
+    lire: function (oct) { appels++; var r = PAGES[oct.toString()]; if (r === 'ECHEC') return Promise.reject(new Error('503')); return Promise.resolve({ configure: true, brut: r ? JSON.stringify(r) : 'pas du json' }); },
+    lectureDisponible: function () { return !o.sansLecture; }
+  } };
+}
+function post(m, b) { return R.traiter({ method: 'POST', body: b }, m.deps); }
+function get(m, q) { return R.traiter({ method: 'GET', query: q }, m.deps); }
+async function deposer(m, contenu, plus) { return post(m, Object.assign({ action: 'deposer', marcheId: 'm1', nom_original: 'contrat.pdf', content_type: 'application/pdf', data_base64: Buffer.from(contenu).toString('base64') }, plus || {})); }
+async function lireTout(m, id, pages) { for (var p = 1; p <= pages; p++) await post(m, { action: 'page', lecture_id: id, page: p }); }
+
+(async function () {
+  console.log('=== Règles pures : nombres, page, compte bancaire ===');
+  eq('nombres : français, milliers, rien d\'approché', [M.nombre('1 250,50'), M.nombre('1.250,50'), M.nombre(12), M.nombre('20 %'), M.nombre('environ 12'), M.nombre('12 à 15'), M.nombre(null)], [1250.5, 1250.5, 12, 20, null, null, null]);
+  var p3 = M.lireReponsePage(JSON.stringify(PAGES['c:3']));
+  eq('énumérations ramenées à leur liste ; « échu » → echu ; « 20 » → 20', [p3.rubriques.terme.valeur, p3.rubriques.tva_pct.valeur, p3.rubriques.periodicite.valeur], ['echu', 20, 'trimestrielle']);
+  eq('compte bancaire : seulement l\'article, quoi que rende la lecture', p3.compte_bancaire, { article: 'article 14' });
+  check('aucun numéro de compte ni nom de banque ne survit à la normalisation', !/011 780|Banque Exemple|123456789/.test(JSON.stringify(p3)));
+  eq('valeur hors liste : non gardée (jamais devinée)', M.lireReponsePage(JSON.stringify({ type: 'contrat', rubriques: { periodicite: v('de temps en temps'), duree_mois: v('un an environ') } })).rubriques, {});
+  check('réponse non JSON : illisible', !!M.lireReponsePage('pas du json').illisible);
+
+  console.log('\n=== Règles pures : assemblage, contradictions, contrôles ===');
+  var pages = [1, 2, 3, 5, 6].map(function (n) { return Object.assign({ n: n }, M.lireReponsePage(JSON.stringify(PAGES['c:' + n]))); }).concat([{ n: 4, echec: 'page non lue' }]);
+  var prop = M.assembler(pages), rv = M.revue(prop, {}, {}, { marche_ref: '18/2026' });
+  eq('PIÈGE objet écrit de deux façons : contradiction, les deux lectures avec leur page', [rv.rubriques.objet.cadre, rv.rubriques.objet.valeur, rv.rubriques.objet.lectures.map(function (x) { return x.page; })], ['a_choisir', null, [1, 2]]);
+  eq('tant que la personne n\'a pas choisi : pas confirmable, le reste à faire est nommé', [rv.confirmable, rv.reste], [false, ['choisir la bonne lecture : objet']]);
+  eq('PIÈGE préavis en mois : gardé en mois', [rv.rubriques.preavis_valeur.valeur, rv.rubriques.preavis_unite.valeur], [3, 'mois']);
+  eq('PIÈGE page scannée de travers : lectures douteuses, dites', [rv.rubriques.periodicite.cadre, rv.rubriques.terme.cadre, rv.rubriques.tva_pct.cadre, rv.rubriques.cautionnement_taux_pct.cadre], ['douteux', 'douteux', 'douteux', 'sur']);
+  eq('rubrique absente du document : « non trouvée », jamais devinée', [rv.rubriques.mandataire.cadre, rv.rubriques.mandataire.valeur, rv.rubriques.pieces_a_joindre.cadre], ['non_trouvee', null, 'non_trouvee']);
+  eq('PIÈGE page illisible : nommée', [prop.pages_non_lues, rv.bilan.pages_non_lues], [[{ n: 4, motif: 'page non lue' }], 1]);
+  eq('le marché cité est celui de la fiche : aucune alerte', rv.alerte_marche, null);
+  check('autre marché cité : dit', /cite le marché/.test(M.revue(prop, {}, {}, { marche_ref: '40/2024' }).alerte_marche));
+  var L = rv.bordereau.lignes;
+  eq('bordereau : 5 lignes dans l\'ordre des pages', [L.length, L.map(function (x) { return x.num; }), L.map(function (x) { return x.page; })], [5, ['1', '2', '3', '4', '5'], [5, 5, 5, 5, 6]]);
+  eq('ligne juste : pas à vérifier', [L[0].a_verifier, L[0].ecart], [false, null]);
+  eq('PIÈGE quantité × prix ≠ montant : écart affiché avec les deux nombres, montant lu gardé', [L[2].a_verifier, L[2].ecart, L[2].montant_ht], [true, { type: 'ligne', ligne: '3', attendu: 3000, lu: 3500 }, 3500]);
+  eq('ligne au réalisé avec plafond : nature et plafond gardés', [L[2].nature, L[2].plafond_ht], ['au_realise', 6000]);
+  eq('PIÈGE ligne au réalisé sans plafond ni prix : à vérifier, motifs nommés, rien d\'inventé', [L[3].a_verifier, L[3].prix_unitaire_ht, L[3].montant_ht, L[3].motifs], [true, null, null, ['prix unitaire non lu', 'ligne au réalisé sans plafond lu', 'lecture douteuse']]);
+  eq('somme non comparable quand une ligne n\'a pas de montant : dit, pas d\'écart inventé', rv.bordereau.controles[0], { type: 'total_ht', etat: 'non_calculable', motif: '1 ligne sans montant : la somme ne peut pas être comparée au total lu' });
+  eq('PIÈGE total + TVA ≠ TTC : écart avec les deux nombres', rv.bordereau.controles[1], { type: 'total_ttc', etat: 'ecart', attendu: 14400, lu: 14500 });
+  var rv2 = M.revue(prop, { choix: { objet: 1 }, lignes: { 3: { prix_unitaire_ht: '800', quantite: 1, montant_ht: 800, plafond_ht: 2000 } } }, {}, { marche_ref: '18/2026' });
+  eq('la personne choisit la lecture de l\'article 1 : valeur posée avec sa page', [rv2.rubriques.objet.valeur, rv2.rubriques.objet.page, rv2.rubriques.objet.cadre, rv2.confirmable], ['Maintenance préventive et curative des installations techniques', 2, 'main', true]);
+  eq('PIÈGE total qui ne tombe pas juste : somme des lignes et total lu, les deux nombres', rv2.bordereau.controles[0], { type: 'total_ht', etat: 'ecart', attendu: 11806, lu: 12000 });
+  eq('trois écarts comptés (ligne, total HT, TTC), le total lu n\'est pas touché', [rv2.bordereau.ecarts.length, rv2.bordereau.totaux.total_ht], [3, 12000]);
+  eq('le seuil est un paramètre : à 99, tout devient douteux', M.revue(prop, {}, { certificats_seuil_lecture_sure: 99 }, {}).bilan.sures, 0);
+
+  console.log('\n=== Règles pures : ce qui est posé sur la fiche ===');
+  var ch = M.champsContrat(rv2, { par: 'utilisateur.test', le: '2026-12-22T12:00:00.000Z' });
+  eq('non confirmable → aucun champ', M.champsContrat(rv, {}), null);
+  eq('préavis en mois : jamais converti en jours', [ch.preavis_denonciation, ch.preavis_denonciation_jours], [{ valeur: 3, unite: 'mois' }, null]);
+  eq('reconduction, retenue, cautionnement sous leurs noms', [ch.reconduction, ch.retenue_garantie, ch.cautionnement_definitif, ch.delai_caution_definitive_jours], [{ tacite: true, nombre_max: 2, duree_max_mois: null }, { applicable: true, taux_pct: 10 }, { taux_pct: 3, delai_depot_jours: 30 }, 30]);
+  eq('facturation étendue', ch.facturation, { periodicite: 'trimestrielle', terme: 'echu', tva_pct: 20, mentions_facture: 'référence du contrat, période facturée', pieces_a_joindre: null, exemplaires: 4, lieu_depot: 'bureau d\'ordre de la commune' });
+  eq('compte bancaire : la seule mention', ch.compte_bancaire_mention, { article: 'article 14', page: 3 });
+  eq('origine de chaque valeur : contrat, page, article, cadre, qui, quand', ch.origines.duree_mois, { source: 'contrat', page: 2, article: 'article 4', cadre: 'sur', confirme_par: 'utilisateur.test', confirme_le: '2026-12-22T12:00:00.000Z' });
+  eq('une lecture douteuse confirmée garde son cadre « douteux »', ch.origines.terme.cadre, 'douteux');
+  eq('bordereau : lignes, « à vérifier » gardé, écarts gardés', [ch.bordereau.lignes.length, ch.bordereau.lignes[2].a_verifier, ch.bordereau.lignes[0].a_verifier, ch.bordereau.ecarts.length, ch.bordereau.totaux.total_ht, ch.bordereau.somme_lignes_ht], [5, true, false, 3, 12000, 11806]);
+  var exist = { id: 'k', ref: 'ANCIEN', objet: 'Ancien objet', marche_id: 'm1', marche_ref: '18/2026', client: 'Commune de Testville', montant: 5, facturation: { periodicite: 'mensuelle', tva_pct: 10, mentions_facture: 'x', pieces_a_joindre: 'PV de service fait' }, os_pieces: [{ id: 'os1' }], date_commencement: '2026-12-15' };
+  var fu = M.fusionner(exist, ch);
+  eq('fusion : ce qui est lu remplace, ce qui n\'est pas lu est préservé, rien n\'est vidé', [fu.ref, fu.facturation.periodicite, fu.facturation.pieces_a_joindre, fu.os_pieces.length, fu.date_commencement, fu.montant, fu.marche_ref, fu.client], ['CM-18/2026', 'trimestrielle', 'PV de service fait', 1, '2026-12-15', 5, '18/2026', 'Commune de Testville']);
+  var apresForm = MPOS.majContrat(fu, { ref: fu.ref, objet: fu.objet, type: 'maintenance', statut: 'en_cours', montant: 5, duree_mois: 12, reconduction_tacite: true, preavis_denonciation_jours: null, delai_caution_definitive_jours: 30, periodicite: 'trimestrielle', tva_pct: 20, mentions_facture: 'm', pieces_a_joindre: 'p' });
+  eq('un enregistrement du formulaire n\'efface ni le bordereau, ni le terme, ni le préavis en mois', [apresForm.bordereau.lignes.length, apresForm.facturation.terme, apresForm.facturation.exemplaires, apresForm.preavis_denonciation, !!apresForm.origines.terme], [5, 'echu', 4, { valeur: 3, unite: 'mois' }, true]);
+  var dd = MPOS.datesDerivees(Object.assign({}, fu, { date_commencement: '2026-12-15', duree_mois: 12 }), [], 0, Date.parse('2026-12-22T00:00:00Z'));
+  eq('dénonciation : fin de période moins 3 mois civils', [dd.fin_periode.date, dd.limite_denonciation.date], ['2027-12-14', '2027-09-14']);
+
+  console.log('\n=== Route : dépôt, lecture, revue, confirmation ===');
+  var m = monde(), d = await deposer(m, 'c|6');
+  eq('dépôt : lecture ouverte, 6 pages, PDF stocké, aucun contrat écrit', [d.status, d.body.pages, Object.keys(m.blobs).length, m.creations()], [200, 6, 1, 0]);
+  var id = d.body.lecture_id; await lireTout(m, id, 6);
+  var avant = m.appels(); await post(m, { action: 'page', lecture_id: id, page: 1 });
+  eq('une page déjà lue n\'est pas renvoyée au service de lecture', m.appels(), avant);
+  var r1 = await get(m, { lecture_id: id });
+  eq('revue : bilan en nombres', [r1.body.bilan.pages, r1.body.bilan.pages_non_lues, r1.body.bilan.a_choisir, r1.body.bilan.lignes, r1.body.bilan.lignes_a_verifier, r1.body.lecture.lues], [6, 1, 1, 5, 2, 6]);
+  check('aucun numéro de compte dans la lecture stockée ni dans la revue', !/011 780|Banque Exemple|123456789/.test(JSON.stringify(m.lectures) + JSON.stringify(r1.body)));
+  eq('confirmer avant de choisir → 409, rien d\'écrit', [(await post(m, { action: 'confirmer', lecture_id: id })).status, m.creations()], [409, 0]);
+  eq('rubrique inconnue → 400', (await post(m, { action: 'corriger', lecture_id: id, saisie: { rubriques: { iban: 'x' } } })).status, 400);
+  var pg = await get(m, { lecture_id: id, quoi: 'page', page: 5 });
+  eq('page en regard : la page demandée', [pg.status, pg.binaire.octets.toString(), pg.binaire.mime], [200, 'c:5', 'application/pdf']);
+  var rc = await post(m, { action: 'corriger', lecture_id: id, saisie: { choix: { objet: 1 }, rubriques: { pieces_a_joindre: 'PV de service fait trimestriel' } } });
+  eq('après le choix : confirmable ; la valeur saisie est « à la main »', [rc.body.confirmable, rc.body.rubriques.pieces_a_joindre.cadre, rc.body.rubriques.objet.page], [true, 'main', 2]);
+  var cf = await post(m, { action: 'confirmer', lecture_id: id });
+  eq('confirmer : contrat CRÉÉ sous le marché, 5 lignes, 2 écarts gardés (ligne, TTC ; le total HT reste non comparable)', [cf.status, cf.body.cree, cf.body.ref, cf.body.lignes, cf.body.ecarts, m.creations()], [200, true, 'CM-18/2026', 5, 2, 1]);
+  var c = m.contrats[cf.body.contrat_id];
+  eq('fiche : marché d\'origine recopié, PDF classé dans les pièces, qui et quand', [c.marche_id, c.marche_ref, c.client, c.type_doc, c.contrat_pieces.length, c.contrat_pieces[0].pages, c.contrat_pieces[0].confirme_par, c.bordereau.origine.confirme_le], ['m1', '18/2026', 'Commune de Testville', 'contrat', 1, 6, 'utilisateur.test', '2026-12-22T12:00:00.000Z']);
+  eq('rien posé par défaut : montant et périodicité non lus restent vides', [c.montant, c.date_notification, c.date_commencement], [null, null, null]);
+  check('aucun numéro de compte dans la fiche du contrat', !/011 780|Banque Exemple|123456789/.test(JSON.stringify(c)) && c.compte_bancaire_mention.article === 'article 14');
+  eq('lecture confirmée : ne se rejoue pas', [(await post(m, { action: 'confirmer', lecture_id: id })).status, (await post(m, { action: 'corriger', lecture_id: id, saisie: {} })).status, m.creations()], [409, 409, 1]);
+  var pc = await get(m, { quoi: 'piece', contratId: c.id, pieceId: c.contrat_pieces[0].id });
+  eq('le PDF classé se relit depuis la fiche du contrat', [pc.status, pc.binaire.octets.toString()], [200, 'c|6']);
+
+  console.log('\n=== Route : contrat existant, sans bordereau, juste, refus ===');
+  var m2 = monde({ contrats: { k1: { id: 'k1', type_doc: 'contrat', marche_id: 'm1', marche_ref: '18/2026', client: 'Commune de Testville', ref: 'PROVISOIRE', objet: 'À préciser', facturation: { periodicite: 'mensuelle', pieces_a_joindre: 'PV' }, os_pieces: [{ id: 'os1' }], bordereau: null } } });
+  var d2 = await deposer(m2, 's|2', { contratId: 'k1' }); await lireTout(m2, d2.body.lecture_id, 2);
+  var r2 = await get(m2, { lecture_id: d2.body.lecture_id });
+  eq('PIÈGE contrat sans bordereau : dit, aucune ligne, aucun contrôle inventé', [r2.body.bordereau.present, r2.body.bordereau.lignes.length, r2.body.bordereau.controles.length, r2.body.pages_vierges], [false, 0, 0, [2]]);
+  var cf2 = await post(m2, { action: 'confirmer', lecture_id: d2.body.lecture_id });
+  eq('contrat existant COMPLÉTÉ (pas de second contrat), le reste préservé', [cf2.body.cree, m2.creations(), m2.ecritures(), m2.contrats.k1.ref, m2.contrats.k1.facturation.pieces_a_joindre, m2.contrats.k1.os_pieces.length, m2.contrats.k1.bordereau.present, m2.contrats.k1.bordereau.origine.mention], [false, 0, 1, 'CM-02/2026', 'PV', 1, false, 'aucun bordereau des prix trouvé dans le contrat']);
+  var m3 = monde(), d3 = await deposer(m3, 'j|1'); await lireTout(m3, d3.body.lecture_id, 1);
+  var r3 = await get(m3, { lecture_id: d3.body.lecture_id });
+  eq('contrat juste : contrôles justes, aucun écart, préavis en jours posé en jours', [r3.body.bordereau.controles.map(function (x) { return x.etat; }), r3.body.bordereau.ecarts.length, r3.body.confirmable], [['juste', 'juste'], 0, true]);
+  await post(m3, { action: 'confirmer', lecture_id: d3.body.lecture_id });
+  var c3 = m3.contrats[Object.keys(m3.contrats)[0]];
+  eq('préavis en jours : aussi sous le nom existant', [c3.preavis_denonciation, c3.preavis_denonciation_jours], [{ valeur: 60, unite: 'jours' }, 60]);
+  var m4 = monde({ sansLecture: true }), d4 = await deposer(m4, 'c|6');
+  eq('PIÈGE lecture indisponible : dite, rien de déposé, aucun contrat touché', [d4.body.lecture_indisponible, Object.keys(m4.blobs).length, Object.keys(m4.lectures).length, m4.creations()], [true, 0, 0, 0]);
+  eq('refus : image, PDF cassé, trop de pages, marché inconnu, contrat d\'un autre marché', [
+    (await deposer(monde(), 'x', { content_type: 'image/png' })).status, (await deposer(monde(), 'CASSE')).status, (await deposer(monde(), 'c|61')).status, (await deposer(monde(), 'c|2', { marcheId: 'zz' })).status,
+    (await deposer(monde({ contrats: { k9: { id: 'k9', marche_id: 'autre' } } }), 'c|2', { contratId: 'k9' })).status], [400, 400, 400, 404, 404]);
+  var m5 = monde(), d5 = await deposer(m5, 'c|6'); await post(m5, { action: 'page', lecture_id: d5.body.lecture_id, page: 1 });
+  eq('confirmer avant la fin de la lecture → 409', (await post(m5, { action: 'confirmer', lecture_id: d5.body.lecture_id })).status, 409);
+  var e4 = await post(m, { action: 'page', lecture_id: id, page: 4 });
+  check('lecture inconnue → 404 ; action inconnue → 400', (await get(m, { lecture_id: 'x' })).status === 404 && (await post(m5, { action: 'detruire', lecture_id: d5.body.lecture_id })).status === 400);
+
+  console.log('\n=== Rien de lu n\'est journalisé ===');
+  var fs = require('fs'), path = require('path');
+  ['api/contrats/lecture.js', 'api/lib/ocr-contrat.js'].forEach(function (f) { check(f + ' : aucune journalisation', !/console\.(log|error|warn)|context\.log/.test(fs.readFileSync(path.join(__dirname, '..', f), 'utf8'))); });
+  check('la consigne de lecture interdit de rendre un numéro de compte', /Ne rends JAMAIS un numéro de compte/.test(require('../api/lib/ocr-contrat.js').PROMPT_CONTRAT));
+
+  console.log('\n---------------------------------------------------------------');
+  if (fails.length) { console.log('ROUGE : ' + fails.length + ' / ' + count + ' échecs -> ' + fails.join(' | ')); process.exit(1); }
+  console.log('VERT : ' + count + ' / ' + count + ' assertions OK'); process.exit(0);
+})().catch(function (e) { console.log('ERREUR ' + e.stack); process.exit(1); });

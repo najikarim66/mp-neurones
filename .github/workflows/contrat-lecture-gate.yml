@@ -1,0 +1,38 @@
+name: Gate lecture du contrat
+
+# Garde-fou : « Deposer le contrat (PDF) » (boite MP message 018, 22/12/2026). Ce job EXECUTE le module pur et la route avec une base, un stockage,
+# un decoupeur de pages et un service de lecture factices : total qui ne tombe pas juste (ecart affiche, jamais corrige), ligne au realise avec
+# plafond, objet ecrit de deux facons, preavis en mois, page scannee de travers, page illisible, contrat sans bordereau, lecture indisponible,
+# compte bancaire jamais repris, rien d'ecrit avant « Confirmer ».
+
+on:
+  push:
+    paths:
+      - 'public/contrat-lecture.js'
+      - 'api/contrat-lecture.js'
+      - 'api/contrats/lecture.js'
+      - 'api/lib/ocr-contrat.js'
+      - 'public/ordre-service.js'
+      - 'api/ordre-service.js'
+      - 'test/contrat-lecture.test.js'
+      - '.github/workflows/contrat-lecture-gate.yml'
+  pull_request:
+    paths:
+      - 'public/contrat-lecture.js'
+      - 'api/contrat-lecture.js'
+      - 'api/contrats/lecture.js'
+      - 'api/lib/ocr-contrat.js'
+      - 'public/ordre-service.js'
+      - 'api/ordre-service.js'
+      - 'test/contrat-lecture.test.js'
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Gate lecture du contrat (node, sans dependances)
+        run: node test/contrat-lecture.test.js
