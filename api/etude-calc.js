@@ -1070,6 +1070,79 @@
     out.sort(function (a, b) { return a.validite < b.validite ? -1 : (a.validite > b.validite ? 1 : 0); });
     return out;
   }
+  /* ---------- Certifications des salariés LUES CHEZ RH pour le dossier de réponse (boîte MP messages 012 et 013, 21-22/12/2026) ----------
+   * RH est la source unique : MP lit à l'ouverture de l'écran, ne garde aucune copie de l'annuaire, et ne copie dans le dossier que
+   * l'attestation choisie. Les états sont jugés à la date de dépôt de l'offre ; sans date de dépôt, au jour, et l'écran le dit.
+   * « expire bientôt » = fin de validité dans les N jours qui suivent la date de jugement, N = le rappel du coffre (paramètre). */
+  function baseCertifsRH(dateDepot, aujourdhui) {
+    var dep = dateISO(dateDepot), auj = dateISO(aujourdhui) || new Date().toISOString().slice(0, 10);
+    return dep ? { base: 'depot', date: dep, aujourdhui: auj } : { base: 'jour', date: auj, aujourdhui: auj };
+  }
+  function joursEntreDates(a, b) { return Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / 86400000); }
+  function etatCertifRH(cert, dateDepot, aujourdhui, joursBientot) {
+    var B = baseCertifsRH(dateDepot, aujourdhui), n = joursBientot == null ? COFFRE_RAPPEL_JOURS : joursBientot;
+    var brut = cert ? cert.valide_jusqu_au : null, fin = dateISO(brut);
+    if (brut === null || brut === undefined || brut === '') return { cle: 'sans_fin', libelle: 'sans date de fin', detail: '', expiree: false };
+    if (!fin) return { cle: 'illisible', libelle: 'date de fin illisible', detail: 'la date de fin rendue par RH ne se lit pas : à corriger chez RH', expiree: false, illisible: true };
+    if (fin < B.aujourdhui) return { cle: 'expiree', libelle: 'expirée', detail: 'depuis le ' + dateFR(fin), expiree: true, fin: fin };
+    if (fin < B.date) return { cle: 'expiree', libelle: 'expirée', detail: 'le ' + dateFR(fin) + ', avant le dépôt du ' + dateFR(B.date), expiree: true, fin: fin };
+    var j = joursEntreDates(B.date, fin);
+    if (j <= n) return { cle: 'bientot', libelle: 'expire bientôt', detail: 'le ' + dateFR(fin) + ', ' + j + ' jour' + (j > 1 ? 's' : '') + (B.base === 'depot' ? ' après le dépôt' : ' après ce jour'), expiree: false, fin: fin };
+    return { cle: 'valide', libelle: 'valide', detail: 'jusqu\'au ' + dateFR(fin), expiree: false, fin: fin };
+  }
+  /* La réponse de RH → ce que l'écran propose. Une réponse qui n'a pas la forme convenue est ILLISIBLE (jamais une liste vide) ;
+   * une personne sortie n'est jamais proposée, elle est comptée à part (doctrine §7). o = { dateDepot, aujourdhui, jours }. */
+  function lectureCertifsRH(rep, o) {
+    o = o || {};
+    if (!rep || typeof rep !== 'object' || !Array.isArray(rep.personnes)) return { illisible: 'la réponse de RH n\'a pas la forme convenue (liste des personnes absente)' };
+    var B = baseCertifsRH(o.dateDepot, o.aujourdhui), out = [], sorties = 0, sansCle = 0, nbCert = 0;
+    for (var i = 0; i < rep.personnes.length; i++) {
+      var p = rep.personnes[i];
+      if (!p || typeof p !== 'object' || !/^[0-9a-f]{16}$/.test(String(p.cle || ''))) { sansCle++; continue; }
+      if (p.statut !== 'actif') { sorties++; continue; }
+      var certs = [], L = Array.isArray(p.certifications) ? p.certifications : [];
+      for (var k = 0; k < L.length; k++) {
+        var c = L[k]; if (!c || !/^[0-9a-f]{16}$/.test(String(c.cle || '')) || !c.intitule) { sansCle++; continue; }
+        var et = etatCertifRH(c, o.dateDepot, o.aujourdhui, o.jours);
+        certs.push({ cle: c.cle, intitule: String(c.intitule), organisme: c.organisme ? String(c.organisme) : null, obtenue_le: dateISO(c.obtenue_le) || null,
+          valide_jusqu_au: dateISO(c.valide_jusqu_au) || null, scan: c.scan === true, etat: et, joignable: c.scan === true && !et.illisible });
+        nbCert++;
+      }
+      certs.sort(function (a, b) { return String(a.intitule).localeCompare(String(b.intitule)); });
+      out.push({ cle: p.cle, nom: [p.prenom, p.nom].filter(function (x) { return x; }).join(' ') || 'nom non renseigné', poste: p.poste || 'fonction non renseignée', certifications: certs });
+    }
+    out.sort(function (a, b) { return sansAccents(a.nom) < sansAccents(b.nom) ? -1 : (sansAccents(a.nom) > sansAccents(b.nom) ? 1 : 0); });
+    return { lu_le: rep.lu_le || null, base: B.base, date_reference: B.date, jours_bientot: o.jours == null ? COFFRE_RAPPEL_JOURS : o.jours, personnes: out,
+      nb_personnes: out.length, nb_certifications: nbCert, sorties_ecartees: sorties,
+      illisibles: (Array.isArray(rep.illisibles) ? rep.illisibles.length : 0) + sansCle };
+  }
+  /* Le choix de l'écran, revérifié contre la lecture de RH : seule une attestation existante d'une personne active se joint ; une
+   * certification expirée demande une confirmation écrite (10 caractères au moins), tracée. choix = [{ personne, certification, confirmation }]. */
+  var CONFIRMATION_EXPIREE_MIN = 10;
+  function validerChoixCertifsRH(choix, lecture) {
+    var erreurs = [], ok = [], vus = {};
+    if (!lecture || lecture.illisible) return { ok: false, erreurs: ['RH illisible : rien ne peut être joint'], aJoindre: [] };
+    if (!Array.isArray(choix)) return { ok: false, erreurs: ['choix illisible'], aJoindre: [] };
+    for (var i = 0; i < choix.length; i++) {
+      var ch = choix[i] || {}, p = null, c = null, k;
+      for (k = 0; k < lecture.personnes.length; k++) if (lecture.personnes[k].cle === ch.personne) p = lecture.personnes[k];
+      if (!p) { erreurs.push('une personne cochée n\'est plus proposée par RH (sortie ou inconnue) : relire'); continue; }
+      for (k = 0; k < p.certifications.length; k++) if (p.certifications[k].cle === ch.certification) c = p.certifications[k];
+      if (!c) { erreurs.push(p.nom + ' : la certification cochée n\'existe plus chez RH : relire'); continue; }
+      if (vus[p.cle + '|' + c.cle]) continue; vus[p.cle + '|' + c.cle] = 1;
+      if (!c.joignable) { erreurs.push(p.nom + ' — ' + c.intitule + ' : attestation absente chez RH, rien à joindre'); continue; }
+      var conf = String(ch.confirmation == null ? '' : ch.confirmation).replace(/\s+/g, ' ').replace(/^ | $/g, '');
+      if (c.etat.expiree && conf.length < CONFIRMATION_EXPIREE_MIN) { erreurs.push(p.nom + ' — ' + c.intitule + ' : certification expirée, confirmation écrite requise (' + CONFIRMATION_EXPIREE_MIN + ' caractères au moins)'); continue; }
+      ok.push({ personne_cle: p.cle, certification_cle: c.cle, personne_nom: p.nom, intitule: c.intitule, organisme: c.organisme, valide_jusqu_au: c.valide_jusqu_au,
+        expiree: !!c.etat.expiree, mention: c.etat.expiree ? 'expirée le ' + dateFR(c.etat.fin) : null, confirmation: c.etat.expiree ? conf.slice(0, 500) : null });
+    }
+    return { ok: !erreurs.length, erreurs: erreurs, aJoindre: ok };
+  }
+  /* Nom de la pièce dans le dossier : la personne, l'intitulé, et la mention d'expiration quand elle a été jointe malgré tout. */
+  function nomPieceCertifRH(j) {
+    var sur = function (s) { return String(s || '').replace(/[\\/:*?"<>|]/g, '-'); };
+    return 'Certificat - ' + sur(j.personne_nom) + ' - ' + sur(j.intitule) + (j.expiree && j.mention ? ' (' + sur(j.mention) + ')' : '') + '.' + (j.ext || 'pdf');
+  }
   /* Salarié en activité : MÊME règle que RH (btp-pointage, assiduite-roster / alerte-depassements, relue le 03/12/2026) : ni « suspendu »
    * ni « parti », et pas de date de sortie passée. Le champ « statut » seul ne suffit pas (constat DG 03/12 : effectif faux avec statut = actif). */
   function personnelActif(fiches, aujourdhui) {
@@ -1889,7 +1962,7 @@
     lireReponseReference: lireReponseReference, ficheDepuisLecture: ficheDepuisLecture, confirmerFiche: confirmerFiche, A_CONFIRMER_REF: A_CONFIRMER_REF,
     classerPageLot: classerPageLot, fusionnerLecturesLot: fusionnerLecturesLot, grouperPagesLot: grouperPagesLot, libellePages: libellePages,
     documentPresentation: documentPresentation, RISQUE_TYPES: RISQUE_TYPES, appliquerConformite: appliquerConformite, totalNotation: totalNotation, libelleEquivalent: libelleEquivalent, normaliserMarche: normaliserMarche, cleDoublonReference: cleDoublonReference, trouverDoublonReference: trouverDoublonReference, confirmationAutomatique: confirmationAutomatique, complementsDoublon: complementsDoublon, miseAJourDoublon: miseAJourDoublon, dateReference: dateReference, trierReferencesRecentes: trierReferencesRecentes,
-    etatCertification: etatCertification, libelleCertification: libelleCertification, certificationsDe: certificationsDe, alertesCertifications: alertesCertifications, grouperCertifications: grouperCertifications, personnelActif: personnelActif, CATEGORIES_EFFECTIF: CATEGORIES_EFFECTIF, categorieEffectif: categorieEffectif, effectifParCategorie: effectifParCategorie,
+    etatCertification: etatCertification, libelleCertification: libelleCertification, certificationsDe: certificationsDe, alertesCertifications: alertesCertifications, grouperCertifications: grouperCertifications, personnelActif: personnelActif, etatCertifRH: etatCertifRH, lectureCertifsRH: lectureCertifsRH, validerChoixCertifsRH: validerChoixCertifsRH, nomPieceCertifRH: nomPieceCertifRH, CONFIRMATION_EXPIREE_MIN: CONFIRMATION_EXPIREE_MIN, CATEGORIES_EFFECTIF: CATEGORIES_EFFECTIF, categorieEffectif: categorieEffectif, effectifParCategorie: effectifParCategorie,
     originePiece: originePiece, ligneDossier: ligneDossier, compteursDossier: compteursDossier,
     lireBordereauFeuilles: lireBordereauFeuilles, choisirFeuilles: choisirFeuilles, tableurBordereau: tableurBordereau, contexteDialogue: contexteDialogue, appliquerModifications: appliquerModifications, libelleModification: libelleModification, numerosCites: numerosCites, chercherPA: chercherPA, prixVente: prixVente, categorieArticle: categorieArticle, MARGES_DEFAUT: MARGES_DEFAUT, COEF_PA_DEFAUT: COEF_PA_DEFAUT, CATEGORIES: CATEGORIES, totauxBordereau: totauxBordereau,
     eligiblePreEtude: eligiblePreEtude, cleRefus: cleRefus, motifDejaEtudie: motifDejaEtudie, etudesAPurger: etudesAPurger, etudesAPurgerAuto: etudesAPurgerAuto,

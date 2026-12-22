@@ -26,6 +26,7 @@
 "use strict";
 const { BlobServiceClient, BlobSASPermissions } = require("@azure/storage-blob");
 const MPEtude = require("../etude-calc.js");
+const CRH = require("./certifs-rh.js");
 const DLG = require("./dialogue.js");
 const DCE = require("./dce.js");
 const APERCU = require("./apercu.js");
@@ -748,6 +749,14 @@ async function dossierComplet(db, etude, c) {
     faits["cert_" + ct.id] = 1; nbCert++;
     pieces.push({ dossier: lMh.dossier, nom: "Certificat - " + sur(p.nom) + " - " + sur(ct.intitule) + "." + (ct.scan.ext || "pdf"), buffer: await cont.getBlobClient(ct.scan.blob).downloadToBuffer() });
   }
+  // Attestations choisies chez RH (écran « Certifications du personnel ») : copiées dans le dossier, l'expirée porte sa mention dans son nom.
+  let nbRh = 0, nbRhExp = 0;
+  for (const j of ((etude.certifications_rh || {}).jointes || [])) {
+    if (!j.blob || faits["rh_" + j.blob]) continue;
+    faits["rh_" + j.blob] = 1; nbRh++; if (j.expiree) nbRhExp++;
+    pieces.push({ dossier: lMh ? lMh.dossier : "TECHNIQUE", nom: MPEtude.nomPieceCertifRH(j), buffer: await DEPS.lireScanEtude(j.blob) });
+  }
+  if (lMh && nbRh) lMh.fichier = (lMh.fichier || "") + " + " + nbRh + " attestation(s) de certification lue(s) chez RH" + (nbRhExp ? " (dont " + nbRhExp + " expirée(s), mention portée sur la pièce)" : "");
   if (lRef && nbAtt) lRef.fichier = (lRef.fichier || "") + " + " + nbAtt + " attestation(s) de bonne exécution";
   if (lMh && nbCert) lMh.fichier = (lMh.fichier || "") + " + " + nbCert + " certificat(s) du personnel";
   return SO.zipDossier({ ref: etude.ref, lignes, pieces });
@@ -767,6 +776,8 @@ const DEPS = {
     catch (e) { lot.archive_erreur = e.message; }
   },
   telecharger: (blob) => blobSvc().getContainerClient(B_COFFRE).getBlobClient(blob).downloadToBuffer(),
+  appelRH: (action, query) => CRH.appelRHParDefaut(action, query),
+  lireScanEtude: (blob) => blobSvc().getContainerClient(B_ETUDES).getBlobClient(blob).downloadToBuffer(),
   lire: (octets, mime, ctx, modele) => CIA.lire(octets, mime, ctx, modele),
   televerser: async (blob, octets, mime) => (await conteneurBlob(B_COFFRE)).getBlockBlobClient(blob).uploadData(octets, { blobHTTPHeaders: { blobContentType: mime } }),
   lireReference: (octets, mime, ctx, modele) => RIA.lire(octets, mime, ctx, modele)
@@ -1121,6 +1132,21 @@ module.exports = async function routesEtude(fn, context, req, outils) {
       e.validations[b.quoi] = { choix: b.choix.slice(0, 60), par, le: maintenantISO() };
       await C.items.upsert(e);
       json(200, { ok: true, validations: e.validations });
+      return true;
+    }
+    /* Certifications des salariés lues chez RH pour le dossier de réponse (boîte MP 012-013, 22/12/2026) : etude/certifs-rh.js. */
+    if (fn === "certificationsRh") {
+      const C = db.container(C_ETUDES);
+      const r = await CRH.traiter(req, {
+        appelRH: DEPS.appelRH, par, maintenant: maintenantISO,
+        lireEtude: async (id, veilleId) => { try { return (await C.item(id, veilleId).read()).resource || null; } catch (x) { return null; } },
+        ecrireEtude: (e) => C.items.upsert(e),
+        dateDepot: async (e) => { try { const f = await lireFiche(db, await lireVeille(db, e.veilleId)); return f ? f.date_limite : null; } catch (x) { return null; } },
+        jours: async () => (await lireParams(db)).coffre_rappel_jours,
+        ecrireScan: async (nom, octets, mime) => (await conteneurBlob(B_ETUDES)).getBlockBlobClient(nom).uploadData(octets, { blobHTTPHeaders: { blobContentType: mime } })
+      });
+      if (r.binaire) context.res = { status: 200, isRaw: true, body: r.binaire.octets, headers: { "Content-Type": r.binaire.mime, "X-Content-Type-Options": "nosniff", "Content-Disposition": "inline; filename=\"" + r.binaire.nom + "\"", "Cache-Control": "no-store" } };
+      else { json(r.status, r.body); context.res.headers["Cache-Control"] = "no-store"; }
       return true;
     }
     if (fn === "etudeFichier") {

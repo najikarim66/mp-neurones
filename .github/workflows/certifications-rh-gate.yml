@@ -1,0 +1,31 @@
+name: Gate certifications RH
+
+# Garde-fou : certifications des salaries lues chez RH pour le dossier de reponse (boite MP messages 012 et 013, 22/12/2026). Ce job
+# EXECUTE les regles pures et la route avec un RH, une base et un stockage factices : RH illisible jamais lu comme une liste vide,
+# personne sortie jamais proposee ni jointe, expiree jointe seulement par confirmation ecrite tracee, tout ou rien, cle jamais servie.
+
+on:
+  push:
+    paths:
+      - 'public/etude-calc.js'
+      - 'api/etude-calc.js'
+      - 'api/etude/certifs-rh.js'
+      - 'test/certifications-rh.test.js'
+      - '.github/workflows/certifications-rh-gate.yml'
+  pull_request:
+    paths:
+      - 'public/etude-calc.js'
+      - 'api/etude-calc.js'
+      - 'api/etude/certifs-rh.js'
+      - 'test/certifications-rh.test.js'
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Gate certifications RH (node, sans dependances)
+        run: node test/certifications-rh.test.js
