@@ -54,6 +54,7 @@ async function monter(page, m) {
   });
   await page.goto('/index.html');
   await page.waitForFunction(() => typeof window.certificatsImporter === 'function' && !!window.MPEtudeUI && !!window.S);
+  await page.waitForSelector('.ni[data-page="certifications"]', { state: 'attached' }); // l'entrée du menu est posée après le chargement
   await page.evaluate(() => document.querySelector('.ni[data-page="certifications"]').click()); // au téléphone, le menu est replié hors de l'écran
   await expect(page.locator('[data-ecran="certifications"]')).toBeVisible();
   await page.locator('[data-ci="ouvrir"]').click();
