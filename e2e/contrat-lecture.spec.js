@@ -22,11 +22,11 @@ const PAGES = {
   'c:3': { type: 'bordereau', rubriques: {}, lignes: [li('1', 'Visite préventive trimestrielle', 'trimestre', 4, 1000, 4000, 'forfait_periode'), li('2', 'Intervention curative', 'intervention', 10, 300, 3500, 'au_realise', 6000)], totaux: { total_ht: 7500, tva: 1500, total_ttc: 9000, confiance: 96 } }
 };
 function monde(o = {}) {
-  const lectures = {}, blobs = {}, contrats = {}; let n = 0; const cp = (x) => JSON.parse(JSON.stringify(x));
+  const lectures = {}, blobs = {}, contrats = {}, parties = {}; let n = 0; const cp = (x) => JSON.parse(JSON.stringify(x));
   return { contrats, lectures, deps: { par: 'utilisateur.test', maintenant: () => '2026-12-22T12:00:00.000Z', nouvelId: (p) => p + (++n), params: async () => ({}),
     lectures: { lire: async (id) => (lectures[id] ? cp(lectures[id]) : null), creer: async (l) => { lectures[l.id] = cp(l); }, ecrire: async (l) => { lectures[l.id] = cp(l); } },
     marches: { lire: async (id) => (id === 'm1' ? marche() : null) }, contrats: { lire: async (id) => (contrats[id] ? cp(contrats[id]) : null), creer: async (c) => { contrats[c.id] = cp(c); }, ecrire: async (c) => { contrats[c.id] = cp(c); } },
-    blobs: { ecrire: async (nom, oct) => { blobs[nom] = Buffer.from(oct); }, lire: async (nom) => blobs[nom] },
+    blobs: { ecrire: async (nom, oct) => { blobs[nom] = Buffer.from(oct); }, lire: async (nom) => blobs[nom], ecrirePartie: async (nom, k, oct) => { (parties[nom] = parties[nom] || {})[k] = Buffer.from(oct); }, assembler: async (nom, nb) => { const L = []; for (let k = 1; k <= nb; k++) L.push(parties[nom][k]); blobs[nom] = Buffer.concat(L); } },
     pdf: { nombrePages: async (oct) => parseInt(oct.toString().split('|')[1] || '1', 10), extrairePages: async (oct, pages) => Buffer.from(pages.map((p) => oct.toString().split('|')[0] + ':' + p).join('+')) },
     lire: async (oct) => ({ configure: true, brut: JSON.stringify(PAGES[oct.toString()] || { type: 'autre', rubriques: {} }) }), lectureDisponible: () => !o.sansLecture } };
 }

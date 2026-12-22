@@ -1053,11 +1053,15 @@ module.exports = async function (context, req) {
       const r = await require("./contrats/lecture.js").traiter(req, {
         par: user.userDetails || null, maintenant: () => new Date().toISOString(), nouvelId: (p) => p + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 7),
         params: () => require("./etude/routes.js")._interne.lireParams(db),
-        lectures: { lire: lireDoc(CL), creer: (l) => CL.items.create(l), ecrire: (l) => CL.items.upsert(l) },
+        horloge: () => Date.now(),
+        lectures: { lire: lireDoc(CL), creer: (l) => CL.items.create(l), ecrire: (l) => CL.items.upsert(l), lister: async () => (await CL.items.query("SELECT * FROM c WHERE c.type_doc = 'lecture_contrat'").fetchAll()).resources },
         marches: { lire: lireDoc(CM) }, contrats: { lire: lireDoc(CC), creer: (c) => CC.items.create(c), ecrire: (c) => CC.items.upsert(c) },
-        blobs: { ecrire: async (nom, oct, mime) => (await blobC()).getBlockBlobClient(nom).uploadData(oct, { blobHTTPHeaders: { blobContentType: mime } }), lire: async (nom) => (await blobC()).getBlobClient(nom).downloadToBuffer() },
+        blobs: { ecrire: async (nom, oct, mime) => (await blobC()).getBlockBlobClient(nom).uploadData(oct, { blobHTTPHeaders: { blobContentType: mime } }), lire: async (nom) => (await blobC()).getBlobClient(nom).downloadToBuffer(),
+          // Envoi par parties : chaque partie est un bloc du stockage, le fichier n'existe qu'une fois les blocs assemblés.
+          ecrirePartie: async (nom, n, oct) => (await blobC()).getBlockBlobClient(nom).stageBlock(Buffer.from("partie-" + String(n).padStart(4, "0")).toString("base64"), oct, oct.length),
+          assembler: async (nom, parties, mime) => { const ids = []; for (let i = 1; i <= parties; i++) ids.push(Buffer.from("partie-" + String(i).padStart(4, "0")).toString("base64")); return (await blobC()).getBlockBlobClient(nom).commitBlockList(ids, { blobHTTPHeaders: { blobContentType: mime } }); } },
         pdf: { nombrePages: lotPdf.nombrePages, extrairePages: lotPdf.extrairePages },
-        lire: (oct, mime) => ocrC.lirePageContrat(oct, mime), lectureDisponible: () => ocrC.disponible()
+        lire: (oct, mime, tranche) => ocrC.lirePageContrat(oct, mime, tranche), lectureDisponible: () => ocrC.disponible()
       });
       if (r.binaire) context.res = { status: 200, isRaw: true, body: r.binaire.octets, headers: { "Content-Type": r.binaire.mime, "X-Content-Type-Options": "nosniff", "Content-Disposition": "inline; filename=\"" + r.binaire.nom + "\"", "Cache-Control": "no-store" } };
       else context.res = { status: r.status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" }, body: r.body };

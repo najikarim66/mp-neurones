@@ -106,6 +106,21 @@
     if (nombre(t.total_ht) != null || nombre(t.tva) != null || nombre(t.total_ttc) != null) T = { total_ht: nombre(t.total_ht), tva: nombre(t.tva), total_ttc: nombre(t.total_ttc), confiance: conf(t.confiance) };
     /* Compte bancaire : on ne garde QUE le fait qu'un compte est désigné, et où. Aucun numéro, aucune banque, quoi que rende la lecture. */
     var cb = o.compte_bancaire && typeof o.compte_bancaire === 'object' && o.compte_bancaire.present === true ? { article: texte(o.compte_bancaire.article) } : null;
+    return { type: type, rubriques: R, lignes: L, totaux: T, compte_bancaire: cb, lignes_restantes: o.lignes_restantes === true };
+  }
+  /* Une page dense lue par TRANCHES de lignes (un appel par tranche) → une seule lecture de page : les rubriques de la première tranche qui les porte,
+   * les lignes dans l'ordre des tranches, les derniers totaux lus. Une ligne rendue deux fois à l'identique par deux tranches n'est gardée qu'une fois. */
+  function fusionnerTranches(parties) {
+    var R = {}, L = [], T = null, cb = null, type = 'bordereau', vus = {}, i, k;
+    for (i = 0; i < (parties || []).length; i++) {
+      var p = parties[i] || {};
+      if (i === 0 && p.type) type = p.type;
+      for (k in (p.rubriques || {})) if (Object.prototype.hasOwnProperty.call(p.rubriques, k) && !R[k]) R[k] = p.rubriques[k];
+      for (k = 0; k < (p.lignes || []).length; k++) { var l = p.lignes[k], cle = [l.num, l.designation, l.unite, l.quantite, l.prix_unitaire_ht, l.montant_ht].join('|'); if (vus[cle]) continue; vus[cle] = 1; L.push(l); }
+      if (p.totaux) T = p.totaux;
+      if (p.compte_bancaire && !cb) cb = p.compte_bancaire;
+    }
+    if (L.length && type !== 'contrat') type = 'bordereau';
     return { type: type, rubriques: R, lignes: L, totaux: T, compte_bancaire: cb };
   }
 
@@ -252,5 +267,5 @@
   }
 
   return { SEUIL_DEFAUT: SEUIL_DEFAUT, MAX_PAGES: MAX_PAGES, MAX_MO: MAX_MO, RUBRIQUES: RUBRIQUES, NATURES: NATURES, CHAMPS_LIGNE: CHAMPS_LIGNE, params: params, nombre: nombre, rubrique: rubrique,
-    lireReponsePage: lireReponsePage, assembler: assembler, revue: revue, champsContrat: champsContrat, fusionner: fusionner };
+    lireReponsePage: lireReponsePage, fusionnerTranches: fusionnerTranches, assembler: assembler, revue: revue, champsContrat: champsContrat, fusionner: fusionner };
 }));

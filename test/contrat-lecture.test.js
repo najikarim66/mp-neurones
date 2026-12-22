@@ -11,7 +11,9 @@
  *  - contrat sans bordereau → dit, aucune ligne ;
  *  - lecture indisponible → dite, rien de déposé, la saisie à la main intacte ;
  *  - compte bancaire : seulement « un compte est désigné à l'article n, page n », aucun numéro nulle part ;
- *  - rien n'est écrit sur un contrat avant « Confirmer » ; chaque valeur garde son origine ; le PDF est classé dans les pièces.
+ *  - rien n'est écrit sur un contrat avant « Confirmer » ; chaque valeur garde son origine ; le PDF est classé dans les pièces ;
+ *  - (message 019) fichier lourd envoyé PAR PARTIES : une partie manquante → rien n'est lu ; page de bordereau trop dense pour un appel →
+ *    relue PAR TRANCHES de lignes, sans ligne perdue ni doublée ; durées de lecture gardées ; relecture des dépôts en nombres seulement.
  * Lancer : node test/contrat-lecture.test.js   (exit 0 = vert, 1 = rouge)
  * ========================================================================= */
 'use strict';
@@ -39,22 +41,40 @@ var PAGES = {
   /* Contrat sans bordereau, deux pages. */
   's:1': { type: 'contrat', rubriques: { numero: v('CM-02/2026'), objet: v('Prestations de conseil') } },
   's:2': { type: 'vierge', rubriques: {} },
+  /* Message 019 — contrat à page de bordereau DENSE (19 lignes) et à page qui ne tient jamais dans un appel. */
+  'd:1': { type: 'contrat', rubriques: { numero: v('CM-77/2026'), objet: v('Maintenance multitechnique') } },
+  'd:2': { dense: true, rubriques: { tva_pct: v(20) }, lignes: (function () { var L = []; for (var i = 1; i <= 19; i++) L.push(li(String(i), 'Prestation ' + i, 'unité', 1, 100, 100, 'forfait_periode')); return L; })(), totaux: { total_ht: 1900, tva: 380, total_ttc: 2280, confiance: 96 } },
+  'd:3': { dense: true, toujoursCoupee: true, lignes: [] },
   /* Contrat juste. */
   'j:1': { type: 'contrat', rubriques: { numero: v('CM-30/2026'), objet: v('Entretien des ascenseurs'), tva_pct: v(20), preavis_valeur: v(60), preavis_unite: v('jours') }, lignes: [li('1', 'Entretien mensuel', 'mois', 12, 100, 1200, 'forfait_periode')], totaux: { total_ht: 1200, tva: 240, total_ttc: 1440, confiance: 97 } }
 };
 function monde(o) {
   o = o || {};
-  var lectures = {}, blobs = {}, contrats = o.contrats || {}, n = 0, creations = 0, ecritures = 0, appels = 0;
+  var lectures = {}, blobs = {}, parties = {}, contrats = o.contrats || {}, n = 0, creations = 0, ecritures = 0, appels = 0, tic = 0;
   var marches = { m1: { id: 'm1', ref: '18/2026', maitre_ouvrage: 'Commune de Testville', type: 'services', statut: 'en_cours' } };
   var cp = function (x) { return JSON.parse(JSON.stringify(x)); };
   return { lectures: lectures, blobs: blobs, contrats: contrats, creations: function () { return creations; }, ecritures: function () { return ecritures; }, appels: function () { return appels; }, deps: {
+    horloge: function () { tic += 7000; return tic; },
     par: 'utilisateur.test', maintenant: function () { return '2026-12-22T12:00:00.000Z'; }, nouvelId: function (p) { return p + (++n); }, params: function () { return Promise.resolve(o.params || {}); },
-    lectures: { lire: function (id) { return Promise.resolve(lectures[id] ? cp(lectures[id]) : null); }, creer: function (l) { lectures[l.id] = cp(l); return Promise.resolve(); }, ecrire: function (l) { lectures[l.id] = cp(l); return Promise.resolve(); } },
+    lectures: { lister: function () { return Promise.resolve(Object.keys(lectures).map(function (k) { return cp(lectures[k]); })); }, lire: function (id) { return Promise.resolve(lectures[id] ? cp(lectures[id]) : null); }, creer: function (l) { lectures[l.id] = cp(l); return Promise.resolve(); }, ecrire: function (l) { lectures[l.id] = cp(l); return Promise.resolve(); } },
     marches: { lire: function (id) { return Promise.resolve(marches[id] ? cp(marches[id]) : null); } },
     contrats: { lire: function (id) { return Promise.resolve(contrats[id] ? cp(contrats[id]) : null); }, creer: function (c) { creations++; contrats[c.id] = cp(c); return Promise.resolve(); }, ecrire: function (c) { ecritures++; contrats[c.id] = cp(c); return Promise.resolve(); } },
-    blobs: { ecrire: function (nom, oct) { blobs[nom] = Buffer.from(oct); return Promise.resolve(); }, lire: function (nom) { return Promise.resolve(blobs[nom]); } },
+    blobs: { ecrire: function (nom, oct) { blobs[nom] = Buffer.from(oct); return Promise.resolve(); }, lire: function (nom) { return Promise.resolve(blobs[nom]); },
+      ecrirePartie: function (nom, k, oct) { (parties[nom] = parties[nom] || {})[k] = Buffer.from(oct); return Promise.resolve(); },
+      assembler: function (nom, nb) { var L = []; for (var k = 1; k <= nb; k++) L.push(parties[nom][k]); blobs[nom] = Buffer.concat(L); return Promise.resolve(); } },
     pdf: { nombrePages: function (oct) { var t = oct.toString(); if (t.indexOf('CASSE') === 0) return Promise.reject(new Error('x')); return Promise.resolve(parseInt(t.split('|')[1] || '1', 10)); }, extrairePages: function (oct, pages) { return Promise.resolve(Buffer.from(pages.map(function (p) { return oct.toString().split('|')[0] + ':' + p; }).join('+'))); } },
-    lire: function (oct) { appels++; var r = PAGES[oct.toString()]; if (r === 'ECHEC') return Promise.reject(new Error('503')); return Promise.resolve({ configure: true, brut: r ? JSON.stringify(r) : 'pas du json' }); },
+    lire: function (oct, mime, tranche) {
+      appels++; var cle = oct.toString(), r = PAGES[cle];
+      if (r === 'ECHEC') return Promise.reject(new Error('503'));
+      /* Page DENSE : la lecture entière est coupée ; par tranches, 8 lignes à la fois, « lignes_restantes » tant qu'il en reste. */
+      if (r && r.dense) {
+        if (!tranche) return Promise.resolve({ configure: true, brut: '{"type":"bordereau","lignes":[{"num":"1"', coupe: true });
+        if (r.toujoursCoupee) return Promise.resolve({ configure: true, brut: '{', coupe: true });
+        var de = (tranche - 1) * 8, L = r.lignes.slice(de, de + 8);
+        return Promise.resolve({ configure: true, coupe: false, brut: JSON.stringify({ type: 'bordereau', rubriques: tranche === 1 ? r.rubriques : {}, lignes: L, totaux: de + 8 >= r.lignes.length ? r.totaux : null, lignes_restantes: de + 8 < r.lignes.length }) });
+      }
+      return Promise.resolve({ configure: true, coupe: false, brut: r ? JSON.stringify(r) : 'pas du json' });
+    },
     lectureDisponible: function () { return !o.sansLecture; }
   } };
 }
@@ -163,6 +183,42 @@ async function lireTout(m, id, pages) { for (var p = 1; p <= pages; p++) await p
   eq('confirmer avant la fin de la lecture → 409', (await post(m5, { action: 'confirmer', lecture_id: d5.body.lecture_id })).status, 409);
   var e4 = await post(m, { action: 'page', lecture_id: id, page: 4 });
   check('lecture inconnue → 404 ; action inconnue → 400', (await get(m, { lecture_id: 'x' })).status === 404 && (await post(m5, { action: 'detruire', lecture_id: d5.body.lecture_id })).status === 400);
+
+  console.log('\n=== Message 019 : envoi par parties, page dense par tranches, durées, relecture en nombres ===');
+  var m7 = monde(), o7 = await post(m7, { action: 'deposer_ouvrir', marcheId: 'm1', nom_original: 'scan.pdf', content_type: 'application/pdf', taille: 13 * 1024 * 1024 });
+  eq('dépôt par parties ouvert : aucune page encore, rien de lisible', [o7.status, !!o7.body.lecture_id, o7.body.partie_octets > 0, (await post(m7, { action: 'page', lecture_id: o7.body.lecture_id, page: 1 })).status, (await get(m7, { lecture_id: o7.body.lecture_id })).status], [200, true, true, 409, 409]);
+  var id7 = o7.body.lecture_id; await post(m7, { action: 'deposer_partie', lecture_id: id7, n: 1, data_base64: Buffer.from('d|').toString('base64') });
+  eq('PIÈGE partie manquante : dépôt refusé, rien n\'est lu', [(await post(m7, { action: 'deposer_fermer', lecture_id: id7, parties: 2 })).status, Object.keys(m7.blobs).length], [409, 0]);
+  await post(m7, { action: 'deposer_partie', lecture_id: id7, n: 2, data_base64: Buffer.from('3').toString('base64') });
+  await post(m7, { action: 'deposer_partie', lecture_id: id7, n: 2, data_base64: Buffer.from('3').toString('base64') });
+  var f7 = await post(m7, { action: 'deposer_fermer', lecture_id: id7, parties: 2 });
+  eq('parties assemblées dans l\'ordre (une partie renvoyée deux fois ne double rien) : fichier entier, 3 pages', [f7.status, f7.body.pages, m7.blobs[m7.lectures[id7].fichier.blob].toString(), m7.lectures[id7].fichier.taille, m7.lectures[id7].depot.parties], [200, 3, 'd|3', 3, 2]);
+  eq('dépôt achevé : ne se rouvre pas', (await post(m7, { action: 'deposer_partie', lecture_id: id7, n: 3, data_base64: 'eA==' })).status, 409);
+  eq('refus : partie hors limites, fichier annoncé trop lourd, assemblage d\'un PDF cassé', [(await post(monde(), { action: 'deposer_ouvrir', marcheId: 'm1', content_type: 'application/pdf', taille: 30 * 1024 * 1024 })).status,
+    await (async function () { var mm = monde(), oo = await post(mm, { action: 'deposer_ouvrir', marcheId: 'm1', content_type: 'application/pdf', taille: 10 }); return (await post(mm, { action: 'deposer_partie', lecture_id: oo.body.lecture_id, n: 99, data_base64: 'eA==' })).status; })(),
+    await (async function () { var mm = monde(), oo = await post(mm, { action: 'deposer_ouvrir', marcheId: 'm1', content_type: 'application/pdf', taille: 5 }); await post(mm, { action: 'deposer_partie', lecture_id: oo.body.lecture_id, n: 1, data_base64: Buffer.from('CASSE').toString('base64') }); return (await post(mm, { action: 'deposer_fermer', lecture_id: oo.body.lecture_id, parties: 1 })).status; })()], [400, 400, 400]);
+  await post(m7, { action: 'page', lecture_id: id7, page: 1 });
+  var t0 = await post(m7, { action: 'page', lecture_id: id7, page: 2 });
+  eq('PIÈGE page dense : la lecture entière est coupée → rien n\'est gardé de la réponse coupée, tranche 1 demandée', [t0.body.tranche_suivante, t0.body.lues, t0.body.echec], [1, 1, null]);
+  var t1 = await post(m7, { action: 'page', lecture_id: id7, page: 2 }), t2 = await post(m7, { action: 'page', lecture_id: id7, page: 2 }), t3 = await post(m7, { action: 'page', lecture_id: id7, page: 2 });
+  eq('trois tranches de lignes, un appel chacune ; la page n\'est lue qu\'à la dernière', [t1.body.tranche_suivante, t1.body.lues, t2.body.tranche_suivante, t3.body.tranche_suivante, t3.body.lues], [2, 1, 3, null, 2]);
+  var t4 = await post(m7, { action: 'page', lecture_id: id7, page: 3 }), t5 = await post(m7, { action: 'page', lecture_id: id7, page: 3 });
+  eq('page que même une tranche ne fait pas tenir : dite, jamais inventée', [t4.body.tranche_suivante, /trop dense/.test(t5.body.echec), t5.body.tranche_suivante], [1, true, null]);
+  var r7 = await get(m7, { lecture_id: id7 });
+  eq('page dense : 19 lignes, aucune perdue ni doublée, dans l\'ordre ; total juste', [r7.body.bordereau.lignes.length, r7.body.bordereau.lignes[0].num, r7.body.bordereau.lignes[18].num, r7.body.bordereau.controles[0].etat, r7.body.rubriques.tva_pct.valeur, r7.body.pages_non_lues.length], [19, '1', '19', 'juste', 20, 1]);
+  var rl = await post(m7, { action: 'page', lecture_id: id7, page: 3, relire: true });
+  eq('« Relire la page » : la page en échec repart de zéro, comptée comme relecture', [rl.body.tranche_suivante, m7.lectures[id7].relectures], [1, 1]);
+  await post(m7, { action: 'page', lecture_id: id7, page: 3 });
+  var fa = M.fusionnerTranches([{ type: 'bordereau', rubriques: { tva_pct: v(20) }, lignes: [li('1', 'A', 'u', 1, 1, 1, 'forfait_periode')] }, { rubriques: { tva_pct: v(10) }, lignes: [li('1', 'A', 'u', 1, 1, 1, 'forfait_periode'), li('2', 'B', 'u', 1, 1, 1, 'forfait_periode')], totaux: { total_ht: 2 } }]);
+  eq('fusion des tranches : une ligne rendue deux fois n\'est gardée qu\'une fois ; rubriques de la première tranche', [fa.lignes.length, fa.rubriques.tva_pct.valeur, fa.totaux.total_ht], [2, 20, 2]);
+  var ll = await get(m7, { quoi: 'lectures' }), x7 = ll.body.lectures[0];
+  eq('relecture des dépôts : nombres et oui/non', [ll.status, ll.body.nombre, x7.depot, x7.depot_parties, x7.depot_acheve, x7.pages, x7.pages_lues, x7.pages_non_lues, x7.pages_par_tranches, x7.tranches_max, x7.relectures, x7.lignes, x7.ecarts, x7.confirmee, x7.bordereau_present], [200, 1, 'parties', 2, true, 3, 2, 1, 1, 3, 1, 19, 0, false, true]);
+  eq('durées de lecture gardées : la plus lente et la moyenne (horloge factice de 7 s par appel)', [x7.duree_max_ms, x7.duree_moyenne_ms, x7.appels], [7000, 7000, 9]);
+  check('relecture des dépôts : ni nom de fichier, ni référence, ni objet, ni montant, ni identifiant', !/scan\.pdf|CM-77|Maintenance|Prestation|18\/2026|leccontrat_|1900|2280/.test(JSON.stringify(ll.body)), JSON.stringify(ll.body).slice(0, 300));
+  eq('dépôt en un appel : dit comme tel', (await get(m, { quoi: 'lectures' })).body.lectures[0].depot, 'un_appel');
+  var OC = require('../api/lib/ocr-contrat.js');
+  check('lecture bornée : réponse courte et délai d\'abandon sous la limite de 45 s d\'un appel', OC.SORTIE_MAX <= 2000 && OC.DELAI_MS < 40000 && OC.LIGNES_PAR_TRANCHE === 8);
+  check('consigne d\'une tranche : seulement les lignes de son rang, sans rubriques après la première', /rang 9 à 16/.test(OC.consigne(2)) && /Ne rends PAS les rubriques/.test(OC.consigne(2)) && /Rends aussi les rubriques/.test(OC.consigne(1)) && /TOUTES les lignes/.test(OC.consigne(0)));
 
   console.log('\n=== Rien de lu n\'est journalisé ===');
   var fs = require('fs'), path = require('path');

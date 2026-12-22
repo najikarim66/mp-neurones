@@ -169,7 +169,17 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
       chaine = chaine.then(function () {
         if (arret) return null;
         C.progres = 'Lecture de la page ' + n + ' sur ' + pages + '…'; dessiner();
-        return post({ action: 'page', lecture_id: id, page: n }).then(function (r) { if (r && r.lecture_indisponible) arret = true; });
+        /* Une page dense est relue par tranches de lignes, un appel court par tranche ; une page non lue est relancée UNE fois, puis dite. */
+        var relance = false, tranche = 0;
+        var un = function (relire) {
+          return post({ action: 'page', lecture_id: id, page: n, relire: relire === true }).then(function (r) {
+            if (r && r.lecture_indisponible) { arret = true; return null; }
+            if (r && r.tranche_suivante) { tranche = r.tranche_suivante; C.progres = 'Lecture de la page ' + n + ' sur ' + pages + ' : page dense, tranche ' + tranche + ' des lignes…'; dessiner(); return un(false); }
+            if (r && r.echec && !relance) { relance = true; C.progres = 'Page ' + n + ' sur ' + pages + ' non lue : nouvelle tentative…'; dessiner(); return un(true); }
+            return null;
+          });
+        };
+        return un(false);
       });
     })(p);
     return chaine.then(function () { return arret; });
@@ -180,7 +190,19 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
     C = { rv: null, id: null, page: 1, edition: false, erreur: null, progres: 'Dépôt de « ' + f.name + ' »…', en_cours: true, retour: { marcheId: marcheId, contratId: contratId || null } };
     ouvrirFenetre('Lecture du contrat');
     if (f.type !== 'application/pdf') { C.en_cours = false; C.progres = null; C.erreur = 'Le contrat se dépose en PDF (un PDF scanné convient). Rien n\'est déposé.'; dessiner(); return; }
-    lireFichier(f).then(function (b64) { return post({ action: 'deposer', marcheId: marcheId, contratId: contratId || null, nom_original: f.name, content_type: f.type, data_base64: b64 }); })
+    /* Le fichier part PAR PARTIES (un scan pèse vite plus de 10 Mo) : aucune requête ne porte plus de quelques mégaoctets. */
+    post({ action: 'deposer_ouvrir', marcheId: marcheId, contratId: contratId || null, nom_original: f.name, content_type: f.type, taille: f.size })
+      .then(function (o) {
+        if (o && o.lecture_indisponible) return o;
+        var pas = Math.min(o.partie_octets || 2097152, 2097152), nb = Math.max(1, Math.ceil(f.size / pas)), chaine = Promise.resolve();
+        for (var i = 0; i < nb; i++) (function (k) {
+          chaine = chaine.then(function () {
+            C.progres = 'Envoi de « ' + f.name + ' » : partie ' + (k + 1) + ' sur ' + nb + '…'; dessiner();
+            return lireFichier(f.slice(k * pas, Math.min(f.size, (k + 1) * pas))).then(function (b64) { return post({ action: 'deposer_partie', lecture_id: o.lecture_id, n: k + 1, data_base64: b64 }); });
+          });
+        })(i);
+        return chaine.then(function () { C.progres = 'Vérification du fichier…'; dessiner(); return post({ action: 'deposer_fermer', lecture_id: o.lecture_id, parties: nb }); });
+      })
       .then(function (d) {
         if (d && d.lecture_indisponible) { C.en_cours = false; C.progres = null; C.erreur = d.raison; dessiner(); return null; }
         C.id = d.lecture_id;

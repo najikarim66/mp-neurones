@@ -1,35 +1,69 @@
 /**
- * contrats/lecture.js — « DÉPOSER LE CONTRAT (PDF) » : lecture page par page, rubriques et bordereau proposés, confirmation (boîte MP message 018, 22/12/2026).
+ * contrats/lecture.js — « DÉPOSER LE CONTRAT (PDF) » : lecture page par page, rubriques et bordereau proposés, confirmation (boîte MP messages 018-019, 22/12/2026).
  *
  * Demande du directeur : ne plus rien ressaisir dans l'ERP. Le PDF du contrat rattaché est déposé depuis la fiche du marché (« + Contrat
  * rattaché ») ou depuis la fiche d'un contrat ; chaque page est lue par le moyen de lecture déjà en service ; la proposition est montrée en
  * regard de la page ; RIEN n'est écrit sur un contrat avant « Confirmer ». À la confirmation : le contrat est créé (ou complété), le PDF
  * est classé dans ses pièces, chaque valeur garde son origine et qui l'a confirmée. Le compte bancaire n'est jamais repris en donnée.
  *
+ * Tout appel est COURT (la fonction est limitée à 45 s) :
+ *  - le fichier (un scan pèse vite plus de 10 Mo) est envoyé PAR PARTIES : deposer_ouvrir → deposer_partie × n → deposer_fermer ;
+ *    « deposer » (un seul appel) reste pour un petit fichier ;
+ *  - une page est lue par appel ; une page de bordereau trop dense est relue PAR TRANCHES de lignes, un appel par tranche.
+ *
  *   GET  /api/contrat-lecture                              → lecture disponible, limites
+ *   GET  /api/contrat-lecture?quoi=lectures                → les lectures déposées, en NOMBRES seulement (lecture seule, aucun nom, aucun montant)
  *   GET  /api/contrat-lecture?lecture_id=                  → la revue (rubriques, bordereau, contrôles, bilan)
  *   GET  /api/contrat-lecture?lecture_id=&quoi=page&page=n → la page n du PDF déposé (affichée par le navigateur)
  *   GET  /api/contrat-lecture?contratId=&pieceId=&quoi=piece → le PDF classé dans les pièces d'un contrat
  *   POST { action: "deposer", marcheId, contratId?, nom_original, content_type, data_base64 }
- *   POST { action: "page", lecture_id, page }               → lecture d'UNE page (appel court : fonction limitée à 45 s)
+ *   POST { action: "deposer_ouvrir", marcheId, contratId?, nom_original, content_type, taille } → lecture_id
+ *   POST { action: "deposer_partie", lecture_id, n, data_base64 }   |   { action: "deposer_fermer", lecture_id, parties }
+ *   POST { action: "page", lecture_id, page, relire? }      → lecture d'UNE page, ou de sa tranche suivante (réponse : tranche_suivante)
  *   POST { action: "corriger", lecture_id, saisie }         → valeurs corrigées, lecture choisie quand le document se contredit
  *   POST { action: "confirmer", lecture_id }
  *
- * traiter(req, deps) est pur de toute infrastructure — deps = { par, maintenant(), nouvelId(prefixe), params(), lectures: { lire, creer, ecrire },
- * marches: { lire(id) }, contrats: { lire(id), creer(c), ecrire(c) }, blobs: { ecrire(nom, octets, mime), lire(nom) },
- * pdf: { nombrePages, extrairePages }, lire(octets, mime) → { configure, brut }, lectureDisponible() } — remplaçables par la gate.
+ * traiter(req, deps) est pur de toute infrastructure — deps = { par, maintenant(), horloge() ms, nouvelId(prefixe), params(), lectures: { lire, creer,
+ * ecrire, lister }, marches: { lire(id) }, contrats: { lire(id), creer(c), ecrire(c) }, blobs: { ecrire(nom, octets, mime), lire(nom),
+ * ecrirePartie(nom, n, octets), assembler(nom, parties, mime) }, pdf: { nombrePages, extrairePages }, lire(octets, mime, tranche) → { configure,
+ * brut, coupe }, lectureDisponible() } — remplaçables par la gate.
  */
 "use strict";
 const M = require("../contrat-lecture.js");
 const MPOS = require("../ordre-service.js");
 
+const PARTIE_MAX_OCTETS = 4 * 1024 * 1024, PARTIES_MAX = 40, TRANCHES_MAX = 15;
 const err = (status, error, plus) => ({ status, body: Object.assign({ error }, plus || {}) });
+const horloge = (deps) => (typeof deps.horloge === "function" ? deps.horloge() : Date.now());
 
 async function revue(lec, deps) {
   const prop = M.assembler(Object.keys(lec.lectures || {}).map((k) => lec.lectures[k]));
   const rv = M.revue(prop, lec.saisie, await deps.params(), { marche_ref: lec.marche_ref });
   return { status: 200, body: Object.assign(rv, { lecture: { id: lec.id, fichier: lec.fichier.nom, pages: lec.fichier.pages, lues: Object.keys(lec.lectures || {}).length, cree_le: lec.cree_le, marche_ref: lec.marche_ref, contrat_existant: !!lec.contrat_id, confirmee: lec.confirmee || null },
     pages_non_lues: prop.pages_non_lues, pages_vierges: prop.pages_vierges, pages_sans_rubrique: prop.pages_sans_rubrique, rubriques_def: M.RUBRIQUES, lecture_disponible: !!deps.lectureDisponible() }) };
+}
+/* Contrôles communs au dépôt en un appel et au dépôt par parties. Rend { marche, contrat } ou { refus }. */
+async function cibleDuDepot(b, deps) {
+  const marche = await deps.marches.lire(String(b.marcheId || ""));
+  if (!marche) return { refus: err(404, "Marché d'origine introuvable") };
+  let contrat = null;
+  if (b.contratId) { contrat = await deps.contrats.lire(String(b.contratId)); if (!contrat || String(contrat.marche_id) !== String(marche.id)) return { refus: err(404, "Contrat introuvable sous ce marché") }; }
+  if (b.content_type !== "application/pdf") return { refus: err(400, "Le contrat se dépose en PDF (un PDF scanné convient)") };
+  return { marche, contrat };
+}
+/* Le fichier complet est-il un PDF lisible, dans les limites ? Rend { pages } ou { refus }. */
+async function controlerPdf(octets, deps) {
+  if (!octets || !octets.length) return { refus: err(400, "Fichier vide") };
+  if (octets.length > M.MAX_MO * 1024 * 1024) return { refus: err(400, "Fichier trop lourd : la limite est de " + M.MAX_MO + " Mo") };
+  let pages; try { pages = await deps.pdf.nombrePages(octets); } catch (e) { return { refus: err(400, "PDF illisible : le fichier ne s'ouvre pas") }; }
+  if (pages < 1) return { refus: err(400, "PDF sans page") };
+  if (pages > M.MAX_PAGES) return { refus: err(400, "Trop de pages : " + pages + ", la limite est de " + M.MAX_PAGES + " ; déposer le contrat et son bordereau, sans les annexes") };
+  return { pages };
+}
+const INDISPONIBLE = { status: 200, body: { lecture_indisponible: true, raison: "Le service de lecture n'est pas disponible : rien n'est déposé. La fiche du contrat se saisit à la main." } };
+function nouvelleLecture(deps, c, b, id, blob, taille, pages) {
+  return { id, type_doc: "lecture_contrat", marche_id: String(c.marche.id), marche_ref: c.marche.ref || null, contrat_id: c.contrat ? c.contrat.id : null, cree_le: deps.maintenant(), cree_par: deps.par,
+    fichier: { nom: String(b.nom_original || "contrat.pdf").slice(0, 200), taille, pages, blob }, lectures: {}, en_cours: {}, durees: {}, saisie: {} };
 }
 
 async function traiter(req, deps) {
@@ -39,32 +73,69 @@ async function traiter(req, deps) {
     if (!p) return err(404, "Pièce introuvable sur ce contrat");
     return { status: 200, binaire: { octets: await deps.blobs.lire(p.blob), mime: "application/pdf", nom: "contrat.pdf" } };
   }
-  if (!post && !q.lecture_id) return { status: 200, body: { lecture_disponible: !!deps.lectureDisponible(), limites: { max_pages: M.MAX_PAGES, max_mo: M.MAX_MO } } };
+  if (!post && q.quoi === "lectures") {
+    // Relecture des dépôts (boîte MP message 019) : des nombres, des oui/non et des dates techniques — ni nom, ni référence, ni nom de fichier, ni montant.
+    const P = await deps.params(), L = (await deps.lectures.lister()).filter((l) => l && l.type_doc === "lecture_contrat").sort((x, y) => (x.cree_le < y.cree_le ? 1 : -1));
+    return { status: 200, body: { nombre: L.length, lectures: L.slice(0, 20).map((l) => {
+      const dur = Object.keys(l.durees || {}).map((k) => l.durees[k]), pagesLues = Object.keys(l.lectures || {}).map((k) => l.lectures[k]);
+      const o = { cree_le: l.cree_le, depot: l.depot ? l.depot.mode : "un_appel", depot_parties: l.depot ? l.depot.parties : 1, depot_acheve: l.fichier.pages != null, taille_mo: Math.round((l.fichier.taille || 0) / 1024 / 1024 * 10) / 10,
+        pages: l.fichier.pages, pages_lues: pagesLues.filter((p) => !p.echec).length, pages_non_lues: pagesLues.filter((p) => p.echec).length, pages_en_cours: Object.keys(l.en_cours || {}).length,
+        pages_par_tranches: pagesLues.filter((p) => p.tranches).length, tranches_max: pagesLues.reduce((n, p) => Math.max(n, p.tranches || 0), 0), relectures: l.relectures || 0,
+        duree_max_ms: dur.length ? Math.max.apply(null, dur.map((d) => d.max_ms)) : null, duree_moyenne_ms: dur.length ? Math.round(dur.reduce((n, d) => n + d.total_ms / d.appels, 0) / dur.length) : null, appels: dur.reduce((n, d) => n + d.appels, 0),
+        corrigee: !!l.corrige, confirmee: !!l.confirmee, contrat_cree: l.confirmee ? !!l.confirmee.cree : null };
+      if (l.fichier.pages != null) { const rv = M.revue(M.assembler(pagesLues), l.saisie, P, { marche_ref: l.marche_ref }); Object.assign(o, { rubriques: { sures: rv.bilan.sures, douteuses: rv.bilan.douteuses, a_la_main: rv.bilan.a_la_main, non_trouvees: rv.bilan.non_trouvees, a_choisir: rv.bilan.a_choisir }, bordereau_present: rv.bordereau.present, lignes: rv.bilan.lignes, lignes_a_verifier: rv.bilan.lignes_a_verifier, ecarts: rv.bilan.ecarts, pages_vierges: rv.bilan.pages_vierges, compte_bancaire_mentionne: !!rv.compte_bancaire, autre_marche_cite: !!rv.alerte_marche, confirmable: rv.confirmable }); }
+      return o;
+    }) } };
+  }
+  if (!post && !q.lecture_id) return { status: 200, body: { lecture_disponible: !!deps.lectureDisponible(), limites: { max_pages: M.MAX_PAGES, max_mo: M.MAX_MO, partie_octets: PARTIE_MAX_OCTETS } } };
 
   if (post && b.action === "deposer") {
-    const marche = await deps.marches.lire(String(b.marcheId || ""));
-    if (!marche) return err(404, "Marché d'origine introuvable");
-    let contrat = null;
-    if (b.contratId) { contrat = await deps.contrats.lire(String(b.contratId)); if (!contrat || String(contrat.marche_id) !== String(marche.id)) return err(404, "Contrat introuvable sous ce marché"); }
-    if (b.content_type !== "application/pdf") return err(400, "Le contrat se dépose en PDF (un PDF scanné convient)");
-    const octets = Buffer.from(String(b.data_base64 || ""), "base64");
-    if (!octets.length) return err(400, "Fichier vide");
-    if (octets.length > M.MAX_MO * 1024 * 1024) return err(400, "Fichier trop lourd : la limite est de " + M.MAX_MO + " Mo");
-    let pages; try { pages = await deps.pdf.nombrePages(octets); } catch (e) { return err(400, "PDF illisible : le fichier ne s'ouvre pas"); }
-    if (pages < 1) return err(400, "PDF sans page");
-    if (pages > M.MAX_PAGES) return err(400, "Trop de pages : " + pages + ", la limite est de " + M.MAX_PAGES + " ; déposer le contrat et son bordereau, sans les annexes");
+    const c = await cibleDuDepot(b, deps); if (c.refus) return c.refus;
+    const octets = Buffer.from(String(b.data_base64 || ""), "base64"), k = await controlerPdf(octets, deps); if (k.refus) return k.refus;
     // Lecture indisponible : dite AVANT tout dépôt, rien n'est écrit ; la saisie à la main de la fiche contrat reste intacte.
-    if (!deps.lectureDisponible()) return { status: 200, body: { lecture_indisponible: true, raison: "Le service de lecture n'est pas disponible : rien n'est déposé. La fiche du contrat se saisit à la main." } };
+    if (!deps.lectureDisponible()) return INDISPONIBLE;
     const id = deps.nouvelId("leccontrat_"), blob = "contrats-lectures/" + id + "/contrat.pdf";
     await deps.blobs.ecrire(blob, octets, "application/pdf");
-    const lec = { id, type_doc: "lecture_contrat", marche_id: String(marche.id), marche_ref: marche.ref || null, contrat_id: contrat ? contrat.id : null, cree_le: deps.maintenant(), cree_par: deps.par,
-      fichier: { nom: String(b.nom_original || "contrat.pdf").slice(0, 200), taille: octets.length, pages, blob }, lectures: {}, saisie: {} };
+    await deps.lectures.creer(nouvelleLecture(deps, c, b, id, blob, octets.length, k.pages));
+    return { status: 200, body: { lecture_id: id, pages: k.pages } };
+  }
+  if (post && b.action === "deposer_ouvrir") {
+    const c = await cibleDuDepot(b, deps); if (c.refus) return c.refus;
+    const taille = Number(b.taille) || 0;
+    if (!taille) return err(400, "Fichier vide");
+    if (taille > M.MAX_MO * 1024 * 1024) return err(400, "Fichier trop lourd : la limite est de " + M.MAX_MO + " Mo");
+    if (!deps.lectureDisponible()) return INDISPONIBLE;
+    const id = deps.nouvelId("leccontrat_"), lec = nouvelleLecture(deps, c, b, id, "contrats-lectures/" + id + "/contrat.pdf", taille, null);
+    lec.depot = { mode: "parties", parties: 0, recues: [], taille_annoncee: taille };
     await deps.lectures.creer(lec);
-    return { status: 200, body: { lecture_id: id, pages } };
+    return { status: 200, body: { lecture_id: id, partie_octets: PARTIE_MAX_OCTETS } };
   }
 
   const lec = await deps.lectures.lire(String((post ? b.lecture_id : q.lecture_id) || ""));
   if (!lec || lec.type_doc !== "lecture_contrat") return err(404, "Lecture introuvable");
+
+  if (post && (b.action === "deposer_partie" || b.action === "deposer_fermer")) {
+    if (!lec.depot || lec.fichier.pages != null) return err(409, "Ce dépôt est déjà achevé");
+    if (b.action === "deposer_partie") {
+      const n = parseInt(b.n, 10), octets = Buffer.from(String(b.data_base64 || ""), "base64");
+      if (!(n >= 1 && n <= PARTIES_MAX)) return err(400, "Partie hors limites (1 à " + PARTIES_MAX + ")");
+      if (!octets.length || octets.length > PARTIE_MAX_OCTETS) return err(400, "Partie vide ou trop lourde");
+      await deps.blobs.ecrirePartie(lec.fichier.blob, n, octets);
+      if (lec.depot.recues.indexOf(n) < 0) lec.depot.recues.push(n);
+      await deps.lectures.ecrire(lec);
+      return { status: 200, body: { partie: n, recues: lec.depot.recues.length } };
+    }
+    const parties = parseInt(b.parties, 10);
+    for (let i = 1; i <= parties; i++) if (lec.depot.recues.indexOf(i) < 0) return err(409, "Dépôt incomplet : la partie " + i + " sur " + parties + " n'est pas arrivée. Rien n'est lu.");
+    if (!(parties >= 1)) return err(400, "Nombre de parties manquant");
+    await deps.blobs.assembler(lec.fichier.blob, parties, "application/pdf");
+    const octets = await deps.blobs.lire(lec.fichier.blob), k = await controlerPdf(octets, deps);
+    if (k.refus) { lec.depot.refuse = k.refus.body.error; await deps.lectures.ecrire(lec); return k.refus; }
+    lec.fichier.taille = octets.length; lec.fichier.pages = k.pages; lec.depot.parties = parties;
+    await deps.lectures.ecrire(lec);
+    return { status: 200, body: { lecture_id: lec.id, pages: k.pages } };
+  }
+  if (lec.fichier.pages == null) return err(409, "Dépôt inachevé : le fichier n'est pas arrivé en entier. Le déposer de nouveau.");
 
   if (!post) {
     if (q.quoi !== "page") return revue(lec, deps);
@@ -77,19 +148,31 @@ async function traiter(req, deps) {
   if (b.action === "page") {
     const n = parseInt(b.page, 10);
     if (!(n >= 1 && n <= lec.fichier.pages)) return err(400, "Page hors du document (1 à " + lec.fichier.pages + ")");
-    if (!lec.lectures[n] || (b.relire === true && lec.lectures[n].echec)) {
-      const octets = await deps.pdf.extrairePages(await deps.blobs.lire(lec.fichier.blob), [n]);
-      let page;
-      try {
-        const r = await deps.lire(octets, "application/pdf");
-        if (!r || r.configure === false) return { status: 200, body: { lecture_indisponible: true, page: n } };
-        const x = M.lireReponsePage(r.brut);
-        page = x.illisible ? { n, echec: x.illisible } : Object.assign({ n }, x);
-      } catch (e) { page = { n, echec: "page non lue : le service de lecture n'a pas répondu, ou la page est illisible" }; }
-      lec.lectures[n] = page;
-      await deps.lectures.ecrire(lec);
-    }
-    return { status: 200, body: { page: n, lues: Object.keys(lec.lectures).length, pages: lec.fichier.pages, echec: lec.lectures[n].echec || null } };
+    lec.en_cours = lec.en_cours || {}; lec.durees = lec.durees || {};
+    if (b.relire === true && lec.lectures[n] && lec.lectures[n].echec) { delete lec.lectures[n]; delete lec.en_cours[n]; lec.relectures = (lec.relectures || 0) + 1; }
+    if (lec.lectures[n]) return { status: 200, body: { page: n, lues: Object.keys(lec.lectures).length, pages: lec.fichier.pages, echec: lec.lectures[n].echec || null, tranche_suivante: null } };
+    const octets = await deps.pdf.extrairePages(await deps.blobs.lire(lec.fichier.blob), [n]);
+    const cours = lec.en_cours[n], tranche = cours ? cours.parties.length + 1 : 0, t0 = horloge(deps);
+    let suite = null;
+    try {
+      const r = await deps.lire(octets, "application/pdf", tranche);
+      if (!r || r.configure === false) return { status: 200, body: { lecture_indisponible: true, page: n } };
+      const x = r.coupe ? null : M.lireReponsePage(r.brut);
+      if (!tranche && r.coupe) { lec.en_cours[n] = { parties: [] }; suite = 1; }                     // page dense : elle sera relue par tranches de lignes
+      else if (r.coupe) { delete lec.en_cours[n]; lec.lectures[n] = { n, echec: "page trop dense : sa lecture ne tient pas dans un appel, même découpée" }; }
+      else if (x.illisible) { delete lec.en_cours[n]; lec.lectures[n] = { n, echec: x.illisible }; }
+      else if (!tranche) lec.lectures[n] = Object.assign({ n }, x);
+      else {
+        cours.parties.push(x);
+        if (x.lignes_restantes && x.lignes.length && cours.parties.length < TRANCHES_MAX) suite = cours.parties.length + 1;
+        else if (x.lignes_restantes && x.lignes.length) { delete lec.en_cours[n]; lec.lectures[n] = { n, echec: "page trop dense : plus de " + TRANCHES_MAX + " tranches de lignes" }; }
+        else { lec.lectures[n] = Object.assign({ n }, M.fusionnerTranches(cours.parties), { tranches: cours.parties.length }); delete lec.en_cours[n]; }
+      }
+    } catch (e) { delete lec.en_cours[n]; lec.lectures[n] = { n, echec: "page non lue : le service de lecture n'a pas répondu à temps, ou la page est illisible" }; }
+    const ms = Math.max(0, horloge(deps) - t0), d = lec.durees[n] = lec.durees[n] || { appels: 0, total_ms: 0, max_ms: 0 };
+    d.appels++; d.total_ms += ms; d.max_ms = Math.max(d.max_ms, ms);
+    await deps.lectures.ecrire(lec);
+    return { status: 200, body: { page: n, lues: Object.keys(lec.lectures).length, pages: lec.fichier.pages, echec: lec.lectures[n] ? lec.lectures[n].echec || null : null, tranche_suivante: suite } };
   }
 
   if (b.action === "corriger") {
@@ -120,6 +203,7 @@ async function traiter(req, deps) {
       contrat = M.fusionner(existant, champs);
     } else {
       // Création : mêmes règles que la saisie à la main (référence et objet requis, marché d'origine recopié) ; rien n'est posé par défaut.
+      // Le montant n'est PAS rempli avec le total lu (décision du message 019) : l'ERP lit bordereau.totaux.
       const v = MPOS.validerContrat({ marche_id: marche.id, ref: champs.ref, objet: champs.objet, type: "maintenance", periodicite: null, duree_mois: champs.duree_mois, reconduction_tacite: champs.reconduction_tacite,
         preavis_denonciation_jours: champs.preavis_denonciation_jours, delai_caution_definitive_jours: champs.delai_caution_definitive_jours, montant: null, tva_pct: champs.facturation.tva_pct });
       if (v.erreur) return err(409, "Rien n'est écrit : " + v.erreur);
@@ -136,4 +220,4 @@ async function traiter(req, deps) {
   return err(400, "Action inconnue");
 }
 
-module.exports = { traiter };
+module.exports = { traiter, PARTIE_MAX_OCTETS, TRANCHES_MAX };
