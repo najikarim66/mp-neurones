@@ -244,6 +244,17 @@ async function lireTout(m, id, pages) { for (var p = 1; p <= pages; p++) await p
   eq('lecture ancienne (sans marque) : relue en règles 1', (await get(m8, { quoi: 'lectures' })).body.lectures[0].regles, 1);
   check('consigne de lecture : les rubriques d\'identité ne se rendent que là où le contrat les définit', /SEULEMENT là où le contrat les définit/.test(require('../api/lib/ocr-contrat.js').consigne(0)));
 
+  console.log('\n=== Fermer sans rien poser les lectures ouvertes d\'une fiche (ordre du directeur, 22/12/2026) ===');
+  var m9 = monde(), d9a = await deposer(m9, 'j|1'), d9b = await deposer(m9, 'j|1'); await lireTout(m9, d9a.body.lecture_id, 1); await lireTout(m9, d9b.body.lecture_id, 1);
+  await post(m9, { action: 'confirmer', lecture_id: d9a.body.lecture_id });
+  eq('motif obligatoire ; fiche obligatoire', [(await post(m9, { action: 'abandonner', marcheId: 'm1', motif: 'x' })).status, (await post(m9, { action: 'abandonner', motif: 'saisie en double' })).status], [400, 400]);
+  var ab = await post(m9, { action: 'abandonner', marcheId: 'm1', motif: 'saisie en double — décision du directeur' });
+  eq('la lecture ouverte est fermée, la lecture confirmée n\'est pas touchée', [ab.status, ab.body.fermees, ab.body.confirmees, !!m9.lectures[d9b.body.lecture_id].abandonnee, !!m9.lectures[d9a.body.lecture_id].abandonnee, m9.lectures[d9b.body.lecture_id].abandonnee.par], [200, 1, 1, true, false, 'utilisateur.test']);
+  eq('rien n\'est supprimé : le PDF et la lecture restent', [!!m9.blobs[m9.lectures[d9b.body.lecture_id].fichier.blob], Object.keys(m9.lectures[d9b.body.lecture_id].lectures).length], [true, 1]);
+  eq('une lecture fermée ne se corrige plus et ne se confirme plus ; aucun contrat de plus', [(await post(m9, { action: 'confirmer', lecture_id: d9b.body.lecture_id })).status, (await post(m9, { action: 'corriger', lecture_id: d9b.body.lecture_id, saisie: {} })).status, m9.creations()], [409, 409, 1]);
+  eq('rejouer : plus rien à fermer ; la relecture en nombres le dit', [(await post(m9, { action: 'abandonner', marcheId: 'm1', motif: 'saisie en double' })).body.fermees, (await get(m9, { quoi: 'lectures' })).body.lectures.filter(function (x) { return x.fermee_sans_rien_poser; }).length], [0, 1]);
+  eq('autre fiche : aucune lecture touchée', (await post(m9, { action: 'abandonner', marcheId: 'autre', motif: 'saisie en double' })).body.fermees, 0);
+
   console.log('\n=== Rien de lu n\'est journalisé ===');
   var fs = require('fs'), path = require('path');
   ['api/contrats/lecture.js', 'api/lib/ocr-contrat.js'].forEach(function (f) { check(f + ' : aucune journalisation', !/console\.(log|error|warn)|context\.log/.test(fs.readFileSync(path.join(__dirname, '..', f), 'utf8'))); });

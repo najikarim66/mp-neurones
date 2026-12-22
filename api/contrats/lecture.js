@@ -22,6 +22,7 @@
  *   POST { action: "page", lecture_id, page, relire? }      → lecture d'UNE page, ou de sa tranche suivante (réponse : tranche_suivante)
  *   POST { action: "corriger", lecture_id, saisie }         → valeurs corrigées, lecture choisie quand le document se contredit
  *   POST { action: "confirmer", lecture_id }
+ *   POST { action: "abandonner", marcheId, motif }        → ferme SANS RIEN POSER les lectures non confirmées de cette fiche (tracé ; PDF et lecture gardés)
  *
  * traiter(req, deps) est pur de toute infrastructure — deps = { par, maintenant(), horloge() ms, nouvelId(prefixe), params(), lectures: { lire, creer,
  * ecrire, lister }, marches: { lire(id) }, contrats: { lire(id), creer(c), ecrire(c) }, blobs: { ecrire(nom, octets, mime), lire(nom),
@@ -86,7 +87,7 @@ async function traiter(req, deps) {
         pages: l.fichier.pages, pages_lues: pagesLues.filter((p) => !p.echec).length, pages_non_lues: pagesLues.filter((p) => p.echec).length, pages_en_cours: Object.keys(l.en_cours || {}).length,
         pages_par_tranches: pagesLues.filter((p) => p.tranches).length, tranches_max: pagesLues.reduce((n, p) => Math.max(n, p.tranches || 0), 0), relectures: l.relectures || 0,
         duree_max_ms: dur.length ? Math.max.apply(null, dur.map((d) => d.max_ms)) : null, duree_moyenne_ms: dur.length ? Math.round(dur.reduce((n, d) => n + d.total_ms / d.appels, 0) / dur.length) : null, appels: dur.reduce((n, d) => n + d.appels, 0),
-        corrigee: !!l.corrige, confirmee: !!l.confirmee, contrat_cree: l.confirmee ? !!l.confirmee.cree : null };
+        corrigee: !!l.corrige, fermee_sans_rien_poser: !!l.abandonnee, confirmee: !!l.confirmee, contrat_cree: l.confirmee ? !!l.confirmee.cree : null };
       // Sous quelle fiche de marché ce contrat est-il déposé ? (oui/non et dates techniques : aucune référence, aucun nom)
       const fm = fiches[l.marche_id] || null, cr = fm ? instant(fm.id) : null;
       o.fiche_de_depot = fm ? { type: fm.type || null, statut: fm.statut || null, creee_le: cr ? cr.slice(0, 16) + "Z" : null, creee_le_jour_du_depot: !!cr && cr.slice(0, 10) === String(l.cree_le).slice(0, 10), contrats_deja_rattaches: tousContrats.filter((c) => String(c.marche_id) === String(fm.id)).length, sur_contrat_existant: !!l.contrat_id } : { introuvable: true };
@@ -129,6 +130,16 @@ async function traiter(req, deps) {
     return { status: 200, body: { lecture_id: id, partie_octets: PARTIE_MAX_OCTETS } };
   }
 
+  if (post && b.action === "abandonner") {
+    const marcheId = String(b.marcheId || ""), motif = String(b.motif || "").replace(/\s+/g, " ").trim();
+    if (!marcheId) return err(400, "Fiche de marché non désignée");
+    if (motif.length < 5) return err(400, "Motif obligatoire (5 caractères au moins)");
+    const toutes = (await deps.lectures.lister()).filter((l) => l && l.type_doc === "lecture_contrat" && String(l.marche_id) === marcheId);
+    const ouvertes = toutes.filter((l) => !l.confirmee && !l.abandonnee), le = deps.maintenant();
+    for (const l of ouvertes) { l.abandonnee = { par: deps.par, le, motif: motif.slice(0, 500) }; await deps.lectures.ecrire(l); }
+    return { status: 200, body: { ok: true, fermees: ouvertes.length, deja_fermees: toutes.filter((l) => l.abandonnee).length - ouvertes.length, confirmees: toutes.filter((l) => l.confirmee).length } };
+  }
+
   const lec = await deps.lectures.lire(String((post ? b.lecture_id : q.lecture_id) || ""));
   if (!lec || lec.type_doc !== "lecture_contrat") return err(404, "Lecture introuvable");
 
@@ -162,6 +173,7 @@ async function traiter(req, deps) {
     return { status: 200, binaire: { octets: await deps.pdf.extrairePages(await deps.blobs.lire(lec.fichier.blob), [n]), mime: "application/pdf", nom: "contrat-page-" + n + ".pdf" } };
   }
   if (lec.confirmee) return err(409, "Cette lecture est déjà confirmée : la fiche du contrat se modifie dans la fiche du marché");
+  if (lec.abandonnee) return err(409, "Cette lecture a été fermée sans rien poser (" + lec.abandonnee.motif + "). Rien n'est écrit. Pour reprendre, déposer le contrat de nouveau.");
 
   if (b.action === "page") {
     const n = parseInt(b.page, 10);
