@@ -559,7 +559,9 @@
     }
     var corps = total ? '<div class="et-tbl"><table><thead><tr><th>Certification</th><th>Organisme</th><th>Numéro</th><th>Obtenue le</th><th>Validité</th><th>Fichier</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>'
       : '<div class="et-info" data-vide="1">Aucune certification enregistrée. Ajoutez-les une à une (salarié choisi dans la liste RH), ou importez un tableau (Excel ou CSV : colonnes Nom et Certification au moins, puis organisme, numéro, date d\'obtention, fin de validité).</div>';
-    return cssTag() + '<div class="et-wrap" data-ecran="certifications">' + alertes + '<section class="et-card"><h2>Certifications techniques des salariés <small>' + total + ' certification' + (total > 1 ? 's' : '') + ' pour ' + groupes.length + ' salarié' + (groupes.length > 1 ? 's' : '') + '</small></h2>' + boutonsImport('cert') + corps +
+    return cssTag() + '<div class="et-wrap" data-ecran="certifications">' + alertes + '<section class="et-card"><h2>Certifications techniques des salariés <small>' + total + ' certification' + (total > 1 ? 's' : '') + ' pour ' + groupes.length + ' salarié' + (groupes.length > 1 ? 's' : '') + '</small></h2>' +
+      '<p class="et-note" data-source-rh="1">La source de référence est désormais la fiche du salarié chez RH. Pour un dossier de réponse, les attestations se joignent depuis l\'écran « Certifications du personnel (lues chez RH) », ouvert dans le dossier de réponse de l\'étude : <button class="et-btn sm" data-crh="etudes">Ouvrir les études d\'AO</button></p>' +
+      boutonsImport('cert') + corps +
       '<p class="et-note">Le personnel vient de RH (lecture seule : nom et fonction). Dans le dossier de réponse d\'un AO, « Moyens humains » liste les certifications des personnes choisies ; les certificats scannés encore valides sont joints au dossier complet. Une certification expirée reste affichée et nommée, jamais jointe.</p></section>' +
       sectionAnnulees(certs, 'cert', function (f) { return (f.personne_nom || 'salarié non renseigné') + ' — ' + M.libelleCertification(f); }) + '</div>';
   }
@@ -1352,6 +1354,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
     var a = t.getAttribute('data-crh');
     if (a === 'ouvrir') { ouvrirCertifsRH(); return; }
     if (a === 'relire') { crhCharger(); return; }
+    if (a === 'etudes') { window.etudesOuvrir(); return; }
     if (a === 'main') { window.closeMod(); var n = document.querySelector('.ni[data-page="certifications"]'); if (n) n.click(); return; }
     if (a === 'quand-meme') { var z = document.querySelector('#mbox .crh-conf' + crhPaire(t)); if (z) { z.hidden = false; var ta = z.querySelector('textarea'); if (ta) ta.focus(); } return; }
     if (a === 'retirer') { crhEnvoyer({ action: 'retirer' }, 'Aucune attestation de certification jointe au dossier'); return; }
