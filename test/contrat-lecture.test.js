@@ -239,6 +239,7 @@ async function lireTout(m, id, pages) { for (var p = 1; p <= pages; p++) await p
   eq('sans option : les règles d\'origine (aucune lecture ancienne ne change de sens)', JSON.stringify(M.assembler(redites).rubriques), JSON.stringify(a1.rubriques));
   var m8 = monde(), d8 = await deposer(m8, 'c|6');
   eq('une lecture nouvelle porte les règles 2 ; une lecture sans marque est lue aux règles 1', [m8.lectures[d8.body.lecture_id].regles, M.REGLES, (await get(m8, { quoi: 'lectures' })).body.lectures[0].regles], [2, 2, 2]);
+  eq('relecture : ce que donneraient les règles 2, en nombres', typeof (await get(m8, { quoi: 'lectures' })).body.lectures[0].avec_regles_2.a_choisir, 'number');
   delete m8.lectures[d8.body.lecture_id].regles;
   eq('lecture ancienne (sans marque) : relue en règles 1', (await get(m8, { quoi: 'lectures' })).body.lectures[0].regles, 1);
   check('consigne de lecture : les rubriques d\'identité ne se rendent que là où le contrat les définit', /SEULEMENT là où le contrat les définit/.test(require('../api/lib/ocr-contrat.js').consigne(0)));
