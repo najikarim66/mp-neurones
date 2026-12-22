@@ -166,7 +166,7 @@ test('fiche de marché : dépôt du contrat, confirmation SUR la fiche, cartes d
   await expect(page.locator('#mrecur')).toBeChecked();
   await expect(c2.locator('[data-bordereau-ligne]')).toHaveCount(2);
   // Mêmes cartes, même largeur que la fiche du contrat rattaché : rien d'écrasé, rien qui déborde.
-  expect(await page.evaluate(() => { const z = document.getElementById('m_contrat_cartes'), lu = z.querySelector('[data-section="contrat-lu"] .osv-carte'), b = document.getElementById('mbox'); return [b.classList.contains('large'), lu.getBoundingClientRect().width > 200, Array.from(z.querySelectorAll('.osv-carte')).every((k) => k.getBoundingClientRect().right <= z.getBoundingClientRect().right + 1)]; })).toEqual([true, true, true]);
+  expect(await page.evaluate(() => { const z = document.getElementById('m_contrat_cartes'), lu = z.querySelector('[data-section="contrat-lu"] .osv-carte'), b = document.getElementById('mbox'); return [b.classList.contains('large'), lu.getBoundingClientRect().width >= 258, Array.from(z.querySelectorAll('.osv-carte')).every((k) => k.getBoundingClientRect().right <= z.getBoundingClientRect().right + 1)]; })).toEqual([true, true, true]);
   await expect(c2.locator('[data-bordereau-detenu]')).toContainText('détenu par MP : 2 lignes');
   await expect(c2.locator('[data-lu="preavis_valeur"]')).toContainText('3 mois');
   await expect(c2.locator('#mf_per')).toHaveValue('trimestrielle');
