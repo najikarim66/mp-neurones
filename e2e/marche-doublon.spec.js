@@ -63,6 +63,7 @@ test('marché sans doublon : enregistré sans avertissement ; fiche existante : 
   // Marché de TRAVAUX ordinaire : les cartes du contrat existent mais restent fermées ; la case les ouvre sans rien enregistrer.
   await expect(page.locator('#m_contrat_cartes')).toHaveAttribute('data-recurrent', '0');
   await expect(page.locator('#m_contrat_cartes')).toBeHidden();
+  await expect(page.locator('#mbox')).not.toHaveClass(/large/);
   await page.locator('#mrecur').check();
   await expect(page.locator('#m_contrat_cartes')).toBeVisible();
   await expect(page.locator('#m_contrat_cartes [data-action="deposer-contrat"]')).toHaveText('Déposer le contrat (PDF)');

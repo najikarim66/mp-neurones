@@ -165,9 +165,13 @@ test('fiche de marché : dépôt du contrat, confirmation SUR la fiche, cartes d
   await expect(page.locator('#mref')).toHaveValue('18/2026');
   await expect(page.locator('#mrecur')).toBeChecked();
   await expect(c2.locator('[data-bordereau-ligne]')).toHaveCount(2);
+  // Mêmes cartes, même largeur que la fiche du contrat rattaché : rien d'écrasé, rien qui déborde.
+  expect(await page.evaluate(() => { const z = document.getElementById('m_contrat_cartes'), lu = z.querySelector('[data-section="contrat-lu"] .osv-carte'), b = document.getElementById('mbox'); return [b.classList.contains('large'), lu.getBoundingClientRect().width > 200, Array.from(z.querySelectorAll('.osv-carte')).every((k) => k.getBoundingClientRect().right <= z.getBoundingClientRect().right + 1)]; })).toEqual([true, true, true]);
   await expect(c2.locator('[data-bordereau-detenu]')).toContainText('détenu par MP : 2 lignes');
   await expect(c2.locator('[data-lu="preavis_valeur"]')).toContainText('3 mois');
   await expect(c2.locator('#mf_per')).toHaveValue('trimestrielle');
+  await expect(c2.locator('[data-jalon="limite_denonciation"]')).toContainText('préavis 3 mois');
+  await expect(c2).not.toContainText('null');
   await expect(page.locator('[data-origine-citee]')).toContainText('Marché n° 18/2026');
   await expect(page.locator('#morig_id')).toHaveValue('');
   await expect(page.locator('#contrats-rattaches')).toHaveAttribute('data-contrats', '0');
@@ -191,4 +195,18 @@ test('fiche de marché : une lecture déjà faite se reprend sans redéposer le 
   await expect(page.locator('#m_contrat_cartes [data-contrat-piece]')).toHaveCount(1);
   expect([Object.keys(m.contrats).length, m.fiche.bordereau.lignes.length, Object.keys(m.lectures).length]).toEqual([0, 2, 1]);
   await expect(page.locator('[data-lectures-ouvertes]')).toHaveCount(0);
+});
+
+test('au téléphone : les cartes du contrat sur la fiche de marché ne débordent pas ; le bordereau défile dans sa carte', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 800 });
+  const m = monde(); await monter(page, m, { surMarche: true });
+  await page.locator('#m_contrat_cartes #ct_pdf').setInputFiles(PDF);
+  const vue = page.locator('[data-vue="lecture-contrat"]');
+  await expect(page.locator('[data-ctl-progres]')).toHaveCount(0);
+  await vue.locator('[data-ctl-contradiction="objet"] input[type=radio]').nth(1).check();
+  await vue.locator('[data-ctl="confirmer"]').click();
+  await expect(page.locator('#m_contrat_cartes [data-bordereau-ligne]')).toHaveCount(2);
+  const mesure = await page.evaluate(() => { const z = document.getElementById('m_contrat_cartes'); return Array.from(z.querySelectorAll('.osv-carte')).map((k) => Math.round(k.getBoundingClientRect().right)).concat([window.innerWidth]); });
+  const largeur = mesure.pop();
+  expect(mesure.every((d) => d <= largeur)).toBe(true);
 });
