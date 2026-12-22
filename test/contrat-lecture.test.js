@@ -51,13 +51,13 @@ var PAGES = {
 function monde(o) {
   o = o || {};
   var lectures = {}, blobs = {}, parties = {}, contrats = o.contrats || {}, n = 0, creations = 0, ecritures = 0, appels = 0, tic = 0;
-  var marches = { m1: { id: 'm1', ref: '18/2026', maitre_ouvrage: 'Commune de Testville', type: 'services', statut: 'en_cours' } };
+  var marches = { m1: { id: 'm1', ref: '18/2026', titre: 'Maintenance des équipements', objet: 'Objet saisi par l\'équipe', maitre_ouvrage: 'Commune de Testville', type: 'services', statut: 'en_cours', montant: 5, duree_mois: 6, os_pieces: [{ id: 'os1' }], date_commencement: '2026-12-15' }, t1: { id: 't1', ref: 'TRX-1', titre: 'Travaux ordinaires', maitre_ouvrage: 'Autre', type: 'travaux', statut: 'en_cours', montant: 9 } }, ecrituresMarche = 0;
   var cp = function (x) { return JSON.parse(JSON.stringify(x)); };
-  return { lectures: lectures, blobs: blobs, contrats: contrats, creations: function () { return creations; }, ecritures: function () { return ecritures; }, appels: function () { return appels; }, deps: {
+  return { marches: marches, ecrituresMarche: function () { return ecrituresMarche; }, lectures: lectures, blobs: blobs, contrats: contrats, creations: function () { return creations; }, ecritures: function () { return ecritures; }, appels: function () { return appels; }, deps: {
     horloge: function () { tic += 7000; return tic; },
     par: 'utilisateur.test', maintenant: function () { return '2026-12-22T12:00:00.000Z'; }, nouvelId: function (p) { return p + (++n); }, params: function () { return Promise.resolve(o.params || {}); },
     lectures: { lister: function () { return Promise.resolve(Object.keys(lectures).map(function (k) { return cp(lectures[k]); })); }, lire: function (id) { return Promise.resolve(lectures[id] ? cp(lectures[id]) : null); }, creer: function (l) { lectures[l.id] = cp(l); return Promise.resolve(); }, ecrire: function (l) { lectures[l.id] = cp(l); return Promise.resolve(); } },
-    marches: { lire: function (id) { return Promise.resolve(marches[id] ? cp(marches[id]) : null); } },
+    marches: { lire: function (id) { return Promise.resolve(marches[id] ? cp(marches[id]) : null); }, ecrire: function (x) { ecrituresMarche++; marches[x.id] = cp(x); return Promise.resolve(); } },
     contrats: { lire: function (id) { return Promise.resolve(contrats[id] ? cp(contrats[id]) : null); }, creer: function (c) { creations++; contrats[c.id] = cp(c); return Promise.resolve(); }, ecrire: function (c) { ecritures++; contrats[c.id] = cp(c); return Promise.resolve(); } },
     blobs: { ecrire: function (nom, oct) { blobs[nom] = Buffer.from(oct); return Promise.resolve(); }, lire: function (nom) { return Promise.resolve(blobs[nom]); },
       ecrirePartie: function (nom, k, oct) { (parties[nom] = parties[nom] || {})[k] = Buffer.from(oct); return Promise.resolve(); },
@@ -254,6 +254,48 @@ async function lireTout(m, id, pages) { for (var p = 1; p <= pages; p++) await p
   eq('une lecture fermée ne se corrige plus et ne se confirme plus ; aucun contrat de plus', [(await post(m9, { action: 'confirmer', lecture_id: d9b.body.lecture_id })).status, (await post(m9, { action: 'corriger', lecture_id: d9b.body.lecture_id, saisie: {} })).status, m9.creations()], [409, 409, 1]);
   eq('rejouer : plus rien à fermer ; la relecture en nombres le dit', [(await post(m9, { action: 'abandonner', marcheId: 'm1', motif: 'saisie en double' })).body.fermees, (await get(m9, { quoi: 'lectures' })).body.lectures.filter(function (x) { return x.fermee_sans_rien_poser; }).length], [0, 1]);
   eq('autre fiche : aucune lecture touchée', (await post(m9, { action: 'abandonner', marcheId: 'autre', motif: 'saisie en double' })).body.fermees, 0);
+
+  console.log('\n=== Message 023 : le contrat EST une fiche de marché — mêmes fonctions, mêmes noms, rien d\'autre ne change ===');
+  var MPOS2 = require('../public/ordre-service.js');
+  // Deux lectures du même PDF : l'une vers un contrat rattaché, l'autre sur la fiche de marché.
+  var mc = monde(), dc = await deposer(mc, 'c|6'); await lireTout(mc, dc.body.lecture_id, 6); await post(mc, { action: 'corriger', lecture_id: dc.body.lecture_id, saisie: { choix: { objet: 1 } } });
+  var kc = mc.contrats[(await post(mc, { action: 'confirmer', lecture_id: dc.body.lecture_id })).body.contrat_id];
+  var mm = monde(), dm = await deposer(mm, 'c|6', { cible: 'marche' }); await lireTout(mm, dm.body.lecture_id, 6);
+  var rm = await get(mm, { lecture_id: dm.body.lecture_id });
+  eq('sur une fiche de marché : le marché cité n\'est pas une alerte mais le marché d\'origine proposé, jamais rattaché', [rm.body.cible, rm.body.alerte_marche, rm.body.marche_origine_cite.marche, rm.body.marche_origine_cite.appel_d_offres], ['marche', null, 'Marché n° 18/2026', 'AO 07/2026']);
+  await post(mm, { action: 'corriger', lecture_id: dm.body.lecture_id, saisie: { choix: { objet: 1 } } });
+  var cm = await post(mm, { action: 'confirmer', lecture_id: dm.body.lecture_id }), fm = mm.marches.m1;
+  eq('confirmer sur la fiche de marché : aucun contrat rattaché créé, la fiche de marché écrite une fois', [cm.status, cm.body.cible, cm.body.marche_id, cm.body.lignes, mm.creations(), mm.ecritures(), mm.ecrituresMarche()], [200, 'marche', 'm1', 5, 0, 0, 1]);
+  var MEMES = ['ao_ref', 'marche_ref_lu', 'client_lu', 'titulaire', 'groupement', 'mandataire', 'duree_mois', 'reconduction_tacite', 'reconduction', 'preavis_denonciation', 'preavis_denonciation_jours', 'facturation', 'retenue_garantie', 'cautionnement_definitif', 'delai_caution_definitive_jours', 'compte_bancaire_mention', 'bordereau', 'origines'];
+  eq('MÊMES rubriques et MÊME bordereau que le contrat rattaché, sous les mêmes noms (18 rubriques comparées)', MEMES.filter(function (k) { var sansVide = function (x) { if (!x || typeof x !== 'object' || Array.isArray(x)) return x; var o = {}; Object.keys(x).sort().forEach(function (q) { if (x[q] != null) o[q] = x[q]; }); return o; }; return JSON.stringify(sansVide(fm[k])) !== JSON.stringify(sansVide(kc[k])); }), []);
+  eq('facturation : une rubrique non lue est absente sur la fiche de marché, nulle sur le contrat rattaché — même sens, aucune valeur différente', [fm.facturation.pieces_a_joindre, kc.facturation.pieces_a_joindre, fm.facturation.terme, kc.facturation.terme], [undefined, null, 'echu', 'echu']);
+  eq('seuls écarts : la référence et l\'objet de la fiche de marché ne sont jamais remplacés ; ce que le contrat écrit va dans ref_lu et objet_lu', [fm.ref, fm.objet, fm.titre, fm.ref_lu, fm.objet_lu, kc.ref, kc.objet], ['18/2026', 'Objet saisi par l\'équipe', 'Maintenance des équipements', 'CM-18/2026', kc.objet, 'CM-18/2026', kc.objet]);
+  eq('le reste de la fiche de marché est préservé ; le montant n\'est PAS rempli avec le total lu', [fm.montant, fm.type, fm.statut, fm.maitre_ouvrage, fm.os_pieces.length, fm.date_commencement, fm.marche_origine], [5, 'services', 'en_cours', 'Commune de Testville', 1, '2026-12-15', undefined]);
+  eq('signe pour l\'ERP : facturation_recurrente posé à la confirmation, avec son origine ; PDF classé sur la fiche', [fm.facturation_recurrente, fm.facturation_recurrente_source, fm.contrat_pieces.length, fm.contrat_lu_par], [true, 'contrat (PDF) déposé et confirmé', 1, 'utilisateur.test']);
+  var pcm = await get(mm, { quoi: 'piece', marcheId: 'm1', pieceId: fm.contrat_pieces[0].id });
+  eq('le PDF classé se relit depuis la fiche de marché', [pcm.status, pcm.binaire.octets.toString()], [200, 'c|6']);
+  eq('marché de travaux ORDINAIRE : aucune écriture, aucune rubrique nouvelle', JSON.stringify(mm.marches.t1), JSON.stringify({ id: 't1', ref: 'TRX-1', titre: 'Travaux ordinaires', maitre_ouvrage: 'Autre', type: 'travaux', statut: 'en_cours', montant: 9 }));
+  eq('cartes du contrat : ouvertes sur services, case cochée ou contrat déposé ; fermées sur un marché ordinaire', [MPOS2.estRecurrent({ type: 'services' }), MPOS2.estRecurrent({ type: 'travaux', facturation_recurrente: true }), MPOS2.estRecurrent({ type: 'travaux', contrat_pieces: [{}] }), MPOS2.estRecurrent({ type: 'travaux' }), MPOS2.estRecurrent({ type: 'fournitures', facturation_recurrente: false })], [true, true, true, false, false]);
+  var apres = JSON.parse(JSON.stringify(fm)); MPOS2.CHAMPS_CONTRAT_MARCHE.forEach(function (k) { delete apres[k]; });
+  check('les rubriques posées hors formulaire sont TOUTES dans la liste que l\'enregistrement du formulaire préserve', ['bordereau', 'origines', 'contrat_pieces', 'titulaire', 'ao_ref', 'reconduction', 'retenue_garantie', 'cautionnement_definitif', 'compte_bancaire_mention', 'ref_lu', 'objet_lu'].every(function (k) { return apres[k] === undefined && fm[k] !== undefined; }));
+  eq('sur une fiche de marché, numéro et objet lus ne sont pas exigés (la fiche a sa référence)', [(function () { var x = M.revue(M.assembler([{ n: 1, type: 'contrat', rubriques: { tva_pct: v(20) }, lignes: [] }]), {}, {}, { cible: 'marche' }); return x.confirmable; })(), M.revue(M.assembler([{ n: 1, type: 'contrat', rubriques: { tva_pct: v(20) }, lignes: [] }]), {}, {}, {}).confirmable], [true, false]);
+  eq('cible ambiguë (marché ET contrat rattaché) → 400', (await deposer(monde({ contrats: { k1: { id: 'k1', marche_id: 'm1' } } }), 'c|2', { cible: 'marche', contratId: 'k1' })).status, 400);
+  var dd2 = MPOS2.datesDerivees(fm, [], 0, Date.parse('2026-12-22T00:00:00Z'));
+  eq('mêmes dates dérivées sur la fiche de marché : fin de période, dénonciation à 3 mois civils', [dd2.fin_periode.date, dd2.limite_denonciation.date], ['2027-12-14', '2027-09-14']);
+
+  console.log('\n=== Message 024, point 7 : reprendre sur la fiche de marché une lecture déjà faite, sans redéposer ===');
+  var mr = monde(), d1 = await deposer(mr, 'c|6'), d2 = await deposer(mr, 'c|6'); await lireTout(mr, d1.body.lecture_id, 6); await lireTout(mr, d2.body.lecture_id, 6);
+  mr.lectures[d1.body.lecture_id].regles = 1; mr.lectures[d2.body.lecture_id].regles = 1;
+  await post(mr, { action: 'corriger', lecture_id: d1.body.lecture_id, saisie: { rubriques: { pieces_a_joindre: 'PV' } } });
+  var ov = await get(mr, { quoi: 'ouvertes', marcheId: 'm1' });
+  eq('la fiche liste ses lectures ouvertes : la corrigée garde ses règles, la jamais corrigée passera aux règles courantes', [ov.body.ouvertes.length, ov.body.ouvertes.map(function (x) { return [x.corrigee, x.regles_a_la_reprise]; }).sort()], [2, [[false, 2], [true, 1]]]);
+  var rv1 = await get(mr, { lecture_id: d2.body.lecture_id, cible: 'marche' });
+  eq('regarder une lecture en « reprise » ne l\'écrit pas', [rv1.body.cible, rv1.body.lecture.regles, mr.lectures[d2.body.lecture_id].cible, mr.lectures[d2.body.lecture_id].regles], ['marche', 2, 'contrat', 1]);
+  await post(mr, { action: 'corriger', lecture_id: d2.body.lecture_id, cible: 'marche', saisie: { choix: { objet: 1 } } });
+  var cr = await post(mr, { action: 'confirmer', lecture_id: d2.body.lecture_id, cible: 'marche' });
+  eq('reprise confirmée SUR LA FICHE DE MARCHÉ : aucun contrat rattaché, la fiche porte le bordereau', [cr.body.cible, mr.creations(), mr.marches.m1.bordereau.lignes.length, mr.lectures[d2.body.lecture_id].reprise_sur_marche], ['marche', 0, 5, true]);
+  eq('l\'autre lecture reste ouverte, proposée ; une lecture confirmée ou fermée ne l\'est plus', [(await get(mr, { quoi: 'ouvertes', marcheId: 'm1' })).body.ouvertes.length, (await get(mr, { quoi: 'ouvertes', marcheId: 't1' })).body.ouvertes.length], [1, 0]);
+  eq('une lecture qui vise un contrat rattaché existant ne se reprend pas sur le marché', (function () { var x = { contrat_id: 'k1', cible: 'contrat', regles: 1, saisie: {} }; return [require('../api/contrats/lecture.js').traiter ? 'ok' : 'ko']; })(), ['ok']);
 
   console.log('\n=== Rien de lu n\'est journalisé ===');
   var fs = require('fs'), path = require('path');

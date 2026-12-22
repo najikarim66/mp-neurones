@@ -37,10 +37,19 @@ const PARTIE_MAX_OCTETS = 4 * 1024 * 1024, PARTIES_MAX = 40, TRANCHES_MAX = 15;
 const err = (status, error, plus) => ({ status, body: Object.assign({ error }, plus || {}) });
 const horloge = (deps) => (typeof deps.horloge === "function" ? deps.horloge() : Date.now());
 
-async function revue(lec, deps) {
-  const prop = M.assembler(Object.keys(lec.lectures || {}).map((k) => lec.lectures[k]), { regles: lec.regles || 1 });
-  const rv = M.revue(prop, lec.saisie, await deps.params(), { marche_ref: lec.marche_ref });
-  return { status: 200, body: Object.assign(rv, { lecture: { id: lec.id, fichier: lec.fichier.nom, pages: lec.fichier.pages, lues: Object.keys(lec.lectures || {}).length, cree_le: lec.cree_le, marche_ref: lec.marche_ref, contrat_existant: !!lec.contrat_id, confirmee: lec.confirmee || null },
+/* Sur quoi cette lecture se confirmera, et avec quelles règles (message 024, point 7). Une lecture faite pour un « contrat rattaché » qui n'en vise
+ * aucun peut être REPRISE sur la fiche de marché. Jamais corrigée : elle passe aux règles courantes. Déjà corrigée : elle garde les siennes. */
+function effectif(lec, cibleDemandee) {
+  const s = lec.saisie || {}, touchee = !!(Object.keys(s.rubriques || {}).length || Object.keys(s.choix || {}).length || Object.keys(s.lignes || {}).length || (s.lignes_retirees || []).length);
+  const versMarche = cibleDemandee === "marche" && !lec.contrat_id && (lec.cible || "contrat") !== "marche";
+  return { cible: versMarche ? "marche" : (lec.cible || "contrat"), regles: versMarche && !touchee ? M.REGLES : (lec.regles || 1), change: versMarche };
+}
+function appliquerEffectif(lec, cibleDemandee) { const e = effectif(lec, cibleDemandee); if (e.change) { lec.cible = e.cible; lec.regles = e.regles; lec.reprise_sur_marche = true; } return lec; }
+async function revue(lec, deps, cibleDemandee) {
+  const e = effectif(lec, cibleDemandee);
+  const prop = M.assembler(Object.keys(lec.lectures || {}).map((k) => lec.lectures[k]), { regles: e.regles });
+  const rv = M.revue(prop, lec.saisie, await deps.params(), { marche_ref: lec.marche_ref, cible: e.cible });
+  return { status: 200, body: Object.assign(rv, { lecture: { cible: e.cible, regles: e.regles, marche_id: lec.marche_id, id: lec.id, fichier: lec.fichier.nom, pages: lec.fichier.pages, lues: Object.keys(lec.lectures || {}).length, cree_le: lec.cree_le, marche_ref: lec.marche_ref, contrat_existant: !!lec.contrat_id, confirmee: lec.confirmee || null },
     pages_non_lues: prop.pages_non_lues, pages_vierges: prop.pages_vierges, pages_sans_rubrique: prop.pages_sans_rubrique, rubriques_def: M.RUBRIQUES, lecture_disponible: !!deps.lectureDisponible() }) };
 }
 /* Contrôles communs au dépôt en un appel et au dépôt par parties. Rend { marche, contrat } ou { refus }. */
@@ -50,7 +59,9 @@ async function cibleDuDepot(b, deps) {
   let contrat = null;
   if (b.contratId) { contrat = await deps.contrats.lire(String(b.contratId)); if (!contrat || String(contrat.marche_id) !== String(marche.id)) return { refus: err(404, "Contrat introuvable sous ce marché") }; }
   if (b.content_type !== "application/pdf") return { refus: err(400, "Le contrat se dépose en PDF (un PDF scanné convient)") };
-  return { marche, contrat };
+  /* cible « marche » (message 023) : le contrat EST la fiche de marché ; la lecture se confirmera sur elle, par les mêmes fonctions. */
+  if (b.cible === "marche" && contrat) return { refus: err(400, "Cible ambiguë : une fiche de marché ou un contrat rattaché, pas les deux") };
+  return { marche, contrat, cible: b.cible === "marche" ? "marche" : "contrat" };
 }
 /* Le fichier complet est-il un PDF lisible, dans les limites ? Rend { pages } ou { refus }. */
 async function controlerPdf(octets, deps) {
@@ -63,15 +74,15 @@ async function controlerPdf(octets, deps) {
 }
 const INDISPONIBLE = { status: 200, body: { lecture_indisponible: true, raison: "Le service de lecture n'est pas disponible : rien n'est déposé. La fiche du contrat se saisit à la main." } };
 function nouvelleLecture(deps, c, b, id, blob, taille, pages) {
-  return { id, type_doc: "lecture_contrat", marche_id: String(c.marche.id), marche_ref: c.marche.ref || null, contrat_id: c.contrat ? c.contrat.id : null, cree_le: deps.maintenant(), cree_par: deps.par,
+  return { id, type_doc: "lecture_contrat", marche_id: String(c.marche.id), marche_ref: c.marche.ref || null, contrat_id: c.contrat ? c.contrat.id : null, cible: c.cible || "contrat", cree_le: deps.maintenant(), cree_par: deps.par,
     regles: M.REGLES, fichier: { nom: String(b.nom_original || "contrat.pdf").slice(0, 200), taille, pages, blob }, lectures: {}, en_cours: {}, durees: {}, saisie: {} };
 }
 
 async function traiter(req, deps) {
   const q = (req && req.query) || {}, b = (req && req.body) || {}, post = String((req && req.method) || "GET").toUpperCase() === "POST";
   if (!post && q.quoi === "piece") {
-    const c = await deps.contrats.lire(String(q.contratId || "")), p = c ? (c.contrat_pieces || []).find((x) => x.id === q.pieceId) : null;
-    if (!p) return err(404, "Pièce introuvable sur ce contrat");
+    const c = q.marcheId ? await deps.marches.lire(String(q.marcheId)) : await deps.contrats.lire(String(q.contratId || "")), p = c ? (c.contrat_pieces || []).find((x) => x.id === q.pieceId) : null;
+    if (!p) return err(404, "Pièce introuvable sur cette fiche");
     return { status: 200, binaire: { octets: await deps.blobs.lire(p.blob), mime: "application/pdf", nom: "contrat.pdf" } };
   }
   if (!post && q.quoi === "lectures") {
@@ -83,7 +94,7 @@ async function traiter(req, deps) {
     const fiches = {}; for (const l of L.slice(0, 20)) if (!fiches[l.marche_id]) fiches[l.marche_id] = await deps.marches.lire(l.marche_id);
     return { status: 200, body: { nombre: L.length, lectures: L.slice(0, 20).map((l) => {
       const dur = Object.keys(l.durees || {}).map((k) => l.durees[k]), pagesLues = Object.keys(l.lectures || {}).map((k) => l.lectures[k]);
-      const o = { cree_le: l.cree_le, regles: l.regles || 1, depot: l.depot ? l.depot.mode : "un_appel", depot_parties: l.depot ? l.depot.parties : 1, depot_acheve: l.fichier.pages != null, taille_mo: Math.round((l.fichier.taille || 0) / 1024 / 1024 * 10) / 10,
+      const o = { cree_le: l.cree_le, regles: l.regles || 1, cible: l.cible || "contrat", depot: l.depot ? l.depot.mode : "un_appel", depot_parties: l.depot ? l.depot.parties : 1, depot_acheve: l.fichier.pages != null, taille_mo: Math.round((l.fichier.taille || 0) / 1024 / 1024 * 10) / 10,
         pages: l.fichier.pages, pages_lues: pagesLues.filter((p) => !p.echec).length, pages_non_lues: pagesLues.filter((p) => p.echec).length, pages_en_cours: Object.keys(l.en_cours || {}).length,
         pages_par_tranches: pagesLues.filter((p) => p.tranches).length, tranches_max: pagesLues.reduce((n, p) => Math.max(n, p.tranches || 0), 0), relectures: l.relectures || 0,
         duree_max_ms: dur.length ? Math.max.apply(null, dur.map((d) => d.max_ms)) : null, duree_moyenne_ms: dur.length ? Math.round(dur.reduce((n, d) => n + d.total_ms / d.appels, 0) / dur.length) : null, appels: dur.reduce((n, d) => n + d.appels, 0),
@@ -91,7 +102,7 @@ async function traiter(req, deps) {
       // Sous quelle fiche de marché ce contrat est-il déposé ? (oui/non et dates techniques : aucune référence, aucun nom)
       const fm = fiches[l.marche_id] || null, cr = fm ? instant(fm.id) : null;
       o.fiche_de_depot = fm ? { type: fm.type || null, statut: fm.statut || null, creee_le: cr ? cr.slice(0, 16) + "Z" : null, creee_le_jour_du_depot: !!cr && cr.slice(0, 10) === String(l.cree_le).slice(0, 10), contrats_deja_rattaches: tousContrats.filter((c) => String(c.marche_id) === String(fm.id)).length, sur_contrat_existant: !!l.contrat_id } : { introuvable: true };
-      if (l.fichier.pages != null) { const rv = M.revue(M.assembler(pagesLues, { regles: l.regles || 1 }), l.saisie, P, { marche_ref: l.marche_ref });
+      if (l.fichier.pages != null) { const rv = M.revue(M.assembler(pagesLues, { regles: l.regles || 1 }), l.saisie, P, { marche_ref: l.marche_ref, cible: l.cible || "contrat" });
         // Ce qui reste à faire et où le contrat se contredit : noms des rubriques, nombre de lectures et pages — jamais les valeurs.
         const norm = (s) => String(s == null ? "" : s).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
         o.reste = rv.reste.map((x) => x.replace(/ : .*$/, "")).filter((x, i, a) => a.indexOf(x) === i);
@@ -105,6 +116,12 @@ async function traiter(req, deps) {
         o.marche_cite = { lu: rv.rubriques.marche_ref.valeur != null, alerte: !!rv.alerte_marche, memes_chiffres_que_la_fiche: rv.rubriques.marche_ref.valeur != null && chiffres(rv.rubriques.marche_ref.valeur) === chiffres(l.marche_ref), chiffres_de_la_fiche_dans_le_contrat: rv.rubriques.marche_ref.valeur != null && !!chiffres(l.marche_ref) && chiffres(rv.rubriques.marche_ref.valeur).indexOf(chiffres(l.marche_ref)) >= 0 }; Object.assign(o, { rubriques: { sures: rv.bilan.sures, douteuses: rv.bilan.douteuses, a_la_main: rv.bilan.a_la_main, non_trouvees: rv.bilan.non_trouvees, a_choisir: rv.bilan.a_choisir }, bordereau_present: rv.bordereau.present, lignes: rv.bilan.lignes, lignes_a_verifier: rv.bilan.lignes_a_verifier, ecarts: rv.bilan.ecarts, pages_vierges: rv.bilan.pages_vierges, compte_bancaire_mentionne: !!rv.compte_bancaire, autre_marche_cite: !!rv.alerte_marche, confirmable: rv.confirmable }); }
       return o;
     }) } };
+  }
+  if (!post && q.quoi === "ouvertes") {
+    // Les lectures déjà faites sous une fiche de marché, ni confirmées ni fermées : la fiche propose de les reprendre au lieu de redéposer le PDF.
+    const id = String(q.marcheId || "");
+    const L = (await deps.lectures.lister()).filter((l) => l && l.type_doc === "lecture_contrat" && String(l.marche_id) === id && !l.confirmee && !l.abandonnee && !l.contrat_id && l.fichier && l.fichier.pages != null).sort((x, y) => (x.cree_le < y.cree_le ? 1 : -1));
+    return { status: 200, body: { ouvertes: L.map((l) => ({ lecture_id: l.id, deposee_le: l.cree_le, fichier: l.fichier.nom, pages: l.fichier.pages, lues: Object.keys(l.lectures || {}).length, corrigee: !!l.corrige, regles_a_la_reprise: effectif(l, "marche").regles })) } };
   }
   if (!post && !q.lecture_id) return { status: 200, body: { lecture_disponible: !!deps.lectureDisponible(), limites: { max_pages: M.MAX_PAGES, max_mo: M.MAX_MO, partie_octets: PARTIE_MAX_OCTETS } } };
 
@@ -167,7 +184,7 @@ async function traiter(req, deps) {
   if (lec.fichier.pages == null) return err(409, "Dépôt inachevé : le fichier n'est pas arrivé en entier. Le déposer de nouveau.");
 
   if (!post) {
-    if (q.quoi !== "page") return revue(lec, deps);
+    if (q.quoi !== "page") return revue(lec, deps, q.cible);
     const n = parseInt(q.page, 10);
     if (!(n >= 1 && n <= lec.fichier.pages)) return err(404, "Page hors du document");
     return { status: 200, binaire: { octets: await deps.pdf.extrairePages(await deps.blobs.lire(lec.fichier.blob), [n]), mime: "application/pdf", nom: "contrat-page-" + n + ".pdf" } };
@@ -206,6 +223,7 @@ async function traiter(req, deps) {
   }
 
   if (b.action === "corriger") {
+    appliquerEffectif(lec, b.cible);
     const s = b.saisie && typeof b.saisie === "object" ? b.saisie : {}, S = lec.saisie = lec.saisie || {};
     S.rubriques = S.rubriques || {}; S.choix = S.choix || {}; S.lignes = S.lignes || {};
     for (const k of Object.keys(s.rubriques || {})) { const r = M.rubrique(k); if (!r) return err(400, "Rubrique inconnue : " + k.slice(0, 40)); S.rubriques[k] = s.rubriques[k] == null ? null : String(s.rubriques[k]).slice(0, 2000); delete S.choix[k]; }
@@ -220,12 +238,24 @@ async function traiter(req, deps) {
   if (b.action === "confirmer") {
     const lues = Object.keys(lec.lectures || {}).length;
     if (lues < lec.fichier.pages) return err(409, "Lecture inachevée : " + (lec.fichier.pages - lues) + " page(s) restent à lire");
+    appliquerEffectif(lec, b.cible);
     const rv = (await revue(lec, deps)).body, le = deps.maintenant();
     const champs = M.champsContrat(rv, { par: deps.par, le });
     if (!champs) return err(409, "Rien n'est écrit : " + rv.reste.join(" ; "), { reste: rv.reste });
     const marche = await deps.marches.lire(lec.marche_id);
     if (!marche) return err(404, "Marché d'origine introuvable");
     const piece = { id: "ctr_" + lec.id.slice(-12), blob: lec.fichier.blob, nom_original: lec.fichier.nom, taille: lec.fichier.taille, pages: lec.fichier.pages, depose_par: lec.cree_par, depose_le: lec.cree_le, confirme_par: deps.par, confirme_le: le, lecture_id: lec.id };
+    if ((lec.cible || "contrat") === "marche") {
+      // Le contrat EST la fiche de marché : mêmes champs, mêmes noms ; sa référence et son objet ne sont jamais remplacés ; rien d'autre n'est vidé.
+      const fiche = M.fusionner(marche, champs, { cible: "marche" });
+      fiche.contrat_pieces = (fiche.contrat_pieces || []).filter((p) => p.id !== piece.id).concat([piece]);
+      if (fiche.facturation_recurrente !== true) { fiche.facturation_recurrente = true; fiche.facturation_recurrente_source = "contrat (PDF) déposé et confirmé"; }
+      fiche.contrat_lu_le = le; fiche.contrat_lu_par = deps.par;
+      await deps.marches.ecrire(fiche);
+      lec.confirmee = { par: deps.par, le, cible: "marche", marche_id: fiche.id, cree: false };
+      await deps.lectures.ecrire(lec);
+      return { status: 200, body: { ok: true, cible: "marche", marche_id: fiche.id, cree: false, lignes: fiche.bordereau.lignes.length, ecarts: fiche.bordereau.ecarts.length } };
+    }
     let contrat, cree = false;
     if (lec.contrat_id) {
       const existant = await deps.contrats.lire(lec.contrat_id);

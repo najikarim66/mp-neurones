@@ -126,6 +126,14 @@ var rSansContrats = S.synthese(Object.assign({}, src, { contrats: { erreur: 'cod
 check('contrats illisibles : les deux blocs disent { illisible: raison }, forme valide', /contrats illisibles : code 503/.test(rSansContrats.echeances.cautionnementsDefinitifs.illisible) && /contrats illisibles/.test(rSansContrats.echeances.denonciations.illisible) && S.formeValide(rSansContrats), JSON.stringify(rSansContrats.echeances.denonciations));
 var rSansCautions = S.synthese(Object.assign({}, src, { cautions: { erreur: 'code 404 : x' } }), NOW);
 check('cautions illisibles : cautionnements illisible (déposé ou non inconnu), dénonciations calculées', /cautions illisibles/.test(rSansCautions.echeances.cautionnementsDefinitifs.illisible) && rSansCautions.echeances.denonciations.sous7j === 1 && S.formeValide(rSansCautions));
+/* Message 023 (22/12/2026) : le contrat peut être une fiche de MARCHÉ. Elle est comptée une seule fois, avec son préavis en mois. */
+var mContrat = { id: 'mc1', statut: 'en_cours', facturation_recurrente: true, date_commencement: '2026-01-10', duree_mois: 12, preavis_denonciation: { valeur: 1, unite: 'mois' }, preavis_denonciation_jours: null };
+var rUn = S.synthese(Object.assign({}, src, { marches: [mContrat], contrats: [], cautions: [] }), NOW);
+eq('marché qui porte son contrat : compté UNE fois ; préavis d\'un mois = fin de période moins un mois civil', [rUn.echeances.denonciations, rUn.echeances.cautionnementsDefinitifs.sansDateConfirmee], [{ sous7j: 0, prochaineLe: null, sansDateConfirmee: 0 }, 1]);
+var rUn2 = S.synthese(Object.assign({}, src, { marches: [Object.assign({}, mContrat, { date_commencement: '2026-01-27' })], contrats: [], cautions: [] }), NOW);
+eq('la même fiche, limite de dénonciation dans 4 jours : comptée sous 7 jours, une fois', rUn2.echeances.denonciations, { sous7j: 1, prochaineLe: '2026-12-26', sansDateConfirmee: 0 });
+var rRec = S.synthese(Object.assign({}, src, { marches: [{ id: 'mc2', statut: 'en_cours', facturation_recurrente: true }, { id: 'mo', statut: 'en_cours' }], contrats: [], cautions: [] }), NOW);
+eq('fiche cochée « récurrente » sans durée : concernée, comptée à part (jamais dans zéro) ; marché ordinaire : pas concerné', rRec.echeances.denonciations, { sous7j: 0, prochaineLe: null, sansDateConfirmee: 1 });
 var rVide = S.synthese(Object.assign({}, src, { marches: [], contrats: [], cautions: [] }), NOW);
 eq('rien à compter : zéros et null, pas illisible', [rVide.echeances.cautionnementsDefinitifs, rVide.echeances.denonciations], [{ aDeposerSous7j: 0, enRetard: 0, prochaineLe: null, sansDateConfirmee: 0 }, { sous7j: 0, prochaineLe: null, sansDateConfirmee: 0 }]);
 check('forme refusée si un bloc porte une clé en trop', !S.formeValide(JSON.parse(JSON.stringify(r).replace('"sous7j"', '"autre":1,"sous7j"'))));

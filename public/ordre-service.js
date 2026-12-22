@@ -240,6 +240,12 @@
     if ((v.date_commencement || null) !== (c.date_commencement || null)) { c.date_commencement = v.date_commencement; c.date_commencement_source = v.date_commencement ? 'saisie' : null; }
     return c;
   }
+  /* Contrat à facturation récurrente porté par une fiche de MARCHÉ (décision du directeur, boîte MP message 023, 22/12/2026).
+   * estRecurrent : marché de services, case « Contrat à facturation récurrente » cochée, ou contrat (PDF) déposé et confirmé sur la fiche.
+   * CHAMPS_CONTRAT_MARCHE : ce que la lecture du contrat pose sur la fiche hors du formulaire — un enregistrement du formulaire ne les efface jamais. */
+  function estRecurrent(m) { return !!(m && (m.type === 'services' || m.facturation_recurrente === true || (m.contrat_pieces || []).length)); }
+  var CHAMPS_CONTRAT_MARCHE = ['ref_lu', 'objet_lu', 'marche_ref_lu', 'client_lu', 'ao_ref', 'titulaire', 'groupement', 'mandataire', 'reconduction', 'retenue_garantie', 'cautionnement_definitif',
+    'compte_bancaire_mention', 'bordereau', 'origines', 'contrat_pieces', 'contrat_lu_le', 'contrat_lu_par', 'facturation_recurrente_source'];
   /* Doublon de marché (boîte MP messages 021-022, 22/12/2026 : un contrat saisi deux fois comme un marché) : les AUTRES marchés qui portent la même
    * référence pour le même client, sans casse, accents ni ponctuation. Sert à avertir à l'enregistrement ; la personne peut continuer. */
   function marchesDeMemeReference(marches, s) {
@@ -252,7 +258,7 @@
 
   return {
     PERIODICITES: PERIODICITES, LIBELLES_PERIODICITE: LIBELLES_PERIODICITE, TYPES_CONTRAT: TYPES_CONTRAT, LIBELLES_CONTRAT: LIBELLES_CONTRAT,
-    validerContrat: validerContrat, nouveauContrat: nouveauContrat, majContrat: majContrat, contratsDe: contratsDe, marchesDeMemeReference: marchesDeMemeReference,
+    validerContrat: validerContrat, nouveauContrat: nouveauContrat, majContrat: majContrat, contratsDe: contratsDe, marchesDeMemeReference: marchesDeMemeReference, estRecurrent: estRecurrent, CHAMPS_CONTRAT_MARCHE: CHAMPS_CONTRAT_MARCHE,
     TYPES_OS: TYPES_OS, LIBELLES_OS: LIBELLES_OS, TYPES_DOC: TYPES_DOC, LIBELLES_DOC: LIBELLES_DOC, CHAMPS_OS_MARCHE: CHAMPS_OS_MARCHE,
     dateISO: dateISO, normaliserRef: normaliserRef, refsCorrespondent: refsCorrespondent, assemblerDocuments: assemblerDocuments,
     proposer: proposer, dateFin: dateFin, confirmer: confirmer, datesDerivees: datesDerivees, echeancesCautionDefinitive: echeancesCautionDefinitive,

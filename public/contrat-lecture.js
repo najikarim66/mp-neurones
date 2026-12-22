@@ -201,7 +201,8 @@
       else o = { valeur: null, cadre: 'non_trouvee', page: null, article: null };
       R[r.cle] = o;
     }
-    if (!R.numero.valeur) reste.push('renseigner le numéro du contrat'); if (!R.objet.valeur && R.objet.cadre !== 'a_choisir') reste.push('renseigner l\'objet');
+    var surMarche = !!(contexte && contexte.cible === 'marche');
+    if (!surMarche) { if (!R.numero.valeur) reste.push('renseigner le numéro du contrat'); if (!R.objet.valeur && R.objet.cadre !== 'a_choisir') reste.push('renseigner l\'objet'); }
     if (R.preavis_valeur.valeur != null && !R.preavis_unite.valeur) reste.push('préciser l\'unité du préavis (jours ou mois)');
     /* Bordereau et contrôles. */
     var lignes = [], ecarts = [], somme = 0, nonChiffrees = 0;
@@ -226,11 +227,13 @@
       } else controles.push({ type: 'total_ttc', etat: 'non_calculable', motif: 'total hors taxes ou TTC non lu dans le contrat' });
     }
     /* Le marché cité par le contrat doit être celui de la fiche : sinon c'est dit (la personne tranche). */
-    var alerteMarche = null, refFiche = contexte && contexte.marche_ref;
+    var alerteMarche = null, refFiche = surMarche ? null : (contexte && contexte.marche_ref);
     if (refFiche && R.marche_ref.valeur && sansAccents(R.marche_ref.valeur).replace(/[^a-z0-9]+/g, '').indexOf(sansAccents(refFiche).replace(/[^a-z0-9]+/g, '')) < 0) alerteMarche = 'Le contrat cite le marché « ' + R.marche_ref.valeur + ' », la fiche est celle du marché « ' + refFiche + ' ».';
     var compter = function (c) { var n = 0; for (var q in R) if (R[q].cadre === c) n++; return n; };
     return { rubriques: R, bordereau: { present: prop.bordereau.present, lignes: lignes, totaux: T || null, somme_lignes: prop.bordereau.present ? somme : null, controles: controles, ecarts: ecarts, a_verifier: lignes.filter(function (x) { return x.a_verifier; }).length },
-      compte_bancaire: prop.compte_bancaire, alerte_marche: alerteMarche, reste: reste, confirmable: !reste.length,
+      compte_bancaire: prop.compte_bancaire, alerte_marche: alerteMarche, cible: surMarche ? 'marche' : 'contrat',
+      marche_origine_cite: surMarche && (R.marche_ref.valeur || R.ao_ref.valeur) ? { marche: R.marche_ref.valeur, appel_d_offres: R.ao_ref.valeur, page: R.marche_ref.page || R.ao_ref.page } : null,
+      reste: reste, confirmable: !reste.length,
       bilan: { pages: prop.pages, pages_non_lues: prop.pages_non_lues.length, pages_vierges: prop.pages_vierges.length, sures: compter('sur'), douteuses: compter('douteux'), a_la_main: compter('main'), non_trouvees: compter('non_trouvee'), a_choisir: contradictions, lignes: lignes.length, lignes_a_verifier: lignes.filter(function (x) { return x.a_verifier; }).length, ecarts: ecarts.length } };
   }
 
@@ -266,9 +269,11 @@
     return c;
   }
   /* Fusion dans une fiche existante : seules les rubriques qui portent une valeur écrasent la fiche ; le reste est préservé (rien n'est vidé). */
-  function fusionner(contrat, champs) {
-    var c = JSON.parse(JSON.stringify(contrat || {})), k;
-    ['ref', 'objet', 'ao_ref', 'titulaire', 'groupement', 'mandataire', 'duree_mois', 'preavis_denonciation', 'delai_caution_definitive_jours', 'marche_ref_lu', 'client_lu'].forEach(function (x) { if (champs[x] != null) c[x] = champs[x]; });
+  function fusionner(contrat, champs, o) {
+    var c = JSON.parse(JSON.stringify(contrat || {})), k, surMarche = !!(o && o.cible === 'marche');
+    /* Fiche de MARCHÉ (message 023) : sa référence et son objet restent ceux saisis par l'équipe ; ce que le contrat écrit va dans ref_lu et objet_lu. */
+    if (surMarche) { if (champs.ref != null) c.ref_lu = champs.ref; if (champs.objet != null) c.objet_lu = champs.objet; }
+    (surMarche ? [] : ['ref', 'objet']).concat(['ao_ref', 'titulaire', 'groupement', 'mandataire', 'duree_mois', 'preavis_denonciation', 'delai_caution_definitive_jours', 'marche_ref_lu', 'client_lu']).forEach(function (x) { if (champs[x] != null) c[x] = champs[x]; });
     if (champs.origines.reconduction_tacite) c.reconduction_tacite = champs.reconduction_tacite;
     if (champs.preavis_denonciation) c.preavis_denonciation_jours = champs.preavis_denonciation_jours;
     c.reconduction = Object.assign({}, c.reconduction || {}); for (k in champs.reconduction) if (champs.reconduction[k] != null) c.reconduction[k] = champs.reconduction[k];

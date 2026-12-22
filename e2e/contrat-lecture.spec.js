@@ -22,21 +22,22 @@ const PAGES = {
   'c:3': { type: 'bordereau', rubriques: {}, lignes: [li('1', 'Visite préventive trimestrielle', 'trimestre', 4, 1000, 4000, 'forfait_periode'), li('2', 'Intervention curative', 'intervention', 10, 300, 3500, 'au_realise', 6000)], totaux: { total_ht: 7500, tva: 1500, total_ttc: 9000, confiance: 96 } }
 };
 function monde(o = {}) {
-  const lectures = {}, blobs = {}, contrats = {}, parties = {}; let n = 0; const cp = (x) => JSON.parse(JSON.stringify(x));
-  return { contrats, lectures, deps: { par: 'utilisateur.test', maintenant: () => '2026-12-22T12:00:00.000Z', nouvelId: (p) => p + (++n), params: async () => ({}),
-    lectures: { lire: async (id) => (lectures[id] ? cp(lectures[id]) : null), creer: async (l) => { lectures[l.id] = cp(l); }, ecrire: async (l) => { lectures[l.id] = cp(l); } },
-    marches: { lire: async (id) => (id === 'm1' ? marche() : null) }, contrats: { lire: async (id) => (contrats[id] ? cp(contrats[id]) : null), creer: async (c) => { contrats[c.id] = cp(c); }, ecrire: async (c) => { contrats[c.id] = cp(c); } },
+  const lectures = {}, blobs = {}, contrats = {}, parties = {}, fiche = {}; let n = 0; const cp = (x) => JSON.parse(JSON.stringify(x));
+  return { contrats, lectures, fiche, deps: { par: 'utilisateur.test', maintenant: () => '2026-12-22T12:00:00.000Z', nouvelId: (p) => p + (++n), params: async () => ({}),
+    lectures: { lister: async () => Object.keys(lectures).map((k) => cp(lectures[k])), lire: async (id) => (lectures[id] ? cp(lectures[id]) : null), creer: async (l) => { lectures[l.id] = cp(l); }, ecrire: async (l) => { lectures[l.id] = cp(l); } },
+    marches: { lire: async (id) => (id === 'm1' ? Object.assign(marche(), fiche) : null), ecrire: async (x) => { Object.keys(fiche).forEach((k) => delete fiche[k]); Object.assign(fiche, cp(x)); } }, contrats: { lire: async (id) => (contrats[id] ? cp(contrats[id]) : null), creer: async (c) => { contrats[c.id] = cp(c); }, ecrire: async (c) => { contrats[c.id] = cp(c); } },
     blobs: { ecrire: async (nom, oct) => { blobs[nom] = Buffer.from(oct); }, lire: async (nom) => blobs[nom], ecrirePartie: async (nom, k, oct) => { (parties[nom] = parties[nom] || {})[k] = Buffer.from(oct); }, assembler: async (nom, nb) => { const L = []; for (let k = 1; k <= nb; k++) L.push(parties[nom][k]); blobs[nom] = Buffer.concat(L); } },
     pdf: { nombrePages: async (oct) => parseInt(oct.toString().split('|')[1] || '1', 10), extrairePages: async (oct, pages) => Buffer.from(pages.map((p) => oct.toString().split('|')[0] + ':' + p).join('+')) },
     lire: async (oct) => ({ configure: true, brut: JSON.stringify(PAGES[oct.toString()] || { type: 'autre', rubriques: {} }) }), lectureDisponible: () => !o.sansLecture } };
 }
 function marche() { return { id: 'm1', ref: '18/2026', titre: 'Maintenance des équipements', maitre_ouvrage: 'Commune de Testville', type: 'services', statut: 'en_cours', montant: 1000, avancement: 0, garantie: 5, delai_execution: 365, ordres_service: [], os_pieces: [] }; }
-async function monter(page, m) {
+async function monter(page, m, o) {
   await page.route('**/cdnjs.cloudflare.com/**', (r) => r.fulfill({ status: 200, contentType: 'application/javascript', body: '' }));
   await page.route('**/api/**', (r) => {
     const url = r.request().url(), c = url.match(/\/api\/data\/mp_contrats\/([^?]+)/);
     if (c) return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(m.contrats[decodeURIComponent(c[1])] || null) });
-    if (url.includes('/api/data/mp_marches')) return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([marche()]) });
+    if (/\/api\/data\/mp_marches\/m1/.test(url)) return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(Object.assign(marche(), m.fiche)) });
+    if (url.includes('/api/data/mp_marches')) return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([Object.assign(marche(), m.fiche)]) });
     if (url.includes('/api/data/')) return r.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
     return r.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
   });
@@ -50,6 +51,7 @@ async function monter(page, m) {
   await page.waitForFunction(() => typeof window.editMarche === 'function' && typeof window.contratDeposer === 'function' && !!window.S);
   await page.evaluate(async () => { S.marches = await apiList('marches'); S.contrats = []; S.cautions = []; S.aos = []; S.avenants = []; S.paiements = []; editMarche('m1'); });
   await page.waitForSelector('#contrats-rattaches');
+  if (o && o.surMarche) return;
   await page.click('[data-action="ajouter-contrat"]');
   await expect(page.locator('[data-section="contrat-depot"] [data-action="deposer-contrat"]')).toHaveText('Déposer le contrat (PDF)');
 }
@@ -134,4 +136,59 @@ test('au téléphone : la lecture ne déborde pas de la fenêtre', async ({ page
   await expect(page.locator('[data-ctl-progres]')).toHaveCount(0);
   const d = await page.evaluate(() => { const v = document.querySelector('[data-vue="lecture-contrat"]'), b = document.getElementById('mbox'); return { fenetre: b.scrollWidth > b.clientWidth + 1, vue: v.scrollWidth > v.clientWidth + 1 }; });
   expect(d).toEqual({ fenetre: false, vue: false });
+});
+
+/* Message 023 (décision du directeur, 22/12/2026) : le contrat EST une fiche de marché. */
+test('fiche de marché : dépôt du contrat, confirmation SUR la fiche, cartes du contrat ; aucun contrat rattaché créé', async ({ page }) => {
+  const m = monde(); await monter(page, m, { surMarche: true });
+  // Marché de services : les cartes du contrat sont ouvertes d'office.
+  const cartes = page.locator('#m_contrat_cartes');
+  await expect(cartes).toHaveAttribute('data-recurrent', '1');
+  await expect(cartes.locator('[data-section="marche-facturation"]')).toBeVisible();
+  await expect(cartes.locator('[data-jalon]')).toHaveCount(4);
+  await cartes.locator('#ct_pdf').setInputFiles(PDF);
+  const vue = page.locator('[data-vue="lecture-contrat"]');
+  await expect(vue).toBeVisible();
+  await expect(page.locator('[data-ctl-progres]')).toHaveCount(0);
+  // Le marché cité par le contrat est son marché d'origine : proposé, pas une alerte.
+  await expect(vue.locator('[data-ctl-alerte-marche]')).toHaveCount(0);
+  await expect(vue.locator('[data-ctl-origine-citee]')).toContainText('Rien n\'est rattaché d\'office');
+  await expect(vue.locator('[data-ctl-fera]')).toContainText('compléter la fiche du marché 18/2026');
+  await vue.locator('[data-ctl-contradiction="objet"] input[type=radio]').nth(1).check();
+  await expect(vue.locator('[data-ctl="confirmer"]')).toBeEnabled();
+  await vue.locator('[data-ctl="confirmer"]').click();
+  // La fiche de marché se rouvre avec ce qui a été lu.
+  await expect(page.locator('#m_contrat_cartes [data-contrat-piece]')).toContainText('contrat-maintenance.pdf');
+  expect([Object.keys(m.contrats).length, m.fiche.ref, m.fiche.ref_lu, m.fiche.facturation_recurrente, m.fiche.bordereau.lignes.length, m.fiche.preavis_denonciation, m.fiche.montant, m.fiche.compte_bancaire_mention.article]).toEqual([0, '18/2026', 'CM-18/2026', true, 2, { valeur: 3, unite: 'mois' }, 1000, 'article 14']);
+  expect(JSON.stringify(m.fiche)).not.toMatch(/011 780|123456789/);
+  const c2 = page.locator('#m_contrat_cartes');
+  await expect(page.locator('#mref')).toHaveValue('18/2026');
+  await expect(page.locator('#mrecur')).toBeChecked();
+  await expect(c2.locator('[data-bordereau-ligne]')).toHaveCount(2);
+  await expect(c2.locator('[data-bordereau-detenu]')).toContainText('détenu par MP : 2 lignes');
+  await expect(c2.locator('[data-lu="preavis_valeur"]')).toContainText('3 mois');
+  await expect(c2.locator('#mf_per')).toHaveValue('trimestrielle');
+  await expect(page.locator('[data-origine-citee]')).toContainText('Marché n° 18/2026');
+  await expect(page.locator('#morig_id')).toHaveValue('');
+  await expect(page.locator('#contrats-rattaches')).toHaveAttribute('data-contrats', '0');
+});
+
+test('fiche de marché : une lecture déjà faite se reprend sans redéposer le PDF', async ({ page }) => {
+  const m = monde();
+  // Une lecture faite avant la décision, pour un « contrat rattaché », restée sans confirmation.
+  const d = await R.traiter({ method: 'POST', body: { action: 'deposer', marcheId: 'm1', nom_original: 'contrat-maintenance.pdf', content_type: 'application/pdf', data_base64: Buffer.from('c|3').toString('base64') } }, m.deps);
+  for (let p = 1; p <= 3; p++) await R.traiter({ method: 'POST', body: { action: 'page', lecture_id: d.body.lecture_id, page: p } }, m.deps);
+  await monter(page, m, { surMarche: true });
+  const ouvertes = page.locator('[data-lectures-ouvertes]');
+  await expect(ouvertes).toHaveAttribute('data-lectures-ouvertes', '1');
+  await expect(ouvertes).toContainText('Inutile de redéposer le PDF');
+  await ouvertes.locator('[data-action="reprendre-lecture"]').click();
+  const vue = page.locator('[data-vue="lecture-contrat"]');
+  await expect(vue).toBeVisible();
+  await expect(vue.locator('[data-ctl-fera]')).toContainText('compléter la fiche du marché');
+  await vue.locator('[data-ctl-contradiction="objet"] input[type=radio]').nth(0).check();
+  await vue.locator('[data-ctl="confirmer"]').click();
+  await expect(page.locator('#m_contrat_cartes [data-contrat-piece]')).toHaveCount(1);
+  expect([Object.keys(m.contrats).length, m.fiche.bordereau.lignes.length, Object.keys(m.lectures).length]).toEqual([0, 2, 1]);
+  await expect(page.locator('[data-lectures-ouvertes]')).toHaveCount(0);
 });

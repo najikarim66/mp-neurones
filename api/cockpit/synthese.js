@@ -217,7 +217,9 @@ function echeancesContrats(src, nowMs) {
       else if (lc.jours < 0) cd.enRetard++;
       else { if (lc.jours <= 7) cd.aDeposerSous7j++; if (!cd.prochaineLe || lc.date < cd.prochaineLe) cd.prochaineLe = lc.date; }
     }
-    var concerne = x.contrat || parseInt(x.f.duree_mois, 10) > 0 || x.f.reconduction_tacite === true;
+    /* Une fiche de marché qui porte son contrat (message 023 : « Contrat à facturation récurrente ») est concernée comme un contrat rattaché ;
+       elle n'existe qu'une fois (dans les marchés), elle n'est donc comptée qu'une fois. */
+    var concerne = x.contrat || parseInt(x.f.duree_mois, 10) > 0 || x.f.reconduction_tacite === true || x.f.facturation_recurrente === true;
     if (!concerne) return;
     var ld = d.limite_denonciation;
     if (!ld.date) dn.sansDateConfirmee++;

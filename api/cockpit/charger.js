@@ -23,7 +23,7 @@ async function charger(db, deps, nowMs) {
   nowMs = typeof nowMs === 'number' ? nowMs : Date.now();
   const auj = new Date(nowMs).toISOString().slice(0, 10);
 
-  const CHAMPS_DATES = 'c.id, c.statut, c.termine_le, c.date_notification, c.delai_caution_definitive_jours, c.date_commencement, c.duree_mois, c.reconduction_tacite, c.preavis_denonciation_jours';
+  const CHAMPS_DATES = 'c.id, c.statut, c.termine_le, c.date_notification, c.delai_caution_definitive_jours, c.date_commencement, c.duree_mois, c.reconduction_tacite, c.preavis_denonciation_jours, c.preavis_denonciation, c.facturation_recurrente';
   const [veille, aos, cautions, marches, coffreDocs, params, battement, contrats] = await Promise.all([
     lire(() => requete(db, C_VEILLE, 'SELECT c.id, c.ao_id_lie, c.date_limite, c.heure_limite, c.date_derniere_mise_a_jour FROM c')),
     lire(() => requete(db, C_AOS, 'SELECT c.id, c.veille_id, c.statut, c.date_limite, c.heure_limite, c.caution_prov FROM c')),

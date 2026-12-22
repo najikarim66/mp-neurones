@@ -167,6 +167,22 @@
   (contenu dans un autre, ou mêmes mots à 80 %) est une seule lecture, un nombre lu de deux façons reste une contradiction ; une lecture déjà ouverte garde
   ses règles (les choix enregistrés désignent une lecture par son rang : ne jamais changer l'assemblage d'une lecture en cours). Relecture en nombres :
   `GET /api/contrat-lecture?quoi=lectures` (fiche de dépôt, reste à faire, rubriques à choisir, sans aucune valeur). e2e `marche-doublon.spec.js`.
+- **Le contrat peut être une fiche de MARCHÉ** (décision du directeur, 22/12/2026 15h50, boîte MP message 023 : « Pourquoi ne pas laisser le contrat comme
+  nouveau marché ») : l'équipe saisit un contrat de maintenance comme un marché, on s'aligne. La fiche `mp_marches` reçoit tout ce que sait faire le contrat
+  rattaché, par les MÊMES fonctions et sous les MÊMES noms que `mp_contrats` — UNE seule logique, jamais de copie : `POST /api/contrat-lecture` avec
+  `cible: "marche"` (dépôt, lecture, revue, confirmation sur la fiche), `M.fusionner(fiche, champs, { cible: "marche" })`. Seuls écarts sur un marché :
+  `ref` et `objet` ne sont JAMAIS remplacés (ce que le contrat écrit va dans `ref_lu`, `objet_lu`) ; le marché cité par le contrat n'est pas une alerte mais
+  une proposition (`marche_origine_cite`), jamais rattachée d'office ; `montant` jamais rempli avec le total lu. Rubriques propres à la fiche de marché :
+  `facturation_recurrente` (true | false ; posé par la case « Contrat à facturation récurrente » ou à la confirmation d'un contrat déposé, avec
+  `facturation_recurrente_source`) et `marche_origine { marche_id, ref, texte }` (lien vers un marché de MP ou texte libre). `MPOS.estRecurrent(m)` (type
+  services, case cochée, ou `contrat_pieces` non vide) ouvre les cartes (`marcheContratCartesHTML` : frise, dépôt, `marcheFacturationHTML`, `contratLuHTML`) ;
+  un marché de travaux ordinaire ne change ni d'aspect ni en base. `MPOS.CHAMPS_CONTRAT_MARCHE` = ce que la lecture pose hors formulaire, préservé à
+  l'enregistrement (`marcheContratPreserver`) ; `marcheContratSaisie` lit la case, le marché d'origine et la carte Facturation. Reprise d'une lecture déjà
+  faite : `GET ?quoi=ouvertes&marcheId=`, `effectif(lec, cible)` (jamais corrigée → règles courantes ; déjà corrigée → ses règles). Action `abandonner`
+  (fermer sans rien poser, tracé). Cockpit : une fiche de marché qui porte son contrat est comptée UNE fois (`facturation_recurrente` rend la fiche
+  concernée par la dénonciation ; `preavis_denonciation` en mois lu). Le « contrat rattaché » (`mp_contrats`) reste en place, vide, non mis en avant. Le
+  bordereau ancien (`mp_bordereau`, révision des prix, onglet de la fiche) reste à part : il vit dans un AUTRE conteneur et sous un autre titre ; le
+  bordereau du contrat vit sur la fiche (`bordereau`) sous le titre « Bordereau des prix — lu par l'ERP ».
 - CI : 30 workflows « Gate … » (un par fichier, sur `pull_request` et `main`, filtrés par chemins) + le workflow Azure Static Web Apps, qui
   enchaîne AVANT le build : `node public/charte/outils/verifier-copie.cjs`, `node public/charte/outils/scan-hex.cjs --cliquet
   test/charte-cliquet-hex.json`, `node test/front-es5.test.js`, `node test/garde-version.test.js`. **Décision 011 (21/12/2026) : plus de déploiement de préproduction sur les PR** — sur l'événement `pull_request` ce workflow joue ses gates et s'arrête (étapes OIDC et « Build And Deploy » conditionnées à `push`) ; seul le run de **main** déploie. Tous les runs d'une PR doivent être VERTS : on ne tolère plus aucun rouge (l'ancienne tolérance « maximum number of staging environments » / Oryx est caduque).

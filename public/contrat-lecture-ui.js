@@ -122,16 +122,17 @@
     }
     var b = rv.bilan, compte = rv.compte_bancaire ? '<div class="ctl-etat alerte" data-ctl-compte="1"><span class="ctl-statut alerte">Compte bancaire</span> Un compte est désigné ' + (rv.compte_bancaire.article ? 'à l\'' + e(rv.compte_bancaire.article) + ', ' : '') + 'page ' + rv.compte_bancaire.page + '. Il n\'est pas repris ici : le bon compte se choisit dans l\'ERP.</div>' : '';
     var etats = '';
+    if (rv.marche_origine_cite) etats += '<div class="ctl-etat alerte" data-ctl-origine-citee="1"><span class="ctl-statut marque">Marché d\'origine</span> Le contrat cite ' + (rv.marche_origine_cite.marche ? 'le marché « ' + e(rv.marche_origine_cite.marche) + ' »' : '') + (rv.marche_origine_cite.appel_d_offres ? (rv.marche_origine_cite.marche ? ' et ' : '') + 'l\'appel d\'offres « ' + e(rv.marche_origine_cite.appel_d_offres) + ' »' : '') + '. Rien n\'est rattaché d\'office : la rubrique « Marché d\'origine » se renseigne dans la fiche du marché.</div>';
     if (rv.alerte_marche) etats += '<div class="ctl-etat refus" data-ctl-alerte-marche="1"><span class="ctl-statut refus">Autre marché</span> ' + e(rv.alerte_marche) + ' Vérifier que le bon fichier a été déposé.</div>';
     for (i = 0; i < (rv.pages_non_lues || []).length; i++) etats += '<div class="ctl-etat refus" data-ctl-page-non-lue="' + rv.pages_non_lues[i].n + '"><span class="ctl-statut refus">Page non lue</span> Page ' + rv.pages_non_lues[i].n + ' : ' + e(rv.pages_non_lues[i].motif) + '. Rien n\'est proposé pour cette page. <button class="ctl-btn sm" data-ctl="relire" data-page="' + rv.pages_non_lues[i].n + '">Relire la page</button></div>';
     var fera = L.confirmee ? '<div class="ctl-fera"><span>✓</span><div><b>Lecture confirmée</b> le ' + e(String(L.confirmee.le).slice(0, 10).split('-').reverse().join('/')) + ' par ' + e(L.confirmee.par || 'utilisateur non renseigné') + '.</div></div>'
-      : '<div class="ctl-fera" data-ctl-fera="1"><span>✓</span><div><b>Ce que « Confirmer » fera</b> : ' + (L.contrat_existant ? 'compléter la fiche du contrat' : 'créer le contrat rattaché au marché ' + e(L.marche_ref || '')) + ' avec ' + pluriel(b.sures + b.douteuses + b.a_la_main, 'rubrique', 'rubriques') + (rv.bordereau.present ? ' et ' + pluriel(b.lignes, 'ligne', 'lignes') + ' de bordereau' : ', sans bordereau') + ' ; classer le PDF dans les pièces du contrat ; garder pour chaque valeur son origine (« contrat, page n ») et votre nom. Une lecture douteuse ou une ligne « à vérifier » le reste, dit sur la fiche. Rien n\'est écrit avant.</div></div>';
+      : '<div class="ctl-fera" data-ctl-fera="1"><span>✓</span><div><b>Ce que « Confirmer » fera</b> : ' + (L.cible === 'marche' ? 'compléter la fiche du marché ' + e(L.marche_ref || '') + ' (sa référence et son intitulé ne changent pas) et la marquer « Contrat à facturation récurrente »' : (L.contrat_existant ? 'compléter la fiche du contrat' : 'créer le contrat rattaché au marché ' + e(L.marche_ref || ''))) + ' avec ' + pluriel(b.sures + b.douteuses + b.a_la_main, 'rubrique', 'rubriques') + (rv.bordereau.present ? ' et ' + pluriel(b.lignes, 'ligne', 'lignes') + ' de bordereau' : ', sans bordereau') + ' ; classer le PDF dans les pièces du contrat ; garder pour chaque valeur son origine (« contrat, page n ») et votre nom. Une lecture douteuse ou une ligne « à vérifier » le reste, dit sur la fiche. Rien n\'est écrit avant.</div></div>';
     var actions = L.confirmee ? '<button class="ctl-btn" data-ctl="fermer">Fermer</button>'
       : (ed ? '<button class="ctl-btn prim" data-ctl="enregistrer">Enregistrer la correction</button><button class="ctl-btn" data-ctl="annuler-correction">Annuler</button><span class="ctl-muet">Une valeur enregistrée ici compte comme vérifiée à la main.</span>'
         : '<button class="ctl-btn prim" data-ctl="confirmer"' + (rv.confirmable && L.lues >= L.pages ? '' : ' disabled') + '>Confirmer</button><button class="ctl-btn" data-ctl="corriger">Corriger</button><button class="ctl-lien" style="font-size:14px" data-ctl="fermer">Ne rien poser, fermer</button>' +
           (rv.reste && rv.reste.length ? '<span class="ctl-muet" data-ctl-reste="' + rv.reste.length + '">Reste à faire : ' + e(rv.reste.join(', ')) + '.</span>' : ''));
     return CSS + '<div class="ctl" data-vue="lecture-contrat" data-lecture="' + e(L.id) + '" data-edition="' + (ed ? 1 : 0) + '">' +
-      '<div class="ctl-fil">Marchés › ' + e(L.marche_ref || 'marché') + ' › Contrat rattaché › Lecture du contrat</div>' +
+      '<div class="ctl-fil">Marchés › ' + e(L.marche_ref || 'marché') + (L.cible === 'marche' ? ' › Contrat (PDF) de ce marché' : ' › Contrat rattaché') + ' › Lecture du contrat</div>' +
       '<h3>Contrat — lecture en regard de la page</h3>' +
       '<p class="ctl-sous">Fichier déposé : <b>' + e(L.fichier) + '</b> · ' + pluriel(L.pages, 'page', 'pages') + ' · lu page par page. Chaque valeur est une proposition, avec sa page ; rien n\'est posé sur la fiche avant « Confirmer ».</p>' +
       '<div class="ctl-legende" data-ctl-bilan="1">' + pluriel(b.sures, 'lecture sûre', 'lectures sûres') + ' · ' + pluriel(b.douteuses, 'douteuse', 'douteuses') + ' · ' + pluriel(b.a_choisir, 'à choisir', 'à choisir') + ' · ' + pluriel(b.non_trouvees, 'rubrique non trouvée dans le contrat', 'rubriques non trouvées dans le contrat') + ' · ' + pluriel(b.lignes, 'ligne de bordereau', 'lignes de bordereau') + ' dont ' + b.lignes_a_verifier + ' à vérifier · ' + pluriel(b.ecarts, 'écart', 'écarts') + ' · ' + pluriel(b.pages_non_lues, 'page non lue', 'pages non lues') + ' · ' + pluriel(b.pages_vierges, 'page vierge', 'pages vierges') + '.</div>' +
@@ -161,7 +162,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
     if (pied) pied.innerHTML = '<button class="btn" onclick="closeMod()">Fermer</button>';
   }
   function ouvrirFenetre(titre) { window.openMod(titre, '', null); document.getElementById('mbox').classList.add('large'); dessiner(); }
-  function relire() { return api(BASE + '?lecture_id=' + encodeURIComponent(C.rv ? C.rv.lecture.id : C.id)).then(function (r) { C.rv = r; dessiner(); return r; }); }
+  function relire() { return api(BASE + '?lecture_id=' + encodeURIComponent(C.rv ? C.rv.lecture.id : C.id) + (C.cible ? '&cible=' + C.cible : '')).then(function (r) { C.rv = r; dessiner(); return r; }); }
   function lireFichier(f) { return new Promise(function (ok, ko) { var r = new FileReader(); r.onload = function () { ok(String(r.result).replace(/^data:[^,]*,/, '')); }; r.onerror = function () { ko(new Error('fichier illisible par le navigateur')); }; r.readAsDataURL(f); }); }
   function lirePages(id, pages, depuis) {
     var chaine = Promise.resolve(), arret = false;
@@ -185,13 +186,13 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
     return chaine.then(function () { return arret; });
   }
   /* Dépôt : le fichier part seul ; chaque page est lue par un appel court. Le champ porte son propre déclencheur (il agit même si l'écran se réaffiche). */
-  window.contratDeposer = function (fichiers, marcheId, contratId) {
+  window.contratDeposer = function (fichiers, marcheId, contratId, cible) {
     var f = fichiers && fichiers[0]; if (!f || C.en_cours) return;
-    C = { rv: null, id: null, page: 1, edition: false, erreur: null, progres: 'Dépôt de « ' + f.name + ' »…', en_cours: true, retour: { marcheId: marcheId, contratId: contratId || null } };
+    C = { rv: null, id: null, page: 1, edition: false, erreur: null, progres: 'Dépôt de « ' + f.name + ' »…', en_cours: true, cible: cible === 'marche' ? 'marche' : null, retour: { marcheId: marcheId, contratId: contratId || null } };
     ouvrirFenetre('Lecture du contrat');
     if (f.type !== 'application/pdf') { C.en_cours = false; C.progres = null; C.erreur = 'Le contrat se dépose en PDF (un PDF scanné convient). Rien n\'est déposé.'; dessiner(); return; }
     /* Le fichier part PAR PARTIES (un scan pèse vite plus de 10 Mo) : aucune requête ne porte plus de quelques mégaoctets. */
-    post({ action: 'deposer_ouvrir', marcheId: marcheId, contratId: contratId || null, nom_original: f.name, content_type: f.type, taille: f.size })
+    post({ action: 'deposer_ouvrir', marcheId: marcheId, contratId: contratId || null, cible: cible === 'marche' ? 'marche' : null, nom_original: f.name, content_type: f.type, taille: f.size })
       .then(function (o) {
         if (o && o.lecture_indisponible) return o;
         var pas = Math.min(o.partie_octets || 2097152, 2097152), nb = Math.max(1, Math.ceil(f.size / pas)), chaine = Promise.resolve();
@@ -210,7 +211,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
       })
       .catch(function (x) { C.en_cours = false; C.progres = null; C.erreur = 'Dépôt interrompu : ' + message(x) + '. Rien n\'est écrit sur le contrat.'; dessiner(); });
   };
-  window.contratLectureOuvrir = function (lectureId, retour) { C = { rv: null, id: lectureId, page: 1, edition: false, erreur: null, progres: 'Chargement de la lecture…', en_cours: false, retour: retour || null }; ouvrirFenetre('Lecture du contrat'); relire().then(function () { C.progres = null; dessiner(); }).catch(function (x) { C.progres = null; C.erreur = message(x); dessiner(); }); };
+  window.contratLectureOuvrir = function (lectureId, retour, cible) { C = { rv: null, id: lectureId, page: 1, edition: false, erreur: null, progres: 'Chargement de la lecture…', en_cours: false, cible: cible === 'marche' ? 'marche' : null, retour: retour || null }; ouvrirFenetre('Lecture du contrat'); relire().then(function () { C.progres = null; dessiner(); }).catch(function (x) { C.progres = null; C.erreur = message(x); dessiner(); }); };
   function saisieDeLEcran() {
     var s = { rubriques: {}, choix: {}, lignes: {} };
     document.querySelectorAll('#mbox [data-ctl-rubrique]').forEach(function (el) {
@@ -228,7 +229,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
     return s;
   }
   function action(corps, apres) {
-    corps.lecture_id = C.rv.lecture.id; C.erreur = null;
+    corps.lecture_id = C.rv.lecture.id; if (C.cible) corps.cible = C.cible; C.erreur = null;
     return post(corps).then(function (r) { if (apres) apres(r); return r; }).catch(function (x) { C.erreur = message(x); dessiner(); });
   }
   document.addEventListener('click', function (ev) {
@@ -252,6 +253,15 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
       C.en_cours = true;
       action({ action: 'confirmer' }, function (r) {
         C.en_cours = false;
+        if (r.cible === 'marche') {
+          /* Le contrat est la fiche de marché : elle est relue au serveur puis rouverte. */
+          window.apiGetOne('marches', r.marche_id, r.marche_id).then(function (doc) {
+            window.S.marches.forEach(function (x, k) { if (String(x.id) === String(doc.id)) window.S.marches[k] = doc; });
+            window.toast('Contrat lu et posé sur la fiche du marché — ' + r.lignes + (r.lignes > 1 ? ' lignes de bordereau' : ' ligne de bordereau'));
+            window.editMarche(doc.id);
+          }).catch(function (x) { C.erreur = 'Fiche enregistrée, mais elle ne se relit pas : ' + message(x); relire(); });
+          return;
+        }
         /* La fiche du contrat est relue au serveur puis ouverte : l'écran ne fabrique rien lui-même. */
         window.apiGetOne('contrats', r.contrat_id, r.contrat_id).then(function (doc) {
           if (!window.S.contrats) window.S.contrats = [];

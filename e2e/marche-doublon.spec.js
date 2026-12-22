@@ -32,8 +32,10 @@ async function remplir(page, ref, client) { await page.fill('#mref', ref); await
 
 test('nouveau marché : rappel « un contrat se range sous son marché », doublon averti dans la fiche, revenir ou enregistrer quand même', async ({ page }) => {
   const m = await monter(page);
-  await expect(page.locator('[data-note-contrat]')).toContainText('ne se saisit pas comme un marché');
-  await expect(page.locator('[data-note-contrat] [data-action="aller-marches"]')).toHaveCount(1);
+  // Message 023 : le contrat peut être une fiche de marché — le rappel dit de cocher la case, puis de déposer le PDF.
+  await expect(page.locator('[data-note-contrat]')).toContainText('cochez « Contrat à facturation récurrente », puis déposez le contrat (PDF)');
+  await expect(page.locator('#mrecur')).not.toBeChecked();
+  await expect(page.locator('#morig_id option')).toHaveCount(2);
   await remplir(page, 'mrc 2026/014', 'COMMUNE DE TESTVILLE');
   await page.locator('#mbox .mf .btn-prim').click();
   const av = page.locator('[data-doublon-marche]');
@@ -57,8 +59,15 @@ test('marché sans doublon : enregistré sans avertissement ; fiche existante : 
   await expect.poll(() => m.posts.length).toBe(1);
   await expect(page.locator('[data-doublon-marche]')).toHaveCount(0);
   await page.evaluate(() => editMarche('m1'));
-  await expect(page.locator('[data-note-contrat] [data-action="aller-contrats"]')).toHaveCount(1);
   await expect(page.locator('#contrats-rattaches')).toHaveCount(1);
+  // Marché de TRAVAUX ordinaire : les cartes du contrat existent mais restent fermées ; la case les ouvre sans rien enregistrer.
+  await expect(page.locator('#m_contrat_cartes')).toHaveAttribute('data-recurrent', '0');
+  await expect(page.locator('#m_contrat_cartes')).toBeHidden();
+  await page.locator('#mrecur').check();
+  await expect(page.locator('#m_contrat_cartes')).toBeVisible();
+  await expect(page.locator('#m_contrat_cartes [data-action="deposer-contrat"]')).toHaveText('Déposer le contrat (PDF)');
+  await page.locator('#mrecur').uncheck();
+  await expect(page.locator('#m_contrat_cartes')).toBeHidden();
   // Enregistrer la fiche telle quelle : elle n'est pas son propre doublon.
   await page.locator('#mbox .mf .btn-prim').click();
   await expect(page.locator('[data-doublon-marche]')).toHaveCount(0);
