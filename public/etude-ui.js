@@ -256,7 +256,7 @@
   }
   function tableDossier(d, reg, maintenant) {
     var lignes = lignesDossier(d, maintenant), c = M.compteursDossier(lignes);
-    if (!lignes.length) return '<section class="et-card" data-section="dossier"><h2>Dossier de réponse</h2><p class="et-info">Aucune pièce relevée dans le RC : ' + e(M.A_VERIFIER) + '.</p></section>';
+    if (!lignes.length) return '<section class="et-card" data-section="dossier"><h2>Dossier de réponse</h2><p class="et-info">Aucune pièce relevée dans le RC : ' + e(M.A_VERIFIER) + '.</p><div class="et-btns" style="margin-top:10px"><button class="et-btn" data-crh="ouvrir">Certifications du personnel (lues chez RH)</button></div>' + crhNoteDossier(d) + '</section>';
     var rows = '', cur = null;
     for (var i = 0; i < lignes.length; i++) {
       var L = lignes[i];
