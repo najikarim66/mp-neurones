@@ -79,6 +79,36 @@ function L(o) { return T.ligne(Object.assign({ maintenant: QUAND, alea: 7, auteu
   check('aucun identifiant de fiche dans la relecture ; on dit seulement si la ligne désigne la fiche demandée', !/m_1|c_9|lec_3/.test(JSON.stringify(S)) && S.lignes.filter(function (x) { return x.meme_fiche; }).length === 2);
   eq('au-delà de la limite : le nombre non montré est DIT', (function () { var X = []; for (var i = 0; i < 5; i++) X.push(Object.assign({}, ok, { le: '2026-12-23T09:5' + i + ':00.000Z' })); var s = T.synthese(X, { max: 3 }); return [s.total, s.montrees, s.non_montrees]; })(), [5, 3, 2]);
 
+  console.log('\n=== Message 031 : la page du directeur — gestes et écrans dits avec les mots que la personne voit ===');
+  var P = require('../api/lib/trace-libelles.js'), U = require('../public/enregistrements-ui.js');
+  eq('une fiche enregistrée par la route générique : dite par son nom de métier', [P.dire(ok), P.dire(sup), P.dire(L({ req: { method: 'POST', params: { container: 'mp_cautions' }, body: { id: 'c' } }, res: { status: 200 } }))], [{ geste: 'Enregistrer la fiche d\'un marché', ecran: 'Marchés' }, { geste: 'Supprimer la fiche d\'un marché', ecran: 'Marchés' }, { geste: 'Enregistrer une caution', ecran: 'Cautions bancaires' }]);
+  eq('un geste nommé : sa phrase et son écran', [P.dire(act), P.dire(refus), P.dire(refus200)], [{ geste: 'Annuler une caution', ecran: 'Cautions bancaires' }, { geste: 'Fermer une lecture du contrat sans rien poser', ecran: 'Marchés' }, { geste: 'Déposer et lire un ordre de service', ecran: 'Marchés' }]);
+  eq('route ou conteneur inconnu : dit « non répertorié », jamais le nom technique', [P.dire({ route: 'routeNouvelle', geste: 'x' }), P.dire({ route: 'data', geste: 'enregistrer', fiche: { genre: 'mp_inconnu' } })], [{ geste: 'Geste non répertorié', ecran: 'Écran non répertorié' }, { geste: 'Enregistrer une fiche', ecran: 'Écran non répertorié' }]);
+  /* CLIQUET : toute fonction de l'API qui accepte une écriture a son libellé — un geste nouveau ne peut pas arriver « non répertorié » par oubli. */
+  var apiDir = path.join(__dirname, '..', 'api'), sansLibelle = [];
+  fs.readdirSync(apiDir).forEach(function (d) { var fj = path.join(apiDir, d, 'function.json'); if (!fs.existsSync(fj)) return; var b = JSON.parse(fs.readFileSync(fj, 'utf8')).bindings[0]; var ecrit = (b.methods || []).some(function (m) { return ['post', 'put', 'patch', 'delete'].indexOf(String(m).toLowerCase()) >= 0; }); if (ecrit && d !== 'data' && !P.ROUTES[d]) sansLibelle.push(d); });
+  eq('CLIQUET : toute route qui écrit a son libellé en clair (liste des routes sans libellé)', sansLibelle, []);
+  var mp = (fs.readFileSync(path.join(apiDir, 'index.js'), 'utf8').match(/const ALLOWED = (?:new Set\()?\[([^\]]+)\]/) || [])[1] || '';
+  var conteneurs = (mp.match(/mp_[a-z_]+/g) || []).filter(function (c) { return !P.FICHES[c]; });
+  check('la liste des conteneurs ouverts est bien lue (au moins 10)', (mp.match(/mp_[a-z_]+/g) || []).length >= 10);
+  eq('CLIQUET : tout conteneur ouvert à la route générique a son nom de métier', conteneurs, []);
+  var V = P.page([ok, refus, err, act, refus200, { type_doc: 'autre' }], {});
+  eq('la page : les refus et les erreurs D\'ABORD, puis les réussites', V.lignes.map(function (x) { return x.resultat; }), ['refuse', 'erreur', 'refuse', 'reussi', 'reussi'].sort(function (a, b) { return (a === 'reussi') - (b === 'reussi'); }));
+  eq('la page : nombres du jour', [V.du_jour, V.personnes.length], [{ total: 5, reussis: 2, refuses: 2, en_erreur: 1 }, 1]);
+  eq('ce que porte une ligne de la page : rien de plus que la trace, ni route, ni code, ni fiche', Object.keys(V.lignes[0]).sort(), ['ecran', 'geste', 'le', 'motif', 'par', 'resultat', 'resultat_dit']);
+  check('aucun identifiant ni nom de route dans la page', !/m_1|c_9|lec_3|contratLecture|cautionAnnulation|ordreService|mp_marches|"data"/.test(JSON.stringify(V)));
+  eq('filtres : par résultat, par personne ; une réussite ne montre jamais de motif', [P.page([ok, refus, err], { resultat: 'refuse' }).lignes.length, P.page([ok, refus, err], { par: 'personne.fictive@exemple.test' }).filtrees.total, P.page([ok, refus, err], { par: 'autre@exemple.test' }).filtrees.total, V.lignes.filter(function (x) { return x.resultat === 'reussi' && x.motif; }).length], [1, 3, 0, 0]);
+  eq('au-delà de la limite : le nombre non montré est dit', (function () { var X = []; for (var i = 0; i < 6; i++) X.push(Object.assign({}, ok, { le: '2026-12-23T09:5' + i + ':00.000Z' })); var p = P.page(X, { max: 4 }); return [p.montrees, p.non_montrees]; })(), [4, 2]);
+  var h = U.html({ filtres: { jour: '2026-12-23' }, rep: Object.assign({ jour: '2026-12-23', conservation_jours: 90 }, V) });
+  check('LECTURE SEULE : aucun bouton, aucun formulaire d\'envoi, aucune action dans la page', !/<button|<form|onclick=|data-action=/.test(h));
+  check('la page dit qu\'elle est en lecture seule, la durée de conservation, et que rien de saisi n\'est gardé', /Lecture seule : rien ne se modifie ni ne se supprime ici/.test(h) && /conservée 90 jours/.test(h) && /jamais ce qui a été saisi/.test(h));
+  check('le bloc « à regarder d\'abord » précède les réussites ; le résultat est dit en mots avec un signe', h.indexOf('data-enr-bloc="a-regarder"') > 0 && h.indexOf('data-enr-bloc="a-regarder"') < h.indexOf('data-enr-bloc="reussis"') && />Refusé</.test(h) && />En erreur</.test(h) && />Réussi</.test(h));
+  check('aucun nom technique ni identifiant à l\'écran', !/contratLecture|cautionAnnulation|mp_marches|m_1|lec_3|tr_2026/.test(h));
+  check('trois filtres étiquetés : jour, personne, résultat', /<label for="enr-jour">Jour<\/label>/.test(h) && /<label for="enr-par">Personne<\/label>/.test(h) && /<label for="enr-res">Résultat<\/label>/.test(h));
+  check('jour sans enregistrement, filtres sans résultat, refus, panne : chacun a sa phrase', /Aucun enregistrement le 20\/12\/2026/.test(U.html({ filtres: {}, rep: Object.assign({ jour: '2026-12-20' }, P.page([], {})) })) && /Aucune ligne ne correspond à ces filtres, sur 3 enregistrements/.test(U.html({ filtres: {}, rep: Object.assign({ jour: '2026-12-23' }, P.page([ok, refus, err], { par: 'autre@exemple.test' })) })) && /réservée au directeur/.test(U.html({ refus: true })) && /ne se lit pas pour le moment/.test(U.html({ erreur: 'erreur 500 du serveur' })));
+  check('aucune couleur écrite dans la page : jetons de la charte seulement', !/#[0-9a-fA-F]{3,8}\b/.test(U.CSS) && !/rgb\(/.test(U.CSS));
+  check('la vue « page » est servie par la route du directeur, filtres bornés', /if \(q\.vue === "page"\) \{[\s\S]{0,500}TRACE_LIBELLES\.page\(lignes, \{ par:/.test(src) && /\["reussi", "refuse", "erreur"\]\.indexOf\(String\(q\.resultat/.test(src));
+
   console.log('\n---------------------------------------------------------------');
   if (fails.length) { console.log('ROUGE : ' + fails.length + ' / ' + count + ' échecs -> ' + fails.join(' | ')); process.exit(1); }
   console.log('VERT : ' + count + ' / ' + count + ' assertions OK');

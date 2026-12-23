@@ -228,6 +228,14 @@
 - **Un document demandé en entier n'est jamais réécrit** (premier lot réel de certificats, 23/12/2026) : `lot-pdf.extrairePages` rend le fichier d'origine
   octet pour octet quand toutes ses pages sont demandées dans l'ordre ; une PARTIE d'un PDF protégé est refusée par son nom (`pdf_protege`), jamais rendue en
   page blanche. Une création qui échoue (marché, avenant) retire sa fiche de l'écran.
+- **Page « Derniers enregistrements » et champ de conservation** (par délégation du directeur, boîte MP message 031, 23/12/2026) : `public/enregistrements-ui.js`
+  (`MPEnregistrements.html(etat)` pur, `pgEnregistrements`, `chargerParamTrace`), entrée de menu `#ni-enregistrements` montrée au directeur seul
+  (`montrerEntreesDirecteur`), le serveur refusant de toute façon tout autre profil (403). LECTURE SEULE : aucun bouton, aucune écriture. La route sert
+  `GET /api/traces-enregistrements?vue=page&jour=&par=&resultat=` par `api/lib/trace-libelles.js` : `dire(ligne)` traduit la route et le geste en mots
+  (« Enregistrer la fiche d'un marché », écran « Marchés ») — jamais un nom de route ni un identifiant ; `page()` met les refus et les erreurs D'ABORD.
+  **Toute route nouvelle qui écrit ajoute sa ligne dans `ROUTES` (et tout conteneur ouvert à la route générique dans `FICHES`)**, sinon la gate
+  `trace-enregistrements` (cliquet) est rouge. Paramètres → carte « Trace des enregistrements — conservation » (1 à 3650 jours, bornes dites à l'écran).
+  Maquette et captures dans `CC-boite\MP\pieces\` ; e2e `enregistrements.spec.js`.
 - CI : 32 workflows « Gate … » (un par fichier, sur `pull_request` et `main`, filtrés par chemins) + le workflow Azure Static Web Apps, qui
   enchaîne AVANT le build : `node public/charte/outils/verifier-copie.cjs`, `node public/charte/outils/scan-hex.cjs --cliquet
   test/charte-cliquet-hex.json`, `node test/front-es5.test.js`, `node test/garde-version.test.js`. **Décision 011 (21/12/2026) : plus de déploiement de préproduction sur les PR** — sur l'événement `pull_request` ce workflow joue ses gates et s'arrête (étapes OIDC et « Build And Deploy » conditionnées à `push`) ; seul le run de **main** déploie. Tous les runs d'une PR doivent être VERTS : on ne tolère plus aucun rouge (l'ancienne tolérance « maximum number of staging environments » / Oryx est caduque).

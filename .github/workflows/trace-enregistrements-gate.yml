@@ -7,6 +7,9 @@ name: Gate trace des enregistrements
 on:
   push:
     paths:
+      - 'api/lib/trace-libelles.js'
+      - 'api/*/function.json'
+      - 'public/enregistrements-ui.js'
       - 'api/lib/trace-enregistrements.js'
       - 'api/index.js'
       - 'api/tracesEnregistrements/**'
@@ -14,6 +17,9 @@ on:
       - '.github/workflows/trace-enregistrements-gate.yml'
   pull_request:
     paths:
+      - 'api/lib/trace-libelles.js'
+      - 'api/*/function.json'
+      - 'public/enregistrements-ui.js'
       - 'api/lib/trace-enregistrements.js'
       - 'api/index.js'
       - 'api/tracesEnregistrements/**'

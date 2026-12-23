@@ -10,6 +10,7 @@ on:
     paths:
       - 'public/index.html'
       - 'public/accuse.js'
+      - 'public/enregistrements-ui.js'
       - 'public/contrat-lecture-ui.js'
       - 'public/pv-mainlevee.js'
       - 'public/dce-statut.js'
@@ -24,6 +25,7 @@ on:
     paths:
       - 'public/index.html'
       - 'public/accuse.js'
+      - 'public/enregistrements-ui.js'
       - 'public/contrat-lecture-ui.js'
       - 'public/pv-mainlevee.js'
       - 'e2e/**'

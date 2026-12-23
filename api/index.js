@@ -158,6 +158,7 @@ async function getRoleFromDb(email) {
    Le point d'entrée est UN : toute requête qui écrit laisse une ligne (qui, quand, route, geste, fiche, réussi / refusé / en erreur, motif),
    posée APRÈS le traitement, sans aucune valeur saisie. Une panne de la trace n'empêche jamais un enregistrement. */
 const TRACE = require("./lib/trace-enregistrements.js");
+const TRACE_LIBELLES = require("./lib/trace-libelles.js");
 let _tracePret = null, _traceJours = { le: 0, n: TRACE.JOURS_DEFAUT };
 async function conteneurTraces() {
   if (!_tracePret) _tracePret = getDb().containers.createIfNotExists({ id: TRACE.CONTENEUR, partitionKey: { paths: ["/jour"] }, defaultTtl: -1 }).then((r) => r.container).catch((e) => { _tracePret = null; throw e; });
@@ -202,6 +203,12 @@ async function traiterRequete(context, req, fn) {
       const hd = /^\d\d:\d\d$/.test(String(q.heure_debut || "")) ? q.heure_debut : "00:00", hf = /^\d\d:\d\d$/.test(String(q.heure_fin || "")) ? q.heure_fin : "23:59";
       const c = await conteneurTraces();
       const lignes = (await c.items.query({ query: "SELECT * FROM c WHERE c.jour = @j AND c.le >= @a AND c.le <= @b", parameters: [{ name: "@j", value: jour }, { name: "@a", value: jour + "T" + hd + ":00.000Z" }, { name: "@b", value: jour + "T" + hf + ":59.999Z" }] }, { partitionKey: jour }).fetchAll()).resources;
+      // vue=page : ce que montre la page du directeur — gestes et écrans en clair, refus et erreurs d'abord, aucune route, aucun identifiant.
+      if (q.vue === "page") {
+        const res = ["reussi", "refuse", "erreur"].indexOf(String(q.resultat || "")) >= 0 ? String(q.resultat) : null;
+        context.res = { status: 200, headers: { "Cache-Control": "no-store" }, body: Object.assign({ jour: jour, conservation_jours: await joursDeConservation() }, TRACE_LIBELLES.page(lignes, { par: q.par ? String(q.par).slice(0, 160) : null, resultat: res })) };
+        return;
+      }
       context.res = { status: 200, headers: { "Cache-Control": "no-store" }, body: Object.assign({ jour: jour, de: hd, a: hf, conservation_jours: await joursDeConservation() }, TRACE.synthese(lignes, { fiche: q.fiche ? String(q.fiche) : null })) };
     } catch (e) { context.log.error("tracesEnregistrements error:", e.message); context.res = { status: 500, body: { error: e.message } }; }
     return;
