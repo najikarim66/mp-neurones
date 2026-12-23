@@ -192,6 +192,15 @@
   déjà corrigée ne change jamais d'assemblage. `POST { action: "abandonner", lecture_id }` ferme UNE lecture sans rien poser (tracé qui, quand, motif ;
   PDF et lecture gardés ; refusé sur une lecture confirmée) ; `GET ?quoi=ouvertes` rend aussi `confirmees`. Sur la fiche, la confirmation de fermeture se
   fait DANS la page (jamais de fenêtre du navigateur) ; après une confirmation, les autres lectures ne se reprennent plus, elles se ferment.
+- **Lecture du contrat, règles 4** (boîte MP message 026, 22/12/2026) : `MPContratLecture.REGLES = 4`. Le `mandataire` du groupement suit la règle de
+  proposition d'office ; à défaut de page de garde et d'article, la PREMIÈRE page qui écrit la rubrique est proposée (`proposee_motif: premiere_page`),
+  toujours et seulement si toutes les lectures sont des variantes. `periodicite` et `lieu_depot` ne sont JAMAIS proposés d'office. La consigne de lecture
+  dit qu'un lieu de dépôt n'est ni un tribunal ni un lieu de règlement des litiges (ne vaut que pour les pages lues désormais).
+- **Import des certificats, premier lot réel** (23/12/2026 : 15 fichiers, 3 certificats reconnus, 12 certificats d'examen d'éditeur classés « autre » et
+  perdus) : `MPCertImport.lireReponse` ne jette plus une page que la lecture ne classe pas « certificat » quand elle en rend un titulaire ou un intitulé —
+  elle devient une ligne À REVOIR (`incertain`, confiances plafonnées à 50, jamais sûre ; `classement` = classement d'origine). La consigne dit qu'un
+  certificat d'examen ou une certification d'éditeur, en toute langue, EST un certificat. `GET ?quoi=lots` rend `pages_sans_certificat_par_classement`
+  (suite, vierge, autre) et `pages_gardees_a_revoir`. Une page déjà lue ne se relit pas : les fichiers non reconnus d'un lot ancien se REDÉPOSENT.
 - CI : 30 workflows « Gate … » (un par fichier, sur `pull_request` et `main`, filtrés par chemins) + le workflow Azure Static Web Apps, qui
   enchaîne AVANT le build : `node public/charte/outils/verifier-copie.cjs`, `node public/charte/outils/scan-hex.cjs --cliquet
   test/charte-cliquet-hex.json`, `node test/front-es5.test.js`, `node test/garde-version.test.js`. **Décision 011 (21/12/2026) : plus de déploiement de préproduction sur les PR** — sur l'événement `pull_request` ce workflow joue ses gates et s'arrête (étapes OIDC et « Build And Deploy » conditionnées à `push`) ; seul le run de **main** déploie. Tous les runs d'une PR doivent être VERTS : on ne tolère plus aucun rouge (l'ancienne tolérance « maximum number of staging environments » / Oryx est caduque).

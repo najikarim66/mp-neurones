@@ -57,7 +57,10 @@ async function traiter(req, deps) {
     const lots = (await deps.lots.lister()).filter((l) => l && l.type_doc === "lot_certificats").sort((x, y) => (x.cree_le < y.cree_le ? 1 : -1));
     return { status: 200, body: { nombre: lots.length, annuaire_illisible: A.personnes ? null : A.illisible, lots: lots.slice(0, 20).map((l) => {
       const b = M.bilan(l, (l.lignes || []).map((x) => M.revueLigne(x, A.personnes, existants, P)));
-      return Object.assign({ cree_le: l.cree_le }, b, { lignes_corrigees: (l.lignes || []).filter((x) => x.corrige).length, pages: (l.fichiers || []).reduce((n, f) => n + (f.pages || 0), 0) });
+      // Comment la lecture a classé les pages restées sans certificat (nombres seulement) — pour dire POURQUOI un certificat ne ressort pas en ligne.
+      const classes = { suite: 0, vierge: 0, autre: 0 }; let reclassees = 0;
+      (l.fichiers || []).forEach((f) => { (f.sans_certificat || []).forEach((p) => { const x = (f.lectures || {})[p]; const t = x && classes[x.type] != null ? x.type : "autre"; classes[t]++; }); Object.keys(f.lectures || {}).forEach((p) => { if (f.lectures[p] && f.lectures[p].incertain) reclassees++; }); });
+      return Object.assign({ cree_le: l.cree_le }, b, { pages_sans_certificat_par_classement: classes, pages_gardees_a_revoir: reclassees, lignes_corrigees: (l.lignes || []).filter((x) => x.corrige).length, pages: (l.fichiers || []).reduce((n, f) => n + (f.pages || 0), 0) });
     }) } };
   }
   if (!post && !q.lot_id) return { status: 200, body: { limites: M.params(await deps.params()), lecture_disponible: !!deps.lectureDisponible() } };
@@ -108,7 +111,7 @@ async function traiter(req, deps) {
         // Lecture indisponible : dite, rien n'est lu ni écrit ; la saisie à la main reste.
         if (!r || r.configure === false) return { status: 200, body: { lecture_indisponible: true, fichier: f.n, page: p } };
         const n = M.lireReponse(r.brut);
-        lecture = n.illisible ? { n: p, echec: n.illisible } : { n: p, type: n.type, certificats: n.certificats };
+        lecture = n.illisible ? { n: p, echec: n.illisible } : { n: p, type: n.type, certificats: n.certificats, classement: n.classement, incertain: n.incertain, rendus: n.rendus };
       } catch (e) { lecture = { n: p, echec: "lecture impossible : le service de lecture n'a pas répondu pour cette page" }; }
       f.lectures[p] = lecture; f.lues = Object.keys(f.lectures).length;
       if (f.lues >= f.pages && !f.assemble) {

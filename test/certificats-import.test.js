@@ -74,7 +74,17 @@ function L(rv, id) { return rv.body.lignes.filter(function (x) { return x.id ===
   var piege = M.lireReponse(JSON.stringify(LECTURES.invente)).certificats[0];
   eq('date impossible ou mal formée : non lue, confiance 0, jamais redressée', [piege.lu.date_obtention, piege.lu.date_validite, piege.confiances.date_obtention, piege.confiances.date_validite], [null, null, 0, 0]);
   check('réponse non JSON : illisible, pas une liste vide', !!M.lireReponse('pas du json').illisible);
-  eq('page « autre » : aucun certificat inventé', M.lireReponse(JSON.stringify({ type: 'autre', certificats: [cert('X Y', 'Z', 'O', '2025-01-01', null)] })).certificats.length, 0);
+  // Premier lot réel (23/12/2026) : 12 certificats d'examen sur 15 classés « autre » et perdus.
+  var ra = M.lireReponse(JSON.stringify({ type: 'autre', certificats: [cert('X Y', 'Z', 'O', '2025-01-01', null)] }));
+  eq('page classée « autre » MAIS un titulaire et un intitulé sont rendus : gardée, à revoir (confiances plafonnées à 50), classement d\'origine gardé', [ra.type, ra.certificats.length, ra.incertain, ra.classement, Math.max.apply(null, Object.keys(ra.certificats[0].confiances).map(function (k) { return ra.certificats[0].confiances[k]; })), ra.certificats[0].lu.titulaire], ['certificat', 1, true, 'autre', 50, 'X Y']);
+  var ri = M.lireReponse(JSON.stringify({ type: 'exam_certificate', certificats: [cert('X Y', 'Z', 'O', '2025-01-01', null)] }));
+  eq('classement inconnu du module avec un certificat rendu : gardé, à revoir', [ri.type, ri.incertain, ri.certificats.length], ['certificat', true, 1]);
+  eq('page « autre » sans titulaire ni intitulé (une date seule) : reste sans certificat, rien n\'est inventé', [M.lireReponse(JSON.stringify({ type: 'autre', certificats: [cert(null, null, 'O', '2025-01-01', null)] })).certificats.length, M.lireReponse(JSON.stringify({ type: 'autre', certificats: [] })).type, M.lireReponse(JSON.stringify({ type: 'vierge', certificats: [] })).type], [0, 'autre', 'vierge']);
+  var rs = M.lireReponse(JSON.stringify({ type: 'certificat', certificats: [cert('X Y', 'Z', 'O', '2025-01-01', null)] }));
+  eq('page classée « certificat » : inchangée, jamais plafonnée', [rs.incertain, rs.classement, rs.certificats[0].confiances.titulaire > 50], [false, 'certificat', true]);
+  var lr = { id: 'LX', fichier: 1, pages: [1], lu: ra.certificats[0].lu, confiances: ra.certificats[0].confiances };
+  eq('une ligne gardée « à revoir » n\'est jamais sûre', M.revueLigne(lr, ANNUAIRE, [], {}).sure, false);
+  check('consigne : un certificat d\'examen d\'éditeur, en anglais, EST un certificat', /Exam Certificate/.test(require('../api/lib/ocr-certificat.js').PROMPT_CERTIFICAT) && /n'est JAMAIS « autre »/.test(require('../api/lib/ocr-certificat.js').PROMPT_CERTIFICAT));
   eq('une fiche active exacte, sans casse ni ordre : proposée', [M.rapprocher('EXEMPLE Salma', ANNUAIRE).etat, M.rapprocher('Salma Exemple', ANNUAIRE).personne.cle], ['propose', 'aaaaaaaaaaaaaaaa']);
   var deux = M.rapprocher('Y. Modele', ANNUAIRE);
   eq('PIÈGE nom approchant de deux fiches : à choisir, 2 candidats, personne non posée', [deux.etat, deux.candidats.length, deux.personne], ['a_choisir', 2, null]);

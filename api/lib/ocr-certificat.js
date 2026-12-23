@@ -21,6 +21,9 @@ const PROMPT_CERTIFICAT = [
   '      "confiances": { "titulaire":0-100, "intitule":0-100, "organisme":0-100, "date_obtention":0-100, "date_validite":0-100 } } ] }',
   "« certificat » : la page porte un ou plusieurs certificats (un objet par certificat, dans l'ordre de la page). « suite » : la page continue le",
   "certificat de la page précédente (verso, annexe, signature seule). « vierge » : page sans texte utile. « autre » : tout autre document.",
+  "Est un « certificat », en français, en anglais ou en toute autre langue : un certificat ou une attestation de réussite à un examen (« Exam Certificate »,",
+  "« Certification », « Certificate of Achievement », « Certificate of Completion »), une certification d'éditeur ou de constructeur, un relevé qui atteste",
+  "qu'une personne nommée a réussi ou détient une certification. Un tel document n'est JAMAIS « autre », même sans tampon ni signature manuscrite.",
   "N'INVENTE JAMAIS une valeur absente : champ illisible ou absent → null et confiance 0. Ne calcule aucune date : une durée de validité sans",
   "date de fin écrite laisse date_validite à null. Une date partielle (mois ou année seuls) → null. 100 = parfaitement lisible ; <80 = incertain."
 ].join("\n");

@@ -73,8 +73,16 @@
       for (k = 0; k < CHAMPS.length; k++) { confiances[CHAMPS[k]] = lu[CHAMPS[k]] == null ? 0 : conf(cf[CHAMPS[k]]); if (lu[CHAMPS[k]] != null) rien = false; }
       if (!rien) out.push({ lu: lu, confiances: confiances });
     }
+    /* Premier lot réel (23/12/2026) : douze certificats d'examen sur quinze étaient classés « autre » et perdus. Une page que la lecture ne classe pas
+     * « certificat » mais dont elle rend un titulaire ou un intitulé n'est plus jetée : elle devient un certificat À REVOIR — confiances plafonnées à 50,
+     * donc jamais « sûre » : la personne vérifie sur la page. Une page sans rien de lu reste sans certificat. Le classement d'origine est gardé (classement). */
+    var classement = type, incertain = false;
+    if (type !== 'certificat' && out.length) {
+      var utile = []; for (i = 0; i < out.length; i++) if (out[i].lu.titulaire != null || out[i].lu.intitule != null) utile.push(out[i]);
+      if (utile.length) { out = utile; type = 'certificat'; incertain = true; for (i = 0; i < out.length; i++) for (k = 0; k < CHAMPS.length; k++) out[i].confiances[CHAMPS[k]] = Math.min(out[i].confiances[CHAMPS[k]], 50); }
+    }
     if (type === 'certificat' && !out.length) type = 'autre';
-    return { type: type, certificats: type === 'certificat' ? out : [] };
+    return { type: type, certificats: type === 'certificat' ? out : [], classement: classement, incertain: incertain, rendus: L.length };
   }
   /* Pages lues d'un fichier → lignes : une ligne par certificat ; une page « suite » rejoint l'attestation du dernier certificat de la page d'avant.
    * pages = [{ n, type, certificats, echec }] ; rend { lignes: [{ pages, lu, confiances }], sans_certificat: [n], echecs: [{ n, motif }] }. */
