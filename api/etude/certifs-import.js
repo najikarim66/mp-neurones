@@ -112,7 +112,7 @@ async function traiter(req, deps) {
         if (!r || r.configure === false) return { status: 200, body: { lecture_indisponible: true, fichier: f.n, page: p } };
         const n = M.lireReponse(r.brut);
         lecture = n.illisible ? { n: p, echec: n.illisible } : { n: p, type: n.type, certificats: n.certificats, classement: n.classement, incertain: n.incertain, rendus: n.rendus };
-      } catch (e) { lecture = { n: p, echec: "lecture impossible : le service de lecture n'a pas répondu pour cette page" }; }
+      } catch (e) { lecture = { n: p, echec: e && e.pdf_protege ? e.message : "lecture impossible : le service de lecture n'a pas répondu pour cette page" }; }
       f.lectures[p] = lecture; f.lues = Object.keys(f.lectures).length;
       if (f.lues >= f.pages && !f.assemble) {
         const g = M.lignesDuFichier(Object.keys(f.lectures).map((k) => f.lectures[k]));
