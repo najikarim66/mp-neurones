@@ -1,0 +1,31 @@
+name: Gate trace des enregistrements
+
+# Garde-fou : trace de chaque enregistrement (boite MP message 030, 23/12/2026). Ce job EXECUTE la regle pure (une ligne par ecriture :
+# qui, quand, route, geste, fiche, reussi / refuse / en erreur, motif ; jamais une valeur saisie) et verifie que la trace est posee a la
+# sortie du point d'entree unique de l'API, qu'une panne de la trace n'empeche jamais un enregistrement et que la relecture est reservee au DG.
+
+on:
+  push:
+    paths:
+      - 'api/lib/trace-enregistrements.js'
+      - 'api/index.js'
+      - 'api/tracesEnregistrements/**'
+      - 'test/trace-enregistrements.test.js'
+      - '.github/workflows/trace-enregistrements-gate.yml'
+  pull_request:
+    paths:
+      - 'api/lib/trace-enregistrements.js'
+      - 'api/index.js'
+      - 'api/tracesEnregistrements/**'
+      - 'test/trace-enregistrements.test.js'
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Gate trace des enregistrements (node, sans dependances)
+        run: node test/trace-enregistrements.test.js

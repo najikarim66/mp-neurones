@@ -56,7 +56,9 @@ async function traiter(req, deps) {
     const P = await deps.params(), A = await lireAnnuaire(deps), existants = await deps.certifications.lister();
     const lots = (await deps.lots.lister()).filter((l) => l && l.type_doc === "lot_certificats").sort((x, y) => (x.cree_le < y.cree_le ? 1 : -1));
     return { status: 200, body: { nombre: lots.length, annuaire_illisible: A.personnes ? null : A.illisible, lots: lots.slice(0, 20).map((l) => {
-      const b = M.bilan(l, (l.lignes || []).map((x) => M.revueLigne(x, A.personnes, existants, P)));
+      /* Une ligne confirmée a créé sa fiche : la comparer à elle-même la donnait « doublon », donc jamais sûre (compteur à 0 au premier lot réel). */
+      const autres = existants.filter((f) => !(f && f.origine && f.origine.lot_id === l.id));
+      const b = M.bilan(l, (l.lignes || []).map((x) => M.revueLigne(x, A.personnes, autres, P)));
       // Comment la lecture a classé les pages restées sans certificat (nombres seulement) — pour dire POURQUOI un certificat ne ressort pas en ligne.
       const classes = { suite: 0, vierge: 0, autre: 0 }; let reclassees = 0;
       (l.fichiers || []).forEach((f) => { (f.sans_certificat || []).forEach((p) => { const x = (f.lectures || {})[p]; const t = x && classes[x.type] != null ? x.type : "autre"; classes[t]++; }); Object.keys(f.lectures || {}).forEach((p) => { if (f.lectures[p] && f.lectures[p].incertain) reclassees++; }); });

@@ -80,8 +80,20 @@ var autres = fichiers.map(function (f) { return fs.readFileSync(path.join(racine
 check('aucune autre voie d\'écriture dans le front (XMLHttpRequest, sendBeacon)', !/XMLHttpRequest|sendBeacon/.test(autres));
 function compter(re) { return (autres.match(re) || []).length; }
 var invites = { confirm: compter(/(^|[^A-Za-z_.])confirm\(/g), prompt: compter(/(^|[^A-Za-z_.])prompt\(/g) };
-console.log('  invites du navigateur AVANT un geste, restantes : confirm ' + invites.confirm + ', prompt ' + invites.prompt);
-check('CLIQUET : les invites du navigateur avant un geste ne peuvent plus augmenter (confirm ≤ 18, prompt ≤ 1)', invites.confirm <= 18 && invites.prompt <= 1, JSON.stringify(invites));
+/* Message 030 (23/12/2026) : les 18 confirm() et le prompt() sont remplacés par la demande dans la page. Le cliquet est à ZÉRO. */
+eq('CLIQUET : plus AUCUNE invite du navigateur dans le front (confirm, prompt)', invites, { confirm: 0, prompt: 0 });
+check('les demandes passent par le composant (18 demandes dans la page)', compter(/MPAccuse\.(rejouer|demander)\(/g) >= 18, String(compter(/MPAccuse\.(rejouer|demander)\(/g)));
+
+console.log('\n=== Demander avant d\'agir : dans la page, ce qui sera fait, ce qui ne pourra pas être rétabli ===');
+var hd = A.htmlDemande({ titre: 'Supprimer ce marché ?', texte: 'Marché « MRC-1 ».', perdu: 'La fiche du marché et ses 2 décompte(s).', bouton: 'Supprimer le marché', danger: true });
+check('une demande est annoncée comme telle (alertdialog, modale, titre et texte reliés)', /role="alertdialog"/.test(hd) && /aria-modal="true"/.test(hd) && /aria-labelledby="acc-d-titre"/.test(hd) && /aria-describedby="acc-d-texte"/.test(hd));
+check('une suppression dit ce qui sera supprimé et que cela ne pourra pas être rétabli — en mots', /Ne pourra pas être rétabli/.test(hd) && /La fiche du marché et ses 2 décompte\(s\)/.test(hd));
+check('deux boutons nommés par ce qu\'ils font : « Non, revenir » d\'abord, puis le geste', hd.indexOf('Non, revenir') > 0 && hd.indexOf('Non, revenir') < hd.indexOf('Supprimer le marché') && /class="acc-b oui danger"/.test(hd));
+var hs = A.htmlDemande({ titre: 'Demander la mainlevée ?', saisie: { libelle: 'Motif de la mainlevée (obligatoire)', aide: 'Par exemple : résiliation.', min: 5 }, bouton: 'Demander la mainlevée' });
+check('une saisie obligatoire a son libellé relié au champ, son aide et sa zone de refus annoncée', /<label for="acc-d-saisie">Motif de la mainlevée \(obligatoire\)<\/label>/.test(hs) && /id="acc-d-saisie"/.test(hs) && /role="alert"/.test(hs) && /Par exemple : résiliation\./.test(hs));
+check('le texte d\'une demande est échappé', A.htmlDemande({ titre: '<i>x</i>', texte: '<b>y</b>' }).indexOf('<b>y</b>') < 0);
+check('aucune couleur écrite dans la demande : jetons de la charte seulement', !/#[0-9a-fA-F]{3,8}\b/.test(A.CSS_DEMANDE) && !/rgb\(/.test(A.CSS_DEMANDE));
+check('l\'accord n\'est rendu qu\'UNE fois (une fonction rejouée ne peut pas être confirmée deux fois)', A.accordee() === null);
 
 console.log('\n---------------------------------------------------------------');
 if (fails.length) { console.log('ROUGE : ' + fails.length + ' / ' + count + ' échecs -> ' + fails.join(' | ')); process.exit(1); }

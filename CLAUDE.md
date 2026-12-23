@@ -212,8 +212,23 @@
   fenêtre ne se ferme pas, la saisie reste, le bouton est rendu. **Toute écriture nouvelle passe par `apiFetch`** : un `fetch(` direct qui écrit se met dans
   `MPAccuse.requete(url, methode, corps, function(){ return fetch(...); })`, sinon la gate `accuse` (cliquet) est rouge. Une création qui échoue retire sa
   fiche de l'écran (plus de fiche fantôme prise pour un doublon). Gates : `test/accuse.test.js` (règles pures + cliquet) et `e2e/accuse.spec.js`. Restent,
-  comptés par la gate et qui ne peuvent plus augmenter : 18 `confirm()` et 1 `prompt()` du navigateur AVANT un geste (suppressions surtout).
-- CI : 31 workflows « Gate … » (un par fichier, sur `pull_request` et `main`, filtrés par chemins) + le workflow Azure Static Web Apps, qui
+  depuis le message 030 : PLUS AUCUNE invite du navigateur (cliquet à zéro `confirm()` et zéro `prompt()`).
+- **Demander avant d'agir, dans la page** (boîte MP message 030, 23/12/2026) : `MPAccuse.demander(o, siOui)` (`role=alertdialog`, « Non, revenir » a le curseur,
+  Échap = non) avec `o = { titre, texte, perdu, suite, bouton, danger, saisie: { libelle, aide, min } }` — une suppression dit ce qui sera supprimé et ce qui
+  ne pourra pas être rétabli (`perdu`). Dans une fonction nommée : `if(!MPAccuse.accordee()){MPAccuse.rejouer(maFonction,arguments,{…});return;}` — la fonction
+  demande, s'arrête, et est REJOUÉE avec les mêmes arguments quand la personne dit oui (`accordee()` rend l'accord une seule fois, avec `valeur` pour une
+  saisie). Ne JAMAIS remettre `confirm()`, `prompt()` ni `alert()` du navigateur : la gate `accuse` est à zéro.
+- **Trace de chaque enregistrement** (message 030) : `api/lib/trace-enregistrements.js`, posée à la SORTIE du point d'entrée unique (`module.exports` de
+  `api/index.js` = `traiterRequete` puis `tracer`, l'exception éventuelle relancée ensuite). Une ligne par requête qui écrit dans le conteneur `mp_traces`
+  (partition `/jour`, durée de vie par ligne) : `par`, `le`, `route`, `methode`, `geste` (l'`action` du corps, sinon enregistrer / supprimer), `fiche { genre,
+  id, par }`, `resultat` (reussi | refuse | erreur — une réponse 200 `ok: false` est un refus), `code`, `motif`. JAMAIS une valeur saisie : du corps on ne lit
+  que `action` et des identifiants. Conservation `trace_conservation_jours` (défaut 90, `POST /api/parametres-mp`, DG). Écriture bornée à 2 s, toute erreur
+  avalée : une panne de la trace n'empêche jamais un enregistrement. Relecture DG : `GET /api/traces-enregistrements?jour=&heure_debut=&heure_fin=&fiche=`
+  (nombres puis lignes, jamais l'identifiant d'une fiche). Ne voit pas ce qui n'atteint pas le serveur (réseau coupé) : cela, seul l'écran le dit.
+- **Un document demandé en entier n'est jamais réécrit** (premier lot réel de certificats, 23/12/2026) : `lot-pdf.extrairePages` rend le fichier d'origine
+  octet pour octet quand toutes ses pages sont demandées dans l'ordre ; une PARTIE d'un PDF protégé est refusée par son nom (`pdf_protege`), jamais rendue en
+  page blanche. Une création qui échoue (marché, avenant) retire sa fiche de l'écran.
+- CI : 32 workflows « Gate … » (un par fichier, sur `pull_request` et `main`, filtrés par chemins) + le workflow Azure Static Web Apps, qui
   enchaîne AVANT le build : `node public/charte/outils/verifier-copie.cjs`, `node public/charte/outils/scan-hex.cjs --cliquet
   test/charte-cliquet-hex.json`, `node test/front-es5.test.js`, `node test/garde-version.test.js`. **Décision 011 (21/12/2026) : plus de déploiement de préproduction sur les PR** — sur l'événement `pull_request` ce workflow joue ses gates et s'arrête (étapes OIDC et « Build And Deploy » conditionnées à `push`) ; seul le run de **main** déploie. Tous les runs d'une PR doivent être VERTS : on ne tolère plus aucun rouge (l'ancienne tolérance « maximum number of staging environments » / Oryx est caduque).
 - Tout calcul nouveau extrait sa logique pure dans un module chargé par le navigateur ET par node (`public/echeances.js`,

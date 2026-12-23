@@ -154,8 +154,58 @@ async function getRoleFromDb(email) {
   } catch (e) { return null; }
 }
 
+/* ---------- Trace de chaque enregistrement (boîte MP message 030, 23/12/2026) ----------
+   Le point d'entrée est UN : toute requête qui écrit laisse une ligne (qui, quand, route, geste, fiche, réussi / refusé / en erreur, motif),
+   posée APRÈS le traitement, sans aucune valeur saisie. Une panne de la trace n'empêche jamais un enregistrement. */
+const TRACE = require("./lib/trace-enregistrements.js");
+let _tracePret = null, _traceJours = { le: 0, n: TRACE.JOURS_DEFAUT };
+async function conteneurTraces() {
+  if (!_tracePret) _tracePret = getDb().containers.createIfNotExists({ id: TRACE.CONTENEUR, partitionKey: { paths: ["/jour"] }, defaultTtl: -1 }).then((r) => r.container).catch((e) => { _tracePret = null; throw e; });
+  return _tracePret;
+}
+async function joursDeConservation() {
+  if (Date.now() - _traceJours.le < 10 * 60 * 1000) return _traceJours.n;
+  let n = TRACE.JOURS_DEFAUT;
+  try { const d = (await getDb().container("mp_config").item("parametres", "parametres").read()).resource; n = TRACE.jours(d && d.trace_conservation_jours); } catch (e) { n = TRACE.JOURS_DEFAUT; }
+  _traceJours = { le: Date.now(), n: n }; return n;
+}
+async function tracer(context, req, fn, exception) {
+  try {
+    const methode = String((req && req.method) || "GET").toUpperCase();
+    if (methode === "GET" || methode === "HEAD" || methode === "OPTIONS") return;
+    const u = getAuthenticatedUser(req);
+    const doc = TRACE.ligne({ req: req, res: context.res, fn: fn, auteur: u ? u.userDetails : null, jours: await joursDeConservation(), exception: exception || null });
+    await TRACE.ecrire(doc, { ecrire: async (d) => (await conteneurTraces()).items.create(d), avertir: (m) => context.log.warn(m) });
+  } catch (e) { /* la trace ne fait jamais échouer une requête */ }
+}
 module.exports = async function (context, req) {
   const fn = context.executionContext.functionName;
+  let exception = null;
+  try { await traiterRequete(context, req, fn); } catch (e) { exception = e; }
+  await tracer(context, req, fn, exception);
+  if (exception) throw exception;
+};
+/* Exposé pour les gates : le traitement sans la trace, et la trace seule. */
+module.exports.tracer = tracer;
+
+async function traiterRequete(context, req, fn) {
+
+  // Relecture de la trace : GET /api/traces-enregistrements?jour=AAAA-MM-JJ[&heure_debut=HH:MM&heure_fin=HH:MM][&fiche=<identifiant>] — DG seul.
+  // Des nombres (par résultat, par geste), puis les lignes ; l'identifiant d'une fiche n'est jamais rendu, on dit seulement si la ligne la désigne.
+  if (fn === "tracesEnregistrements") {
+    try {
+      const user = getAuthenticatedUser(req);
+      if (!MPMainlevee.principalAutorise(user)) { context.res = { status: 401, body: { error: "Authentification requise" } }; return; }
+      const role = await getRoleFromDb(user.userDetails);
+      if (!MPMainlevee.peutBasculerGarde(role)) { context.res = { status: 403, body: { error: "Reserve au DG" } }; return; }
+      const q = req.query || {}, jour = /^\d{4}-\d\d-\d\d$/.test(String(q.jour || "")) ? String(q.jour) : new Date().toISOString().slice(0, 10);
+      const hd = /^\d\d:\d\d$/.test(String(q.heure_debut || "")) ? q.heure_debut : "00:00", hf = /^\d\d:\d\d$/.test(String(q.heure_fin || "")) ? q.heure_fin : "23:59";
+      const c = await conteneurTraces();
+      const lignes = (await c.items.query({ query: "SELECT * FROM c WHERE c.jour = @j AND c.le >= @a AND c.le <= @b", parameters: [{ name: "@j", value: jour }, { name: "@a", value: jour + "T" + hd + ":00.000Z" }, { name: "@b", value: jour + "T" + hf + ":59.999Z" }] }, { partitionKey: jour }).fetchAll()).resources;
+      context.res = { status: 200, headers: { "Cache-Control": "no-store" }, body: Object.assign({ jour: jour, de: hd, a: hf, conservation_jours: await joursDeConservation() }, TRACE.synthese(lignes, { fiche: q.fiche ? String(q.fiche) : null })) };
+    } catch (e) { context.log.error("tracesEnregistrements error:", e.message); context.res = { status: 500, body: { error: e.message } }; }
+    return;
+  }
 
   // Étude d'AO automatisée et dossier de réponse (lot du 01/11/2026) : routes dans etude/routes.js.
   if (ETUDE_FNS.has(fn)) {
@@ -906,6 +956,18 @@ module.exports = async function (context, req) {
       if ((req.method || "GET").toUpperCase() !== "POST") { context.res = { status: 405, body: { error: "Method not allowed (use POST)" } }; return; }
       const role = await getRoleFromDb(user.userDetails);
       if (!MPMainlevee.peutBasculerGarde(role)) { context.res = { status: 403, body: { error: "Reserve au DG" } }; return; }
+      if ((req.body || {}).trace_conservation_jours != null) {
+        // Durée de conservation de la trace des enregistrements (message 030) : 1 à 3650 jours, 90 par défaut ; vaut pour les lignes écrites ensuite.
+        const tj = Number(req.body.trace_conservation_jours);
+        if (!Number.isInteger(tj) || tj < 1 || tj > 3650) { context.res = { status: 400, body: { error: "trace_conservation_jours : entier de 1 a 3650" } }; return; }
+        const ct = (await getDb().containers.createIfNotExists({ id: "mp_config", partitionKey: { paths: ["/id"] } })).container;
+        let dt = null; try { dt = (await ct.item("parametres", "parametres").read()).resource; } catch (e) { dt = null; }
+        if (!dt) dt = { id: "parametres" };
+        dt.trace_conservation_jours = tj; dt.trace_conservation_par = user.userDetails || null; dt.trace_conservation_le = new Date().toISOString();
+        await ct.items.upsert(dt); _traceJours = { le: 0, n: tj };
+        context.res = { status: 200, body: { ok: true, trace_conservation_jours: tj } };
+        return;
+      }
       const d = Number((req.body || {}).delai_alerte_banque_jours);
       if (!Number.isInteger(d) || d < 1 || d > 120) { context.res = { status: 400, body: { error: "delai_alerte_banque_jours : entier de 1 a 120" } }; return; }
       const cc = (await getDb().containers.createIfNotExists({ id: "mp_config", partitionKey: { paths: ["/id"] } })).container;
@@ -1827,4 +1889,4 @@ module.exports = async function (context, req) {
   }
 
   context.res = { status: 404, body: { error: "Unknown function" } };
-};
+}

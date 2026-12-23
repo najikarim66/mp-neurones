@@ -42,6 +42,9 @@ test('demande DCE sans réponse : bouton interrompu relançable ; demande récen
   await expect(enCours).toHaveJSProperty('tagName', 'SPAN'); // pas de bouton : aucune relance possible
 
   await interrompu.click();
+  // Message 030 : la demande de confirmation est dans la page (plus d'invite du navigateur).
+  await expect(page.locator('#accuse-demande [data-acc-d-titre]')).toHaveText('Demander le dossier de consultation ?');
+  await page.locator('#accuse-demande [data-acc-d="oui"]').click();
   await expect.poll(() => declenches.length).toBe(1);
   expect(declenches[0]).toEqual({ ref_consultation: '9000001', org_acronyme: 'zz1', cosmos_doc_id: 'veille_test_1' });
   await expect(page.locator('[data-dce="interrompu"]')).toHaveCount(0); // repasse en cours

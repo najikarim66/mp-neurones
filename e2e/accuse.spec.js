@@ -158,3 +158,66 @@ test('au téléphone : l\'accusé tient dans la fenêtre, au-dessus de la fiche 
   const m = await ko.evaluate((el) => { const r = el.getBoundingClientRect(); const dessus = document.elementFromPoint(r.left + r.width / 2, r.top + 10); return [Math.round(r.left) >= 0, Math.round(r.right) <= window.innerWidth, el.contains(dessus), parseFloat(getComputedStyle(el.querySelector('[data-acc-suite]')).fontSize) >= 12]; });
   expect(m).toEqual([true, true, true, true]);
 });
+
+/* Message 030 (23/12/2026) : plus aucune invite du navigateur AVANT un geste — la demande est dans la page. */
+test('supprimer un marché : la demande est dans la page, dit ce qui sera supprimé ; « Non » ne fait rien ; « Oui » supprime et le dit', async ({ page }) => {
+  const etat = await monter(page);
+  await page.evaluate(() => delMarche('m1'));
+  const d = page.locator('#accuse-demande [data-acc-demande]');
+  await expect(d).toHaveAttribute('role', 'alertdialog');
+  await expect(d.locator('[data-acc-d-titre]')).toHaveText('Supprimer ce marché ?');
+  await expect(d.locator('[data-acc-d-texte]')).toContainText('MRC-2026-014');
+  await expect(d.locator('[data-acc-d-perdu]')).toContainText('Ne pourra pas être rétabli');
+  await expect(d.locator('[data-acc-d-perdu]')).toContainText('La fiche du marché et ses 0 décompte(s)');
+  // Le bouton sûr a le curseur ; Échap et « Non » ferment sans rien envoyer.
+  await expect(d.locator('[data-acc-d="non"]')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#accuse-demande')).toHaveCount(0);
+  await page.evaluate(() => delMarche('m1'));
+  await page.locator('#accuse-demande [data-acc-d="non"]').click();
+  await expect(page.locator('#accuse-demande')).toHaveCount(0);
+  expect(etat.ecritures.length).toBe(0);
+  // « Oui » : la suppression part, UNE fois, et l'accusé le dit.
+  await page.evaluate(() => delMarche('m1'));
+  await page.locator('#accuse-demande [data-acc-d="oui"]').click();
+  await expect(page.locator('#accuse [data-acc="reussi"] [data-acc-titre]')).toHaveText(/^Supprimé à \d\dh\d\d$/);
+  expect([etat.ecritures.filter((x) => /^DELETE/.test(x)).length, etat.invites]).toEqual([1, 0]);
+});
+
+test('suppression en échec : dite, rien n\'est annoncé comme supprimé', async ({ page }) => {
+  const etat = await monter(page);
+  etat.mode = '500';
+  await page.evaluate(() => delMarche('m1'));
+  await page.locator('#accuse-demande [data-acc-d="oui"]').click();
+  await expect(page.locator('#accuse [data-acc="echec"] [data-acc-titre]')).toContainText('Non enregistré');
+  await expect(page.locator('#accuse [data-acc="reussi"]')).toHaveCount(0);
+  expect(etat.invites).toBe(0);
+});
+
+test('une saisie obligatoire (motif) se fait dans la page : vide ou trop courte, rien ne part ; remplie, le geste part avec elle', async ({ page }) => {
+  const etat = await monter(page);
+  let recu = null;
+  await page.exposeFunction('motifRecu', (v) => { recu = v; });
+  await page.evaluate(() => { window.essaiMotif = function () { var a = MPAccuse.accordee(); if (!a) { MPAccuse.rejouer(window.essaiMotif, arguments, { titre: 'Demander la mainlevée ?', saisie: { libelle: 'Motif (obligatoire)', min: 5 }, bouton: 'Demander' }); return; } window.motifRecu(a.valeur); }; window.essaiMotif(); });
+  const d = page.locator('#accuse-demande [data-acc-demande]');
+  await expect(d.locator('[data-acc-d-saisie]')).toBeFocused();
+  await d.locator('[data-acc-d="oui"]').click();
+  await expect(d.locator('[data-acc-d-refus]')).toContainText('obligatoire');
+  await d.locator('[data-acc-d-saisie]').fill('abc');
+  await d.locator('[data-acc-d="oui"]').click();
+  await expect(d.locator('[data-acc-d-refus]')).toContainText('5 caractères au moins');
+  expect(recu).toBe(null);
+  await d.locator('[data-acc-d-saisie]').fill('  résiliation   du marché ');
+  await d.locator('[data-acc-d="oui"]').click();
+  await expect(page.locator('#accuse-demande')).toHaveCount(0);
+  await expect.poll(() => recu).toBe('résiliation du marché');
+  expect(etat.invites).toBe(0);
+});
+
+test('au téléphone : la demande tient dans la fenêtre, ses boutons sont atteignables', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 700 });
+  await monter(page);
+  await page.evaluate(() => delMarche('m1'));
+  const m = await page.locator('#accuse-demande [data-acc-demande]').evaluate((el) => { const r = el.getBoundingClientRect(), o = el.querySelector('[data-acc-d="oui"]').getBoundingClientRect(); return [r.left >= 0, r.right <= window.innerWidth, o.bottom <= window.innerHeight, parseFloat(getComputedStyle(el.querySelector('p')).fontSize) >= 12]; });
+  expect(m).toEqual([true, true, true, true]);
+});

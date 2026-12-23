@@ -491,7 +491,7 @@ function _enregistrerFiche(doc,msg){
 }
 function enregistrerFicheBanque(nom){_enregistrerFiche(_ficheDepuisDom(nom));}
 function ajouterAgence(nom){var doc=_ficheDepuisDom(nom);doc.agences.push({id:'ag_'+slugBanque(nom)+'-'+Date.now(),nom:'',adresse:'',ville:'',destinataire:'',par_defaut:doc.agences.length===0,statut:'confirmee',sources:[]});S.banques=(S.banques||[]).filter(function(b){return MPMainlevee.normaliserNomBanque(b.nom)!==MPMainlevee.normaliserNomBanque(nom);}).concat([doc]);render();setTimeout(function(){ouvrirFicheBanque(nom);},50);}
-function retirerAgence(nom,i){var doc=_ficheDepuisDom(nom);var a=doc.agences[i];if(!a)return;if(!confirm('Retirer l\'agence « '+(a.nom||'sans nom')+' » de la fiche '+nom+' ?'))return;doc.agences.splice(i,1);_enregistrerFiche(doc,'Agence retirée');}
+function retirerAgence(nom,i){var doc=_ficheDepuisDom(nom);var a=doc.agences[i];if(!a)return;if(!MPAccuse.accordee()){MPAccuse.rejouer(retirerAgence,arguments,{titre:'Retirer cette agence ?',texte:'Agence « '+(a.nom||'sans nom')+' » de la fiche '+nom+'.',perdu:'Son adresse et son destinataire, saisis sur cette fiche. Les cautions qui la désignaient reviendront à l\'agence par défaut de la banque.',bouton:'Retirer l\'agence',danger:true});return;}doc.agences.splice(i,1);_enregistrerFiche(doc,'Agence retirée');}
 function confirmerAgence(nom,i){var doc=_ficheDepuisDom(nom);var a=doc.agences[i];if(!a)return;if(!MPMainlevee.agenceComplete(a)){toast('Nom et adresse requis avant confirmation',false);return;}a.statut='confirmee';if(!doc.agences.some(function(x){return x.par_defaut;}))a.par_defaut=true;_enregistrerFiche(doc,'Agence confirmée');}
 function confirmerToutesAgences(nom){var bq=_banqueDoc(nom);if(!bq)return;apiFetch('/api/banques-referentiel',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirmer_tout:true,banque_id:bq.id})}).then(function(){return apiList('banques');}).then(function(bs){S.banques=bs;render();toast('Agences confirmées');}).catch(function(e){toast('Refusé : '+e.message,false);});}
 /* Lecture des actes scannés par lots (limite serveur) : propose agence et adresse « à confirmer ». */
@@ -674,9 +674,9 @@ function handleImport(e){
   r.onload=function(ev){
     try{var d=JSON.parse(ev.target.result);
       if(!d.marches)throw new Error('Format invalide');
-      if(!confirm('Restaurer cette sauvegarde?'))return;
       var iA=d.aos||[], iM=d.marches||[], iC=d.cautions||[], iP=d.paiements||[];
-      Promise.all([saveMany('aos',iA), saveMany('marches',iM), saveMany('cautions',iC), saveMany('paiements',iP)]).then(function(){sbStats();render();toast('Sauvegarde restauree (synchronisee Cosmos)');}).catch(function(e){toast('Erreur import: '+e.message);});
+      MPAccuse.demander({titre:'Restaurer cette sauvegarde ?',texte:'Le fichier contient '+iA.length+' appel(s) d\'offres, '+iM.length+' marché(s), '+iC.length+' caution(s) et '+iP.length+' décompte(s). Chaque fiche du fichier REMPLACE la fiche de même identifiant dans MP ; les fiches absentes du fichier ne sont pas touchées.',perdu:'L\'état actuel des fiches remplacées. Faites d\'abord une sauvegarde si vous n\'en avez pas.',bouton:'Restaurer',danger:true},function(){
+      Promise.all([saveMany('aos',iA), saveMany('marches',iM), saveMany('cautions',iC), saveMany('paiements',iP)]).then(function(){sbStats();render();toast('Sauvegarde restauree (synchronisee Cosmos)');}).catch(function(e){toast('Erreur import: '+e.message);});});
     }catch(err){toast('Fichier invalide',false);}
   };
   r.readAsText(file);e.target.value='';
@@ -704,8 +704,7 @@ function exportCSV(type){
 }
 function dlFile(name,content,mime){var a=document.createElement('a');a.href=URL.createObjectURL(new Blob([content],{type:mime}));a.download=name;a.click();URL.revokeObjectURL(a.href);}
 function resetDemo(){
-  if(!confirm('Reinitialiser avec les donnees de demonstration?'))return;
-  toast('Fonction desactivee (mode Cosmos - saisir manuellement)');
+  toast('Fonction désactivée : les données de démonstration ne se rechargent plus (saisie à la main).');
 }
 
 // NAVIGATION
@@ -949,7 +948,7 @@ function editAO(id){
 }
 function attribuerAO(id){
   var a=S.aos.find(function(x){return x.id===id;});if(!a)return;
-  if(!confirm("Attribuer l'AO '"+a.ref+"' et creer le marche?"))return;
+  if(!MPAccuse.accordee()){MPAccuse.rejouer(attribuerAO,arguments,{titre:'Attribuer cet appel d\'offres et créer le marché ?',texte:'Appel d\'offres « '+(a.ref||'')+' ». Un marché est créé à partir de lui ; sa caution provisoire, si elle est active, passe en « mainlevée demandée ».',suite:'Le marché créé se modifie ensuite comme tout marché. L\'attribution ne s\'annule pas d\'un clic.',bouton:'Attribuer et créer le marché'});return;}
   var yr=new Date().getFullYear();var newId=nidStr('m');
   S.marches.push({id:newId,ref:'MRC-'+yr+'-'+String(newId).padStart(3,'0'),titre:a.objet,maitre_ouvrage:a.maitre_ouvrage,objet:a.objet,montant:a.budget_estime||0,type:a.type,statut:'en_cours',date_attribution:new Date().toISOString().slice(0,10),date_commencement:null,delai_execution:null,date_fin_calculee:null,date_reception_provisoire:null,date_reception_definitive:null,avancement:0,garantie:5,ordres_service:[]});
   a.statut='attribue';a.marche_id=newId;
@@ -962,7 +961,7 @@ function attribuerAO(id){
   var newMarche=S.marches[S.marches.length-1];Promise.all([saveItem('marches',newMarche), saveItem('aos',a)]).then(function(){sbStats();render();toast('Marche cree - caution prov. en attente de liberation effective');rappelRattacherERP();closeMod();}).catch(function(e){S.marches=S.marches.filter(function(x){return x.id!==newId;});toast('Erreur creation marche');});
 }
 function delAO(id){
-  if(!confirm('Supprimer cet AO?'))return;
+  if(!MPAccuse.accordee()){MPAccuse.rejouer(delAO,arguments,{titre:'Supprimer cet appel d\'offres ?',texte:'Appel d\'offres « '+(((S.aos.find(function(x){return String(x.id)===String(id);})||{}).ref)||'référence non renseignée')+' ».',perdu:'La fiche de l\'appel d\'offres, avec sa caution provisoire et ses pièces saisies. Le marché déjà créé à partir de lui, s\'il existe, n\'est pas touché.',bouton:'Supprimer l\'appel d\'offres',danger:true});return;}
   var f=S.aos.find(function(a){return String(a.id)===String(id);});
   deleteItem('aos',id).then(function(){
     sbStats();render();toast('AO supprime');
@@ -1185,7 +1184,7 @@ function showAddAvenant(marcheId){
       refreshAvenantsInModal(marcheId);
       /* Si la modal d'edition est ouverte, mettre a jour le champ date fin affiche */
       if(_editingMarcheId===marcheId){updateDFC();}
-    }).catch(function(e){toast('Erreur: '+e.message);});
+    }).catch(function(e){/* rien n'est créé au serveur : l'avenant ne reste pas à l'écran */S.avenants=S.avenants.filter(function(x){return x!==newAv;});toast('Erreur: '+e.message,false);});
   });
 }
 
@@ -1232,7 +1231,7 @@ function showEditAvenant(id){
 
 // ─── Suppression avenant ─────────────────────────────────────────
 function delAvenant(id){
-  if(!confirm('Supprimer cet avenant ?'))return;
+  if(!MPAccuse.accordee()){MPAccuse.rejouer(delAvenant,arguments,{titre:'Supprimer cet avenant ?',texte:'L\'avenant est retiré du marché ; la date de fin du marché est recalculée sans lui.',perdu:'L\'avenant et ce qui y était saisi (objet, montant, délai supplémentaire).',bouton:'Supprimer l\'avenant',danger:true});return;}
   var av=(S.avenants||[]).find(function(a){return a.id===id;});
   if(!av){toast('Avenant introuvable');return;}
   var marcheId=av.marche_id;
@@ -1324,7 +1323,7 @@ function delMarche(id){
      supprime pas : les annuler d'abord (motif, archive), sinon rien n'est touché. */
   var cautionsDuMarche=S.cautions.filter(function(x){return x.marche_id===id;});
   if(cautionsDuMarche.length){alert('Le marché '+m.ref+' porte '+cautionsDuMarche.length+' caution(s). Une caution ne se supprime pas : annuler d\'abord chaque caution (bouton « Annuler », motif obligatoire), puis supprimer le marché. Rien n\'a été supprimé.');return;}
-  if(!confirm('Supprimer "'+m.ref+'"? Ses paiements seront aussi supprimes.'))return;
+  if(!MPAccuse.accordee()){MPAccuse.rejouer(delMarche,arguments,{titre:'Supprimer ce marché ?',texte:'Marché « '+(m.ref||'')+' »'+(m.titre?' — '+m.titre:'')+'.',perdu:'La fiche du marché et ses '+S.paiements.filter(function(x){return x.marche_id===id;}).length+' décompte(s). Aucune trace n\'en reste dans MP.',bouton:'Supprimer le marché',danger:true});return;}
   var paiementsToDelete=S.paiements.filter(function(x){return x.marche_id===id;});
   var delP=paiementsToDelete.map(function(p){return deleteItem('paiements',p.id,p.marche_id);});
   Promise.all(delP).then(function(){return deleteItem('marches',id);}).then(function(){sbStats();render();toast('Marche supprime');}).catch(function(e){toast('Erreur suppression: '+e.message);});
@@ -1767,7 +1766,7 @@ function deposerPV(marcheId){
   var okTypes={'application/pdf':1,'image/jpeg':1,'image/png':1};
   if(!okTypes[file.type]){toast('Type non autorise (PDF, JPG ou PNG)',false);return;}
   if(file.size>20*1024*1024){toast('Fichier trop volumineux (max 20 Mo)',false);return;}
-  if(!confirm('Deposer le PV et passer les cautions definitive/RG de '+(m.ref||'')+' en mainlevee demandee ?'))return;
+  if(!MPAccuse.accordee()){MPAccuse.rejouer(deposerPV,arguments,{titre:'Déposer le procès-verbal et demander la mainlevée ?',texte:'Marché « '+(m.ref||'')+' ». Le procès-verbal est classé, et les cautions définitives et de retenue de garantie de ce marché passent en « mainlevée demandée ».',suite:'L\'argent reste bloqué à la banque jusqu\'au retour de la mainlevée. Ce changement d\'état ne se défait pas d\'un clic.',bouton:'Déposer le procès-verbal'});return;}
   if(btn)btn.disabled=true;
   if(statusEl)statusEl.textContent='Depot en cours...';
   var reader=new FileReader();
@@ -1903,8 +1902,9 @@ function piecesLiens(c){
 // MAINLEVEE MANUELLE tracée (chemin sans PV : reception avant le systeme, resiliation…)
 function demanderMainleveeManuelle(cautionId, marcheId){
   var c=S.cautions.find(function(x){return String(x.id)===String(cautionId);});
-  var motif=prompt('Motif de la mainlevee (OBLIGATOIRE, texte libre) — ex. « reception prononcee avant le systeme » (marche ancien), resiliation, expiration, avance recuperee…\n\nCaution '+((c&&c.num)||'')+'. L\'argent reste bloque a la banque jusqu\'au retour de la mainlevee.');
-  if(motif===null)return; /* annule */
+  var accordMotif=MPAccuse.accordee();
+  if(!accordMotif){MPAccuse.rejouer(demanderMainleveeManuelle,arguments,{titre:'Demander la mainlevée de cette caution, sans procès-verbal ?',texte:'Caution '+((c&&c.num)||'numéro non renseigné')+'. Elle passe en « mainlevée demandée ». L\'argent reste bloqué à la banque jusqu\'au retour de la mainlevée.',saisie:{libelle:'Motif de la mainlevée (obligatoire)',aide:'Par exemple : réception prononcée avant la mise en place de MP, résiliation, expiration, avance récupérée.',min:5},bouton:'Demander la mainlevée'});return;}
+  var motif=accordMotif.valeur;
   if(!motif||!motif.trim()){toast('Motif obligatoire',false);return;}
   apiFetch('/api/caution-mainlevee',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cautionId:String(cautionId),marcheId:String(marcheId),motif:motif})})
   .then(function(r){r=r||{};return apiList('cautions').then(function(cs){S.cautions=cs;sbStats();render();toast('Mainlevee demandee (manuelle) — caution '+(r.caution||''));});})
@@ -2200,7 +2200,7 @@ function renderProvisoiresBlock(){
 }
 function provMainlevee(aoId){
   var a=S.aos.find(function(x){return String(x.id)===String(aoId);});if(!a||!a.caution_prov)return;
-  if(!confirm('Marquer la mainlevee comme demandee pour la provisoire de '+(a.ref||'')+' ?'))return;
+  if(!MPAccuse.accordee()){MPAccuse.rejouer(provMainlevee,arguments,{titre:'Marquer la mainlevée comme demandée ?',texte:'Caution provisoire de l\'appel d\'offres « '+(a.ref||'')+' ». Elle passe en « mainlevée demandée ».',suite:'L\'argent reste bloqué à la banque jusqu\'au retour de la mainlevée.',bouton:'Marquer comme demandée'});return;}
   a.caution_prov.statut='mainlevee_demandee';
   a.caution_prov.date_demande_mainlevee=new Date().toISOString().slice(0,10);
   saveItem('aos',a).then(function(){sbStats();render();toast('Mainlevee demandee le '+fdat(a.caution_prov.date_demande_mainlevee));});
@@ -2854,7 +2854,7 @@ function editPaiement(id){
     saveItem('paiements',p).then(function(){sbStats();render();toast('Decompte mis a jour');});
   });
 }
-function delPaiement(id){if(!confirm('Supprimer ce decompte?'))return;var pdel=S.paiements.find(function(p){return p.id===id;});if(!pdel){toast('Decompte introuvable');return;}deleteItem('paiements',id,pdel.marche_id).then(function(){sbStats();render();toast('Decompte supprime');});}
+function delPaiement(id){if(!MPAccuse.accordee()){MPAccuse.rejouer(delPaiement,arguments,{titre:'Supprimer ce décompte ?',texte:'Le décompte est retiré du marché ; les totaux payés et restants sont recalculés sans lui.',perdu:'Le décompte et ce qui y était saisi.',bouton:'Supprimer le décompte',danger:true});return;}var pdel=S.paiements.find(function(p){return p.id===id;});if(!pdel){toast('Decompte introuvable');return;}deleteItem('paiements',id,pdel.marche_id).then(function(){sbStats();render();toast('Decompte supprime');});}
 
 // RAPPORTS
 function pgRapports(){
@@ -3097,7 +3097,7 @@ function modalSaisieIndice(periode){
 
 /* Supprimer une saisie d'indices */
 function delIndice(id, periode){
-  if(!confirm('Supprimer les indices de '+periode+' ?\n\nCela ne peut pas etre annule.'))return;
+  if(!MPAccuse.accordee()){MPAccuse.rejouer(delIndice,arguments,{titre:'Supprimer les indices de cette période ?',texte:'Période : '+periode+'.',perdu:'Les indices saisis pour cette période. Les révisions de prix qui s\'appuient sur eux ne pourront plus être calculées tant qu\'ils ne sont pas ressaisis.',bouton:'Supprimer les indices',danger:true});return;}
   deleteItem('indices', id, 'monthly').then(function(){
     sbStats();
     render();
@@ -3346,7 +3346,7 @@ function processImportedRows(rows){
   }
   confirmMsg+='\n\nContinuer ?';
 
-  if(!confirm(confirmMsg))return;
+  if(!MPAccuse.accordee()){MPAccuse.rejouer(processImportedRows,arguments,{titre:'Importer ces lignes ?',texte:confirmMsg.replace(/\n\nContinuer \?$/,''),suite:'Les lignes existantes sont mises à jour avec les valeurs du fichier.',bouton:'Importer'});return;}
 
   doImportIndices(toImport);
 }
@@ -3601,7 +3601,7 @@ function delPoste(idx){
 }
 
 function clearPostes(){
-  if(!confirm('Vider tous les postes ?'))return;
+  if(!MPAccuse.accordee()){MPAccuse.rejouer(clearPostes,arguments,{titre:'Vider tous les postes du bordereau ?',texte:'Les postes affichés sont retirés de la saisie en cours. Rien n\'est supprimé au serveur tant que vous n\'enregistrez pas.',perdu:'La saisie en cours des postes, si elle n\'a pas été enregistrée.',bouton:'Vider les postes',danger:true});return;}
   S._tmpPostes=[];
   var m=_editingMarcheId?S.marches.find(function(x){return x.id===_editingMarcheId;}):null;
   refreshPostesList(m);
@@ -3762,7 +3762,7 @@ function processBordereauRows(rows){
   if(ignoredTotals>0) msg += '\n'+ignoredTotals+' ligne(s) TOTAL/TVA/TTC ignoree(s)';
   if(errors.length) msg += '\n'+errors.length+' erreur(s) ignoree(s) :\n- '+errors.slice(0,3).join('\n- ');
   if(S._tmpPostes.length) msg += '\n\nRemplacer les '+S._tmpPostes.length+' postes existants ?';
-  if(!confirm(msg)) return;
+  if(!MPAccuse.accordee()){MPAccuse.rejouer(processBordereauRows,arguments,{titre:'Importer ces postes ?',texte:msg,bouton:'Importer les postes',danger:S._tmpPostes.length>0});return;}
 
   S._tmpPostes = postes;
   var m = _editingMarcheId ? S.marches.find(function(x){return x.id===_editingMarcheId;}) : null;
@@ -4541,7 +4541,7 @@ function importHistCommit(){
 
   if(toImport.length === 0){alert('Rien a importer');return;}
 
-  if(!confirm('Importer '+toImport.length+' marche(s) dans la base ?\n\nAttention : cette action ajoute des nouveaux marches dans Cosmos (pas de remplacement, meme pour les doublons).'))return;
+  if(!MPAccuse.accordee()){MPAccuse.rejouer(importHistCommit,arguments,{titre:'Importer '+toImport.length+' marché(s) dans MP ?',texte:'Chaque ligne crée un NOUVEAU marché. Rien n\'est remplacé : un marché déjà présent dans MP sera en double.',suite:'Les marchés créés se suppriment ensuite un par un.',bouton:'Importer les marchés'});return;}
 
   toast('Import en cours...');
   var done = 0, failed = 0;
@@ -4785,7 +4785,7 @@ function veilleDceEmailCard(){
 
 /* === Relancer le scrape a la demande (workflow_dispatch via l'API) === */
 function veilleRelancerScrape(){
-  if(!confirm('Relancer le scrape maintenant ?\n\nLe pipeline va tourner (~2 min) puis envoyer l\'email de veille avec les mots-cles actuels.')) return;
+  if(!MPAccuse.accordee()){MPAccuse.rejouer(veilleRelancerScrape,arguments,{titre:'Relancer la collecte de la veille maintenant ?',texte:'La collecte tourne environ 2 minutes, puis le courriel de veille est envoyé avec les mots-clés actuels.',bouton:'Relancer la collecte'});return;}
   var btn=document.getElementById('vrl-btn');
   if(btn){ btn.disabled=true; btn.textContent='Lancement...'; }
   apiFetch('/api/scrape-trigger', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'})
@@ -5074,7 +5074,7 @@ function veilleRequestDce(id){
     toast('DCE deja en cours ou pret', false);
     return;
   }
-  if(!confirm('Demander le telechargement du DCE pour '+ (r.reference_ao||r.ref_consultation) +' ?\n\nLe ZIP sera disponible dans ~2 minutes via le bouton de telechargement.')){
+  if(!MPAccuse.accordee()){MPAccuse.rejouer(veilleRequestDce,arguments,{titre:'Demander le dossier de consultation ?',texte:'Appel d\'offres « '+(r.reference_ao||r.ref_consultation)+' ». Le dossier (fichier ZIP) sera disponible dans environ 2 minutes, par le bouton de téléchargement.',bouton:'Demander le dossier'});
     return;
   }
   toast('Demande envoyee - DCE en cours de preparation...');
@@ -5266,7 +5266,7 @@ function veilleTransfererVersAO(id){
   if(!r) return;
   if(r.ao_id_lie && S.aos.find(function(a){return String(a.id)===String(r.ao_id_lie);})){ toast('Deja transfere vers Appels d offres', false); return; }
   if(r.statut!=='go'){ toast('Transfert reserve aux AO en statut Go', false); return; }
-  if(!confirm("Transferer cet AO vers le module Appels d'offres ?\n\n"+(r.reference_ao||r.ref_consultation||'')+"\n"+(r.objet||'').substring(0,120))) return;
+  if(!MPAccuse.accordee()){MPAccuse.rejouer(veilleTransfererVersAO,arguments,{titre:'Transférer cet appel d\'offres vers « Appels d\'offres » ?',texte:(r.reference_ao||r.ref_consultation||'')+'\n'+(r.objet||''),suite:'Une fiche est créée dans « Appels d\'offres » à partir de cette ligne de la veille.',bouton:'Transférer'});return;}
   _veilleDoTransfer(r).then(function(res){
     toast(res.action==='relinked'?'AO deja present - re-lie a la fiche existante':'Transfere vers Appels d offres', true);
   }).catch(function(e){ toast('Erreur transfert: '+e.message, false); render(); });

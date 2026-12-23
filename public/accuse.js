@@ -234,7 +234,66 @@
     if (doc.body) poser(); else doc.addEventListener('DOMContentLoaded', poser);
   }
 
-  var api = { requete: requete, message: message, fermeture: fermeture, brancher: brancher, effacer: effacer, montrer: montrer,
+  /* ---------- Demander avant d'agir : la confirmation DANS la page (message 030 — plus aucune invite du navigateur) ----------
+   * Sur le modèle de l'annulation d'une caution : un titre qui nomme le geste, ce qui sera fait, ce qui sera perdu et ne pourra pas être
+   * rétabli, au besoin une saisie obligatoire (motif), deux boutons. Le bouton sûr (« Non, revenir ») reçoit le curseur ; Échap = non.
+   * o = { titre, texte, perdu, suite, bouton, danger, saisie: { libelle, aide, min } } ; siOui(valeur saisie ou true). */
+  var CSS_DEMANDE = '.acc-voile{position:fixed;top:0;left:0;right:0;bottom:0;z-index:10040;background:var(--nav-voile);display:flex;align-items:flex-start;justify-content:center;padding:70px 14px 14px;overflow-y:auto;font-family:var(--charte-police,Calibri,"Segoe UI",sans-serif)}' +
+    '.acc-demande{width:min(520px,100%);background:var(--charte-carte);color:var(--charte-encre);border:1px solid var(--charte-bord);border-radius:12px;box-shadow:0 20px 60px var(--nav-voile);padding:20px}' +
+    '.acc-demande h2{margin:0 0 8px;font-size:18px;line-height:1.3;font-weight:700}.acc-demande p{margin:0 0 10px;font-size:14px;line-height:1.5;overflow-wrap:anywhere}' +
+    '.acc-perdu{margin:0 0 12px;padding:10px 12px;border-radius:8px;border:1px solid var(--charte-statut-refus-bord);background:var(--charte-statut-refus-fond);color:var(--charte-statut-refus-texte);font-size:14px;line-height:1.5}' +
+    '.acc-perdu b{display:block;margin-bottom:2px}.acc-demande label{display:block;font-size:13px;font-weight:700;margin:0 0 4px}' +
+    '.acc-demande textarea{width:100%;box-sizing:border-box;min-height:76px;padding:8px 10px;border:1px solid var(--charte-bord);border-radius:6px;font:inherit;font-size:14px;color:var(--charte-encre);background:var(--charte-carte)}' +
+    '.acc-aide{font-size:13px;color:var(--charte-encre2);margin:4px 0 0}.acc-refus{font-size:13px;font-weight:700;color:var(--charte-statut-refus-texte);margin:6px 0 0;min-height:18px}' +
+    '.acc-actions{display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap;margin-top:14px}' +
+    '.acc-b{appearance:none;font:inherit;font-size:14px;font-weight:700;padding:10px 16px;border-radius:6px;cursor:pointer;border:1px solid var(--charte-bord);background:var(--charte-carte);color:var(--charte-encre)}' +
+    '.acc-b.oui{border-color:var(--charte-marque);background:var(--charte-marque);color:var(--charte-carte)}.acc-b.oui.danger{border-color:var(--charte-statut-refus-texte);background:var(--charte-statut-refus-texte);color:var(--charte-carte)}' +
+    '.acc-b:focus-visible,.acc-demande textarea:focus-visible{outline:3px solid var(--charte-marque-bord);outline-offset:2px}' +
+    '@media (max-width:760px){.acc-voile{padding:12px 8px;align-items:flex-end}.acc-actions .acc-b{flex:1 1 auto}}';
+  function htmlDemande(o) {
+    o = o || {}; var s = o.saisie || null;
+    return '<div class="acc-demande" data-acc-demande="1" role="alertdialog" aria-modal="true" aria-labelledby="acc-d-titre" aria-describedby="acc-d-texte">' +
+      '<h2 id="acc-d-titre" data-acc-d-titre="1">' + esc(o.titre || 'Confirmer ?') + '</h2>' +
+      '<div id="acc-d-texte">' + (o.texte ? '<p data-acc-d-texte="1">' + esc(o.texte).replace(/\n/g, '<br>') + '</p>' : '') +
+      (o.perdu ? '<div class="acc-perdu" data-acc-d-perdu="1"><b>Ne pourra pas être rétabli</b>' + esc(o.perdu).replace(/\n/g, '<br>') + '</div>' : '') +
+      (o.suite ? '<p data-acc-d-suite="1">' + esc(o.suite).replace(/\n/g, '<br>') + '</p>' : '') + '</div>' +
+      (s ? '<label for="acc-d-saisie">' + esc(s.libelle || 'Motif') + '</label><textarea id="acc-d-saisie" data-acc-d-saisie="1" aria-describedby="acc-d-aide acc-d-refus"></textarea>' + (s.aide ? '<div class="acc-aide" id="acc-d-aide">' + esc(s.aide) + '</div>' : '') + '<div class="acc-refus" id="acc-d-refus" data-acc-d-refus="1" role="alert"></div>' : '') +
+      '<div class="acc-actions"><button type="button" class="acc-b" data-acc-d="non">' + esc(o.non || 'Non, revenir') + '</button>' +
+      '<button type="button" class="acc-b oui' + (o.danger ? ' danger' : '') + '" data-acc-d="oui">' + esc(o.bouton || 'Oui, confirmer') + '</button></div></div>';
+  }
+  var accord = null, voile = null;
+  /* Rend, UNE fois, l'accord que la personne vient de donner (la fonction qui avait demandé est rejouée et le lit). */
+  function accordee() { var a = accord; accord = null; return a; }
+  function demander(o, siOui) {
+    if (!doc || !doc.body) return;
+    poser(); fermerDemande();
+    if (!doc.querySelector('[data-acc-style-demande]')) { var st = doc.createElement('style'); st.setAttribute('data-acc-style-demande', '1'); st.appendChild(doc.createTextNode(CSS_DEMANDE)); doc.head.appendChild(st); }
+    var avant = doc.activeElement, s = (o && o.saisie) || null;
+    voile = doc.createElement('div'); voile.className = 'acc-voile'; voile.id = 'accuse-demande'; voile.innerHTML = htmlDemande(o); doc.body.appendChild(voile);
+    var non = voile.querySelector('[data-acc-d="non"]'), oui = voile.querySelector('[data-acc-d="oui"]'), champ = voile.querySelector('[data-acc-d-saisie]'), refus = voile.querySelector('[data-acc-d-refus]');
+    function clore() { fermerDemande(); try { if (avant && avant.isConnected && avant.focus) avant.focus(); } catch (e) { /* rien */ } }
+    non.addEventListener('click', clore);
+    oui.addEventListener('click', function () {
+      var valeur = true;
+      if (champ) { valeur = String(champ.value).replace(/\s+/g, ' ').replace(/^ | $/g, ''); var min = s.min || 1; if (valeur.length < min) { refus.textContent = s.refus || ((s.nom || 'Motif') + ' obligatoire' + (min > 1 ? ' (' + min + ' caractères au moins)' : '') + ' : rien n\'est fait sans lui.'); champ.focus(); return; } }
+      clore(); accord = { valeur: valeur };
+      try { siOui(valeur); } finally { accord = null; }
+    });
+    voile.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' || e.keyCode === 27) { e.preventDefault(); clore(); return; }
+      if (e.key === 'Tab' || e.keyCode === 9) {      // le curseur reste dans la demande
+        var F = [champ, non, oui].filter(function (x) { return !!x; }), i = F.indexOf(doc.activeElement), j = e.shiftKey ? (i <= 0 ? F.length - 1 : i - 1) : (i < 0 || i === F.length - 1 ? 0 : i + 1);
+        e.preventDefault(); F[j].focus();
+      }
+    });
+    (champ || non).focus();
+  }
+  function fermerDemande() { if (voile && voile.parentNode) voile.parentNode.removeChild(voile); voile = null; }
+  /* Remplace l'ancienne invite du navigateur placée en tête d'un geste : la fonction demande, s'arrête, puis est REJOUÉE avec les mêmes arguments quand la personne dit oui. */
+  function rejouer(fn, args, o) { var a = Array.prototype.slice.call(args || []); demander(o, function () { fn.apply(null, a); }); }
+
+  var api = { demander: demander, accordee: accordee, rejouer: rejouer, htmlDemande: htmlDemande, fermerDemande: fermerDemande, CSS_DEMANDE: CSS_DEMANDE,
+    requete: requete, message: message, fermeture: fermeture, brancher: brancher, effacer: effacer, montrer: montrer,
     /* purs, pour la gate et la maquette */
     html: html, classer: classer, motsEchec: motsEchec, motsReussite: motsReussite, verbesDe: verbesDe, quoiDe: quoiDe, raisonServeur: raisonServeur, heure: heure, CSS: CSS,
     enCours: function () { return gesteOuvert() && G.ecritures > 0; } };
