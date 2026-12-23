@@ -1,0 +1,32 @@
+name: Gate accuse d'enregistrement
+
+# Garde-fou : accuse d'enregistrement (boite MP message 028, 23/12/2026 — defaut signale par le directeur : « Enregistrer » ne disait
+# jamais que c'etait fait). Ce job EXECUTE les regles pures du composant unique public/accuse.js (mots de la reussite et de chaque echec,
+# forme annoncee aux lecteurs d'ecran) et tient le CLIQUET : aucune ecriture du front ne passe a cote de la porte unique (apiFetch ->
+# MPAccuse.requete) ; les invites du navigateur ne peuvent plus augmenter. Le comportement a l'ecran est joue par e2e/accuse.spec.js.
+
+on:
+  push:
+    paths:
+      - 'public/accuse.js'
+      - 'public/index.html'
+      - 'public/*.js'
+      - 'test/accuse.test.js'
+      - '.github/workflows/accuse-gate.yml'
+  pull_request:
+    paths:
+      - 'public/accuse.js'
+      - 'public/index.html'
+      - 'public/*.js'
+      - 'test/accuse.test.js'
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Gate accuse d'enregistrement (node, sans dependances)
+        run: node test/accuse.test.js

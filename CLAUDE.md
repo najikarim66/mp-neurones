@@ -201,7 +201,19 @@
   elle devient une ligne À REVOIR (`incertain`, confiances plafonnées à 50, jamais sûre ; `classement` = classement d'origine). La consigne dit qu'un
   certificat d'examen ou une certification d'éditeur, en toute langue, EST un certificat. `GET ?quoi=lots` rend `pages_sans_certificat_par_classement`
   (suite, vierge, autre) et `pages_gardees_a_revoir`. Une page déjà lue ne se relit pas : les fichiers non reconnus d'un lot ancien se REDÉPOSENT.
-- CI : 30 workflows « Gate … » (un par fichier, sur `pull_request` et `main`, filtrés par chemins) + le workflow Azure Static Web Apps, qui
+- **Accusé d'enregistrement : UN composant pour toute l'application** (défaut signalé par le directeur le 23/12/2026 09h56, boîte MP message 028 : « à chaque
+  fois que je fais enregistrer dans n'importe quelle page, je n'ai pas la confirmation à l'écran ») : `public/accuse.js` (`MPAccuse`, chargé AVANT tout autre
+  script). Il n'est branché nulle part écran par écran : il se tient à la PORTE UNIQUE des requêtes (`apiFetch` → `MPAccuse.requete`) et aux trois gestes
+  communs — `toast()` → `MPAccuse.message`, `window.alert` remplacé (plus d'invite du navigateur pour un refus), `closeMod()` → `MPAccuse.fermeture`. Un
+  geste = du clic (ou du choix de fichier) à la dernière réponse du serveur. Pendant l'envoi : le bouton dit ce qu'il fait (`VERBES`), désactivé, un second
+  clic est arrêté tant qu'une requête est en vol, deux écritures identiques en vol n'en font qu'une. Réussite : « Enregistré à 09h56 — <quoi> » (`role=status`),
+  affichée APRÈS la réponse ; un `toast` de réussite émis pendant le geste est RETENU jusqu'à elle et jeté si elle échoue. Échec (500, refus 4xx, 401/403 ou
+  page de connexion reçue, réseau coupé, garde de version, réponse 200 `ok: false`) : message qui RESTE (`role=alert`), avec la cause et quoi faire ; la
+  fenêtre ne se ferme pas, la saisie reste, le bouton est rendu. **Toute écriture nouvelle passe par `apiFetch`** : un `fetch(` direct qui écrit se met dans
+  `MPAccuse.requete(url, methode, corps, function(){ return fetch(...); })`, sinon la gate `accuse` (cliquet) est rouge. Une création qui échoue retire sa
+  fiche de l'écran (plus de fiche fantôme prise pour un doublon). Gates : `test/accuse.test.js` (règles pures + cliquet) et `e2e/accuse.spec.js`. Restent,
+  comptés par la gate et qui ne peuvent plus augmenter : 18 `confirm()` et 1 `prompt()` du navigateur AVANT un geste (suppressions surtout).
+- CI : 31 workflows « Gate … » (un par fichier, sur `pull_request` et `main`, filtrés par chemins) + le workflow Azure Static Web Apps, qui
   enchaîne AVANT le build : `node public/charte/outils/verifier-copie.cjs`, `node public/charte/outils/scan-hex.cjs --cliquet
   test/charte-cliquet-hex.json`, `node test/front-es5.test.js`, `node test/garde-version.test.js`. **Décision 011 (21/12/2026) : plus de déploiement de préproduction sur les PR** — sur l'événement `pull_request` ce workflow joue ses gates et s'arrête (étapes OIDC et « Build And Deploy » conditionnées à `push`) ; seul le run de **main** déploie. Tous les runs d'une PR doivent être VERTS : on ne tolère plus aucun rouge (l'ancienne tolérance « maximum number of staging environments » / Oryx est caduque).
 - Tout calcul nouveau extrait sa logique pure dans un module chargé par le navigateur ET par node (`public/echeances.js`,

@@ -37,8 +37,9 @@ test('contrat rattaché : section, création rattachée au marché, fiche contra
   await page.click('[data-action="ajouter-contrat"]');
   await expect(page.locator('#ct_ref')).toHaveCount(1);
   // Refus nommé : sans référence, rien n'est envoyé.
-  page.once('dialog', (d) => { expect(d.message()).toContain('référence du contrat requise'); d.accept(); });
+  // Message 028 : le refus de saisie est dit DANS la page, la fenêtre reste ouverte.
   await page.click('#mbox .mf .btn-prim');
+  await expect(page.locator('#accuse [data-acc="echec"]')).toContainText('référence du contrat requise');
   expect(contrats.length).toBe(0);
   // Saisie complète → fiche créée et rattachée, puis ouverte.
   await page.fill('#ct_ref', 'CM-18/2026');

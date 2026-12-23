@@ -305,6 +305,7 @@ input,select,textarea{font-family:inherit}
 <input type="file" id="fi" accept=".json" style="display:none" onchange="handleImport(event)">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.0/chart.umd.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="accuse.js"></script>
 <script src="echeances.js"></script>
 <script src="cautions-calc.js"></script>
 <script src="echeance-caution.js"></script>
@@ -375,12 +376,19 @@ function apiFetch(url, opts){
   /* La bascule de la garde est l'echappatoire du DG : jamais suspendue par la garde
      elle-meme (sinon on ne pourrait plus l'eteindre quand elle bloque). */
   if(_m!=='GET'&&_m!=='HEAD'&&S._versionBloquant&&String(url).indexOf('/api/garde-version-toggle')<0){
-    return Promise.reject(new Error(S._versionMessage||(typeof GardeVersion!=='undefined'?GardeVersion.MSG_REFUS_API:'Enregistrement suspendu (version)')));
+    var eg=new Error(S._versionMessage||(typeof GardeVersion!=='undefined'?GardeVersion.MSG_REFUS_API:'Enregistrement suspendu (version)')); eg.acc_suspendu=true;
+    return MPAccuse.requete(url,_m,opts.body,function(){return Promise.reject(eg);});
   }
-  return fetch(url, opts).then(function(r){
-    if(!r.ok) return r.text().then(function(t){throw new Error('HTTP '+r.status+': '+t);});
-    if(r.status===204) return null;
-    return r.json();
+  /* Accusé d'enregistrement (message 028) : TOUTE requête passe par MPAccuse.requete — c'est là, et nulle part ailleurs, que le bouton dit ce qu'il
+     fait, que la réussite est confirmée après la réponse du serveur et que l'échec est dit avec ses mots. L'erreur porte son code (status). */
+  return MPAccuse.requete(url,_m,opts.body,function(){
+    return fetch(url, opts).then(function(r){
+      if(!r.ok) return r.text().then(function(t){var e=new Error('HTTP '+r.status+': '+t);e.status=r.status;throw e;});
+      if(r.status===204) return null;
+      /* Une écriture qui reçoit une page (redirection vers la connexion) n'a rien enregistré : session expirée, dite comme telle. */
+      if(_m!=='GET'&&_m!=='HEAD'&&/text\/html/.test((r.headers&&r.headers.get&&r.headers.get('content-type'))||'')){var eh=new Error('HTTP 401: session expirée');eh.status=401;eh.acc_html=true;throw eh;}
+      return r.json();
+    });
   });
 }
 /* ===== Garde de version (modele ERP/RH 878acef) : identite EXECUTEE figee au
@@ -646,12 +654,11 @@ function prg(vl){return '<div class="prw"><div class="prg"><div class="prf" styl
 function v(id){var el=document.getElementById(id);return el?el.value.trim():'';}
 function vn(id){return parseFloat(v(id))||0;}
 function esc(s){return String(s||'').replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;');}
-function toast(msg,ok){
-  ok=(ok===undefined)?true:ok;
-  var t=document.getElementById('toast');
-  t.textContent=msg;t.style.background=ok?'var(--forest)':'var(--terra)';
-  t.classList.add('show');setTimeout(function(){t.classList.remove('show');},2800);
-}
+/* Tous les messages de l'application passent par le composant d'accusé (message 028) : même place, même forme. Une réussite annoncée pendant un
+   enregistrement attend la réponse du serveur ; un échec reste affiché. */
+function toast(msg,ok){ MPAccuse.message(msg,(ok===undefined)?true:ok); }
+/* Jamais d'invite du navigateur pour dire un refus ou une erreur : le même composant, dans la page. */
+window.alert=function(m){ MPAccuse.message(String(m==null?'':m),false); };
 function toggleDrop(btn){btn.nextElementSibling.classList.toggle('show');}
 document.addEventListener('click',function(e){if(!e.target.closest('.drop'))document.querySelectorAll('.drop-menu').forEach(function(m){m.classList.remove('show');});});
 
@@ -952,7 +959,7 @@ function attribuerAO(id){
     a.caution_prov.statut='mainlevee_demandee';
     a.caution_prov.date_demande_mainlevee=new Date().toISOString().slice(0,10);
   }
-  var newMarche=S.marches[S.marches.length-1];Promise.all([saveItem('marches',newMarche), saveItem('aos',a)]).then(function(){sbStats();render();toast('Marche cree - caution prov. en attente de liberation effective');rappelRattacherERP();closeMod();}).catch(function(e){toast('Erreur creation marche');});
+  var newMarche=S.marches[S.marches.length-1];Promise.all([saveItem('marches',newMarche), saveItem('aos',a)]).then(function(){sbStats();render();toast('Marche cree - caution prov. en attente de liberation effective');rappelRattacherERP();closeMod();}).catch(function(e){S.marches=S.marches.filter(function(x){return x.id!==newId;});toast('Erreur creation marche');});
 }
 function delAO(id){
   if(!confirm('Supprimer cet AO?'))return;
@@ -1286,7 +1293,7 @@ function newMarche(){
     var newCautions=S._tmpC.map(function(c){return {id:nidStr('c'),marche_id:newId,type:c.type,montant:c.montant,banque:c.banque,num:c.num,date_emission:c.date_emission,statut:c.statut};});
     var newM2=S.marches[S.marches.length-1];
     marcheContratSaisie(newM2);
-    saveItem('marches',newM2).then(function(){return saveMany('cautions',newCautions);}).then(function(){S._tmpC=[];sbStats();render();toast('Marche cree');rappelRattacherERP();}).catch(function(e){toast('Erreur creation marche');});
+    saveItem('marches',newM2).then(function(){return saveMany('cautions',newCautions);}).then(function(){S._tmpC=[];sbStats();render();toast('Marché créé');rappelRattacherERP();}).catch(function(e){/* rien n'est créé au serveur : la fiche ne reste pas à l'écran, la saisie reste dans la fenêtre */S.marches=S.marches.filter(function(x){return x.id!==newId;});toast('Erreur creation marche',false);});
   });
 }
 function editMarche(id){
@@ -1308,7 +1315,7 @@ function editMarche(id){
       if(srv) MPMainlevee.preserverChampsServeur(m, srv, MPOS.CHAMPS_OS_MARCHE.filter(function(k){return k!=='date_commencement_source';}));
       marcheContratPreserver(m, srv);
       return saveItem('marches',m);
-    }).then(function(){sbStats();render();toast('Marche mis a jour');}).catch(function(e){toast('Erreur enregistrement: '+e.message,false);});
+    }).then(function(){sbStats();render();toast('Marché mis à jour');}).catch(function(e){toast('Erreur enregistrement: '+e.message,false);});
   });
 }
 function delMarche(id){
@@ -2059,7 +2066,8 @@ function genererLettreBanque(cibles){
   var btn=document.getElementById('lb_btn'), st=document.getElementById('lb_status');
   if(btn)btn.disabled=true; if(st)st.textContent='Génération en cours...';
   var nomFichier='';
-  fetch('/api/caution-demande-banque',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'lettre',cibles:cibles})}).then(function(r){
+  var corpsLettre=JSON.stringify({action:'lettre',cibles:cibles});
+  MPAccuse.requete('/api/caution-demande-banque','POST',corpsLettre,function(){return fetch('/api/caution-demande-banque',{method:'POST',headers:{'Content-Type':'application/json'},body:corpsLettre});}).then(function(r){
     if(!r.ok) return r.text().then(function(t){throw new Error('HTTP '+r.status+': '+t);});
     var cd=r.headers.get('Content-Disposition')||''; var m=/filename="([^"]+)"/.exec(cd); nomFichier=m?m[1]:('Demande de mainlevee - '+new Date().toISOString().slice(0,10)+'.pdf');
     return r.blob();
@@ -2923,7 +2931,10 @@ function openMod(title,html,onSave){
   document.getElementById('mbox').innerHTML='<div class="mh"><div class="mt">'+title+'</div><button class="mcl" onclick="closeMod()">x</button></div><div class="mb2">'+html+'</div><div class="mf"><button class="btn" onclick="closeMod()">Annuler</button>'+(onSave?'<button class="btn btn-prim" onclick="S._sv&&S._sv()">Enregistrer</button>':'<button class="btn btn-prim" onclick="closeMod()">Fermer</button>')+'</div>';
   S._sv=onSave;document.getElementById('mod').classList.add('show');
 }
-function closeMod(){document.getElementById('mod').classList.remove('show');S._sv=null;_editingMarcheId=null;_editingPaiementId=null;S._retourApresDepot=null;}
+function closeModReel(){document.getElementById('mod').classList.remove('show');S._sv=null;_editingMarcheId=null;_editingPaiementId=null;S._retourApresDepot=null;}
+/* Pendant un enregistrement, la fenêtre ne se ferme qu'APRÈS la réussite ; sur un échec elle reste ouverte, la saisie intacte (message 028).
+   Le repère évite de fermer une fenêtre qui a été remplacée entre-temps par une autre. */
+function closeMod(){var b=document.getElementById('mbox'),n=b?b.firstChild:null;MPAccuse.fermeture(closeModReel,function(){var x=document.getElementById('mbox');return !n||!x||x.firstChild===n;});}
 function modOut(e){if(e.target.id==='mod')closeMod();}
 
 // INIT
@@ -3508,7 +3519,7 @@ editMarche = function(id){
         savePromises.push(saveItem('bordereaux', borData));
       }
     }
-    Promise.all(savePromises).then(function(){sbStats();render();toast('Marche mis a jour');}).catch(function(e){toast('Erreur save: '+e.message);});
+    Promise.all(savePromises).then(function(){sbStats();render();toast('Marché mis à jour');}).catch(function(e){toast('Erreur save: '+e.message);});
   });
   // Par defaut, onglet Info
   setTimeout(function(){switchMarcheTab('info');},0);
@@ -5023,15 +5034,16 @@ function _veilleDoRequestDce(r){
   r.dce_started_at=new Date().toISOString();
   r.dce_error=null;
   render();
-  return fetch('/api/dce-trigger', {
-    method:'POST',
-    headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({
+  var corpsDce=JSON.stringify({
       ref_consultation:r.ref_consultation,
       org_acronyme:r.org_acronyme,
       cosmos_doc_id:r.id
-    })
-  }).then(function(resp){
+    });
+  return MPAccuse.requete('/api/dce-trigger','POST',corpsDce,function(){return fetch('/api/dce-trigger', {
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body:corpsDce
+  });}).then(function(resp){
     if(!resp.ok){
       return resp.text().then(function(t){throw new Error('HTTP '+resp.status+': '+t.substring(0,200));});
     }

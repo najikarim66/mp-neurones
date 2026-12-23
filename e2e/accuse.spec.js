@@ -1,0 +1,160 @@
+/* =========================================================================
+ * GATE « ÉCRAN RENDU » — Accusé d'enregistrement (boîte MP message 028, 23/12/2026).
+ * Défaut signalé par le directeur : « à chaque fois que je fais enregistrer dans n'importe quelle page, je n'ai pas la confirmation à l'écran
+ * que ça a été fait ». Rouge sur l'écran d'avant : le composant #accuse n'existait pas.
+ *
+ * Sur l'écran MONTÉ (Chromium), en jouant les gestes, données fictives. Le composant est UNIQUE et se tient à la porte de toutes les écritures
+ * (apiFetch) : ce qui est prouvé ici sur des gestes de familles différentes vaut pour tous, et test/accuse.test.js interdit qu'une écriture
+ * passe à côté. Familles jouées : enregistrer une fiche (fenêtre qui reste), créer une fiche, supprimer, refus de saisie, message simple.
+ * Pour chacune : réussite → confirmation APRÈS la réponse du serveur ; erreur 500, session expirée, réseau coupé → message qui reste,
+ * fenêtre ouverte, saisie intacte ; double clic → une seule écriture. Aucune invite du navigateur.
+ * Visée PAR MARQUEUR ([data-acc…]), jamais par position.
+ * ========================================================================= */
+const { test, expect } = require('@playwright/test');
+
+const FICHE = { id: 'm1', ref: 'MRC-2026-014', titre: 'Maintenance des équipements', maitre_ouvrage: 'Commune de Testville', type: 'travaux', statut: 'en_cours', montant: 1000, avancement: 0, garantie: 5, delai_execution: 365, ordres_service: [], os_pieces: [] };
+async function monter(page) {
+  const etat = { mode: 'ok', lent: 0, ecritures: [], invites: 0 };
+  page.on('dialog', (d) => { etat.invites++; d.accept(); });
+  await page.route('**/cdnjs.cloudflare.com/**', (r) => r.fulfill({ status: 200, contentType: 'application/javascript', body: '' }));
+  await page.route('**/api/**', async (r) => {
+    const q = r.request(), url = q.url(), ecrit = q.method() !== 'GET';
+    if (ecrit) {
+      etat.ecritures.push(q.method() + ' ' + new URL(url).pathname);
+      if (etat.lent) await new Promise((ok) => setTimeout(ok, etat.lent));
+      if (etat.mode === '500') return r.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'base indisponible' }) });
+      if (etat.mode === '401') return r.fulfill({ status: 401, contentType: 'application/json', body: '{}' });
+      if (etat.mode === 'page') return r.fulfill({ status: 200, contentType: 'text/html', body: '<html><body>Connexion</body></html>' });
+      if (etat.mode === 'coupe') return r.abort('internetdisconnected');
+      if (q.method() === 'DELETE') return r.fulfill({ status: 204, body: '' });
+      return r.fulfill({ status: 200, contentType: 'application/json', body: q.postData() || '{}' });
+    }
+    if (/\/api\/data\/mp_marches\/m1/.test(url)) return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(FICHE) });
+    if (url.includes('/api/data/mp_marches')) return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([FICHE]) });
+    if (url.includes('/api/data/')) return r.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
+    return r.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
+  });
+  await page.goto('/index.html');
+  await page.waitForFunction(() => typeof window.editMarche === 'function' && !!window.S && !!window.MPAccuse);
+  await page.evaluate(async () => { S.marches = await apiList('marches'); S.contrats = []; S.cautions = []; S.aos = []; S.avenants = []; S.paiements = []; S.page = 'marches'; render(); });
+  return etat;
+}
+const ENREGISTRER = '#mbox .mf .btn-prim';
+async function ouvrirFiche(page) { await page.evaluate(() => editMarche('m1')); await page.waitForSelector('#mtitre'); await page.fill('#mtitre', 'Intitulé corrigé par la personne'); }
+
+test('enregistrer une fiche : le bouton dit ce qu\'il fait, la confirmation n\'arrive qu\'APRÈS la réponse du serveur, en mots, annoncée', async ({ page }) => {
+  const etat = await monter(page); await ouvrirFiche(page);
+  etat.lent = 700;
+  await page.click(ENREGISTRER);
+  // Pendant l'envoi : bouton occupé, non recliquable ; l'accusé dit « en cours » ; RIEN n'annonce encore une réussite.
+  const bouton = page.locator(ENREGISTRER);
+  await expect(bouton).toHaveText('Enregistrement…');
+  await expect(bouton).toBeDisabled();
+  await expect(bouton).toHaveAttribute('aria-busy', 'true');
+  await expect(page.locator('#accuse [data-acc="cours"]')).toContainText('Enregistrement…');
+  await expect(page.locator('#accuse [data-acc="reussi"]')).toHaveCount(0);
+  // Après la réponse : des mots, l'heure, ce qui a été enregistré ; annoncé aux lecteurs d'écran ; le bouton le redit puis reprend son libellé.
+  const ok = page.locator('#accuse [data-acc="reussi"]');
+  await expect(ok).toHaveAttribute('role', 'status');
+  await expect(ok).toHaveAttribute('aria-live', 'polite');
+  await expect(ok.locator('[data-acc-titre]')).toHaveText(/^Enregistré à \d\dh\d\d$/);
+  await expect(ok.locator('[data-acc-suite]')).not.toBeEmpty();
+  await expect(bouton).toHaveText('✓ Enregistré');
+  await expect(bouton).toBeEnabled();
+  await expect(bouton).toHaveText('Enregistrer', { timeout: 6000 });
+  expect([etat.ecritures.length, etat.invites]).toEqual([1, 0]);
+  // La confirmation reste lisible (elle ne disparaît pas dans les secondes qui suivent).
+  await page.waitForTimeout(3000);
+  await expect(ok).toBeVisible();
+});
+
+test('double clic sur « Enregistrer » : une seule écriture', async ({ page }) => {
+  const etat = await monter(page); await ouvrirFiche(page);
+  etat.lent = 500;
+  await page.locator(ENREGISTRER).dblclick();
+  await page.evaluate((s) => { const b = document.querySelector(s); b.click(); b.click(); }, ENREGISTRER);
+  await expect(page.locator('#accuse [data-acc="reussi"]')).toBeVisible();
+  expect(etat.ecritures.length).toBe(1);
+});
+
+for (const cas of [
+  { mode: '500', nom: 'erreur du serveur (500)', titre: 'Non enregistré : le serveur a répondu par une erreur (500)', suite: 'base indisponible' },
+  { mode: '401', nom: 'session expirée (401)', titre: 'Vous n\'êtes plus connecté : rien n\'a été enregistré', lien: true },
+  { mode: 'page', nom: 'session expirée (page de connexion reçue à la place de la réponse)', titre: 'Vous n\'êtes plus connecté : rien n\'a été enregistré', lien: true },
+  { mode: 'coupe', nom: 'réseau coupé', titre: 'Connexion coupée : rien n\'a été enregistré' }
+]) {
+  test('échec — ' + cas.nom + ' : message qui reste, fenêtre ouverte, saisie intacte, bouton rendu ; puis la réussite le remplace', async ({ page }) => {
+    const etat = await monter(page); await ouvrirFiche(page);
+    etat.mode = cas.mode;
+    await page.click(ENREGISTRER);
+    const ko = page.locator('#accuse [data-acc="echec"]');
+    await expect(ko).toHaveAttribute('role', 'alert');
+    await expect(ko.locator('[data-acc-titre]')).toHaveText(cas.titre);
+    await expect(ko.locator('[data-acc-suite]')).toContainText('toujours à l\'écran');
+    await expect(ko.locator('[data-acc-suite]')).toContainText('recliquez sur « Enregistrer »');
+    if (cas.suite) await expect(ko.locator('[data-acc-suite]')).toContainText(cas.suite);
+    await expect(ko.locator('[data-acc-reconnexion]')).toHaveCount(cas.lien ? 1 : 0);
+    // Jamais une réussite annoncée, ni par avance ni après : le message de réussite du geste a été jeté.
+    await expect(page.locator('#accuse [data-acc="reussi"]')).toHaveCount(0);
+    // La fenêtre est restée ouverte, la saisie est intacte, le bouton se reclique.
+    await expect(page.locator('#mod')).toBeVisible();
+    await expect(page.locator('#mtitre')).toHaveValue('Intitulé corrigé par la personne');
+    await expect(page.locator(ENREGISTRER)).toBeEnabled();
+    await expect(page.locator(ENREGISTRER)).toHaveText('Enregistrer');
+    // Le message RESTE (il ne s'efface pas tout seul).
+    await page.waitForTimeout(2500);
+    await expect(ko).toBeVisible();
+    expect(etat.invites).toBe(0);
+    // La cause levée : la personne reclique, sans rien ressaisir.
+    etat.mode = 'ok';
+    await page.click(ENREGISTRER);
+    await expect(page.locator('#accuse [data-acc="reussi"] [data-acc-titre]')).toHaveText(/^Enregistré à \d\dh\d\d$/);
+    await expect(page.locator('#accuse [data-acc="echec"]')).toHaveCount(0);
+  });
+}
+
+test('créer une fiche : confirmée après la réponse ; en erreur, la fenêtre et la saisie restent', async ({ page }) => {
+  const etat = await monter(page);
+  await page.evaluate(() => newMarche()); await page.waitForSelector('#mref');
+  await page.fill('#mref', 'MRC-2026-099'); await page.fill('#mtitre', 'Marché nouveau'); await page.fill('#mmo', 'Régie de Testville'); await page.fill('#mmnt', '5000');
+  etat.mode = '500';
+  await page.click(ENREGISTRER);
+  await expect(page.locator('#accuse [data-acc="echec"] [data-acc-titre]')).toContainText('Non enregistré');
+  await expect(page.locator('#mod')).toBeVisible();
+  await expect(page.locator('#mref')).toHaveValue('MRC-2026-099');
+  await expect(page.locator('#mmo')).toHaveValue('Régie de Testville');
+  etat.mode = 'ok';
+  await page.click(ENREGISTRER);
+  await expect(page.locator('#accuse [data-acc="reussi"] [data-acc-titre]')).toHaveText(/^Enregistré à \d\dh\d\d$/);
+  // d) Si la fenêtre s'est fermée, la confirmation est restée sur la page d'où elle venait.
+  await expect(page.locator('#accuse [data-acc="reussi"]')).toBeVisible();
+  expect(etat.invites).toBe(0);
+});
+
+test('refus de saisie et message simple : dans la page, même place, même forme — jamais une invite du navigateur', async ({ page }) => {
+  const etat = await monter(page);
+  await page.evaluate(() => newMarche()); await page.waitForSelector('#mref');
+  await page.click(ENREGISTRER);                       // rien de saisi : refus de l'écran, rien n'est envoyé
+  await expect(page.locator('#accuse [data-acc="echec"]')).toBeVisible();
+  await expect(page.locator('#mod')).toBeVisible();
+  expect([etat.ecritures.length, etat.invites]).toEqual([0, 0]);
+  await page.evaluate(() => alert('Message de refus de l\'écran'));
+  await expect(page.locator('#accuse [data-acc="echec"] [data-acc-titre]')).toHaveText('Message de refus de l\'écran');
+  await page.evaluate(() => toast('Copié dans le presse-papiers'));
+  await expect(page.locator('#accuse [data-acc="note"] [data-acc-titre]')).toHaveText('Copié dans le presse-papiers');
+  // Le bouton de fermeture du message.
+  await page.locator('#accuse [data-acc-fermer]').click();
+  await expect(page.locator('#accuse [data-acc]')).toHaveCount(0);
+  expect(etat.invites).toBe(0);
+});
+
+test('au téléphone : l\'accusé tient dans la fenêtre, au-dessus de la fiche ouverte', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 800 });
+  const etat = await monter(page); await ouvrirFiche(page);
+  etat.mode = '500';
+  await page.click(ENREGISTRER);
+  const ko = page.locator('#accuse [data-acc="echec"]');
+  await expect(ko).toBeVisible();
+  const m = await ko.evaluate((el) => { const r = el.getBoundingClientRect(); const dessus = document.elementFromPoint(r.left + r.width / 2, r.top + 10); return [Math.round(r.left) >= 0, Math.round(r.right) <= window.innerWidth, el.contains(dessus), parseFloat(getComputedStyle(el.querySelector('[data-acc-suite]')).fontSize) >= 12]; });
+  expect(m).toEqual([true, true, true, true]);
+});

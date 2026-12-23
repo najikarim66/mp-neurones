@@ -9,6 +9,8 @@ on:
   push:
     paths:
       - 'public/index.html'
+      - 'public/accuse.js'
+      - 'public/contrat-lecture-ui.js'
       - 'public/pv-mainlevee.js'
       - 'public/dce-statut.js'
       - 'public/etude-calc.js'
@@ -21,6 +23,8 @@ on:
   pull_request:
     paths:
       - 'public/index.html'
+      - 'public/accuse.js'
+      - 'public/contrat-lecture-ui.js'
       - 'public/pv-mainlevee.js'
       - 'e2e/**'
 

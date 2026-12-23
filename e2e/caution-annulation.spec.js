@@ -82,10 +82,10 @@ test('marchés : réception définitive calculée et dite, manque écrit, march�
   await expect(page.locator('[data-rd="calculee"]')).toHaveText('calculée');
   await expect(page.locator('tr', { has: page.locator('[data-rd="calculee"]') })).toContainText('31/01/2027');
   await expect(page.locator('[data-rd="absente"]')).toHaveText('réception provisoire du marché non saisie');
-  let message = '';
-  page.removeAllListeners('dialog');
-  page.once('dialog', (d) => { message = d.message(); d.accept(); });
+  // Message 028 : le refus est dit DANS la page (composant d'accusé), plus par une invite du navigateur.
+  let invites = 0; page.removeAllListeners('dialog'); page.on('dialog', (d) => { invites++; d.accept(); });
   await page.evaluate(() => delMarche('m1'));
-  expect(message).toContain('porte 1 caution');
+  await expect(page.locator('#accuse [data-acc="echec"]')).toContainText('porte 1 caution');
+  expect(invites).toBe(0);
   expect(suppressions.length).toBe(0);
 });
