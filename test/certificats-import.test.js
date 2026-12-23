@@ -84,16 +84,6 @@ function L(rv, id) { return rv.body.lignes.filter(function (x) { return x.id ===
   eq('page classée « certificat » : inchangée, jamais plafonnée', [rs.incertain, rs.classement, rs.certificats[0].confiances.titulaire > 50], [false, 'certificat', true]);
   var lr = { id: 'LX', fichier: 1, pages: [1], lu: ra.certificats[0].lu, confiances: ra.certificats[0].confiances };
   eq('une ligne gardée « à revoir » n\'est jamais sûre', M.revueLigne(lr, ANNUAIRE, [], {}).sure, false);
-  // Cause réelle du premier lot : PDF d'une page PROTÉGÉ, recopié illisible puis lu « vierge ».
-  var LPDF = require('../api/etude/lot-pdf.js'), PDFDoc = require('../api/node_modules/pdf-lib').PDFDocument;
-  var d1 = await PDFDoc.create(); d1.addPage([200, 200]); var o1 = Buffer.from(await d1.save({ useObjectStreams: false }));
-  var d3 = await PDFDoc.create(); d3.addPage([200, 200]); d3.addPage([210, 210]); d3.addPage([220, 220]); var o3 = Buffer.from(await d3.save({ useObjectStreams: false }));
-  var protege = function (oct) { var s = oct.toString('latin1'), k = s.lastIndexOf('trailer'); return Buffer.from(s.slice(0, k) + s.slice(k).replace('<<', '<< /Encrypt << /Filter /Standard >>'), 'latin1'); };
-  var p1 = protege(o1), p3 = protege(o3);
-  eq('PDF d\'une page, sa page demandée : le fichier d\'origine est rendu TEL QUEL (octet pour octet), protégé ou non', [(await LPDF.extrairePages(o1, [1])).equals(o1), (await LPDF.extrairePages(p1, [1])).equals(p1), (await LPDF.extrairePages(o3, [1, 2, 3])).equals(o3)], [true, true, true]);
-  eq('une partie d\'un PDF ordinaire : extraite comme avant (1 page, puis 2 dans l\'ordre demandé)', [await LPDF.nombrePages(await LPDF.extrairePages(o3, [2])), await LPDF.nombrePages(await LPDF.extrairePages(o3, [3, 1]))], [1, 2]);
-  var refus = null; try { await LPDF.extrairePages(p3, [2]); } catch (e) { refus = e; }
-  eq('une partie d\'un PDF PROTÉGÉ : refus nommé, jamais une page blanche', [!!refus && refus.status, !!refus && refus.pdf_protege, !!refus && /PDF protégé/.test(refus.message), await LPDF.nombrePages(p3)], [400, true, true, 3]);
   check('consigne : un certificat d\'examen d\'éditeur, en anglais, EST un certificat', /Exam Certificate/.test(require('../api/lib/ocr-certificat.js').PROMPT_CERTIFICAT) && /n'est JAMAIS « autre »/.test(require('../api/lib/ocr-certificat.js').PROMPT_CERTIFICAT));
   eq('une fiche active exacte, sans casse ni ordre : proposée', [M.rapprocher('EXEMPLE Salma', ANNUAIRE).etat, M.rapprocher('Salma Exemple', ANNUAIRE).personne.cle], ['propose', 'aaaaaaaaaaaaaaaa']);
   var deux = M.rapprocher('Y. Modele', ANNUAIRE);

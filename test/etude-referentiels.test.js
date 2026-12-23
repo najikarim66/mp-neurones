@@ -445,6 +445,18 @@ var chaine = Promise.all(tests).then(function () { return appeler('references', 
         var dOcp = docs.filter(function (d) { return d.id === ocp.attestation_coffre_id; })[0]; return LP.nombrePages(blobs[dOcp.versions[0].blob].octets);
       }).then(function (n) { check('le PDF OCP du coffre a 2 pages', n === 2); });
     }).then(function () {
+      /* Premier lot réel de certificats (23/12/2026) : 12 PDF d'une page ressortaient en page blanche (lus « vierges »). */
+      return (async function () {
+        var d1 = await PDFDocument.create(); d1.addPage([200, 200]); var o1 = Buffer.from(await d1.save({ useObjectStreams: false }));
+        var d3 = await PDFDocument.create(); d3.addPage([200, 200]); d3.addPage([210, 210]); d3.addPage([220, 220]); var o3 = Buffer.from(await d3.save({ useObjectStreams: false }));
+        var protege = function (oct) { var s = oct.toString('latin1'), k = s.lastIndexOf('trailer'); return Buffer.from(s.slice(0, k) + s.slice(k).replace('<<', '<< /Encrypt << /Filter /Standard >>'), 'latin1'); };
+        var p1 = protege(o1), p3 = protege(o3);
+        check('PDF d\'une page, sa page demandée : le fichier d\'origine est rendu TEL QUEL (octet pour octet), protégé ou non ; tout un document dans l\'ordre : pareil', (await LP.extrairePages(o1, [1])).equals(o1) && (await LP.extrairePages(p1, [1])).equals(p1) && (await LP.extrairePages(o3, [1, 2, 3])).equals(o3));
+        check('une partie d\'un PDF ordinaire : extraite comme avant (1 page ; 2 pages dans l\'ordre demandé)', (await LP.nombrePages(await LP.extrairePages(o3, [2]))) === 1 && (await LP.nombrePages(await LP.extrairePages(o3, [3, 1]))) === 2);
+        var refus = null; try { await LP.extrairePages(p3, [2]); } catch (e) { refus = e; }
+        check('une partie d\'un PDF PROTÉGÉ : refus nommé (400), jamais une page blanche ; ses pages se comptent', !!refus && refus.status === 400 && refus.pdf_protege === true && /PDF protégé/.test(refus.message) && (await LP.nombrePages(p3)) === 3);
+      })();
+    }).then(function () {
       var fs = require('fs'), path = require('path'), ui = fs.readFileSync(path.join(__dirname, '..', 'public', 'etude-ui.js'), 'utf8');
       check('écran : case « lot » dans le formulaire de scan, enchaînement ouvrir → page → assembler, colonne Pages au bilan', /data-scan-lot/.test(ui) && /lot_ouvrir/.test(ui) && /lot_page/.test(ui) && /lot_assembler/.test(ui) && /<th>Pages<\/th>/.test(ui) && /libellePages/.test(ui));
       check('plafond : 200 pages par lot, 6 attestations par appel d\'assemblage', R._interne.LOT_MAX_PAGES === 200 && R._interne.LOT_GROUPES_PAR_APPEL === 6);
