@@ -582,7 +582,6 @@ function apiLoadAll(){
   .then(function(res){
     S.aos=res[0]; S.marches=res[1]; S.cautions=res[2]; S.paiements=res[3]; S.indices=res[4]; S.bordereaux=res[5]; S.banques=res[6]; S.avenants=res[7]||[]; S.releves=res[8]||[]; S.contrats=res[9]||[];
     S._loaded=true;
-    setTimeout(ouvrirDepuisLien,0);
     setStatus('Synchronise '+new Date().toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'}));
     sbStats();
   }).catch(function(e){
@@ -5415,7 +5414,7 @@ apiLoadAll = function(){
    ======================================================================== */
 
 
-window.onload=function(){sbStats();nav('dashboard');loadUser();addIndicesNavLink();addImportNavLink();demarrerGardeVersion();chargerRole();apiLoadAll().then(function(){render();updateSyncIndicator();}).catch(function(){/* erreur deja toastee */});};
+window.onload=function(){sbStats();nav('dashboard');loadUser();addIndicesNavLink();addImportNavLink();demarrerGardeVersion();chargerRole();apiLoadAll().then(function(){render();updateSyncIndicator();ouvrirDepuisLien();}).catch(function(){/* erreur deja toastee */});};
 </script>
 <!-- Étude d'AO + Documents de la société : APRÈS le script principal (surcharge render / pgDash). -->
 <script src="etude-ui.js"></script>

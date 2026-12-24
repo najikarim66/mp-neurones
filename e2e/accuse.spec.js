@@ -222,6 +222,20 @@ test('au téléphone : la demande tient dans la fenêtre, ses boutons sont attei
   expect(m).toEqual([true, true, true, true]);
 });
 
+/* Défaut vu en production le 24/12/2026 : un lien ouvert À FROID (adresse avec #cautions dès le chargement) restait sur l'accueil. */
+test('lien direct à froid : une adresse ouverte avec #cautions arrive sur Cautions ; un enregistrement ensuite ne ramène pas au lien', async ({ page }) => {
+  await page.route('**/cdnjs.cloudflare.com/**', (r) => r.fulfill({ status: 200, contentType: 'application/javascript', body: '' }));
+  await page.route('**/api/**', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: r.request().url().includes('/api/data/') ? '[]' : '{}' }));
+  await page.goto('/index.html#cautions');
+  await expect.poll(() => page.evaluate(() => window.S && S._loaded && S.page)).toBe('cautions');
+  await page.waitForTimeout(1500);
+  expect(await page.evaluate(() => S.page)).toBe('cautions');
+  // Les données se rechargent après un enregistrement : l'écran courant reste, le lien d'arrivée n'est pas rejoué.
+  await page.evaluate(() => { nav('marches'); return apiLoadAll(); });
+  await page.waitForTimeout(400);
+  expect(await page.evaluate(() => S.page)).toBe('marches');
+});
+
 /* Message 032 (24/12/2026) : les liens du cockpit du directeur ouvrent directement l'écran de MP. */
 test('lien direct : #cautions, #marches et #etudes ouvrent leur écran ; un lien inconnu n\'ouvre rien et ne casse rien', async ({ page }) => {
   const erreurs = []; page.on('pageerror', (e) => erreurs.push(String(e.message)));
