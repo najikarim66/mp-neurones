@@ -128,6 +128,19 @@ test('Paramètres : la conservation dit ses bornes, refuse hors bornes sans rien
   expect(etat.invites).toBe(0);
 });
 
+test('un jour choisi pendant le PREMIER chargement est pris en compte (les filtres répondent dès l\'ouverture)', async ({ page }) => {
+  const etat = await monter(page);
+  const d = new Date(), aujourdhui = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  etat.retard = { jour: aujourdhui, ms: 800 };                             // la première réponse (aujourd'hui) mettra 800 ms
+  await page.evaluate(() => nav('enregistrements'));
+  await page.waitForSelector('#enr-jour');
+  await page.locator('#enr-jour').fill('2026-12-23'); await page.locator('#enr-jour').dispatchEvent('change');
+  await expect(page.locator('[data-enr-a-regarder]')).toHaveAttribute('data-enr-a-regarder', '3');
+  await page.waitForTimeout(1200);
+  await expect(page.locator('[data-enr-ligne]')).toHaveCount(6);
+  await expect(page.locator('#enr-jour')).toHaveValue('2026-12-23');
+});
+
 test('une réponse en retard n\'écrase pas le filtre choisi ensuite : seule la dernière demande s\'affiche', async ({ page }) => {
   const etat = await monter(page);
   await page.evaluate(() => nav('enregistrements'));

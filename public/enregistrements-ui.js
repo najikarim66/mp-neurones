@@ -91,7 +91,7 @@
   /* ---------- Branchement à la page (lecture seule : seulement des GET) ---------- */
   var E = { filtres: { jour: '', par: '', resultat: '' }, rep: null, refus: false, erreur: null };
   function aujourdhui() { var d = new Date(); return d.getFullYear() + '-' + deux(d.getMonth() + 1) + '-' + deux(d.getDate()); }
-  function dessiner() { var z = doc.getElementById('enr-zone'); if (z) { z.innerHTML = html(E); brancher(z); } }
+  function dessiner() { var z = doc.getElementById('enr-zone'); if (z) z.innerHTML = html(E); }
   function charger() {
     var f = E.filtres, url = '/api/traces-enregistrements?vue=page&jour=' + encodeURIComponent(f.jour) + (f.par ? '&par=' + encodeURIComponent(f.par) : '') + (f.resultat ? '&resultat=' + encodeURIComponent(f.resultat) : '');
     /* Seule la DERNIÈRE demande compte : une réponse arrivée en retard (filtre changé entre-temps) est ignorée. */
@@ -99,10 +99,12 @@
     return racine.apiFetch(url).then(function (r) { if (rang !== E.rang) return; E.rep = r; E.refus = false; E.erreur = null; dessiner(); })
       .catch(function (x) { if (rang !== E.rang) return; var m = String((x && x.message) || x); E.rep = null; if (/^HTTP 40[13]/.test(m)) { E.refus = true; E.erreur = null; } else { E.refus = false; E.erreur = /^HTTP (\d+)/.test(m) ? 'erreur ' + RegExp.$1 + ' du serveur' : 'connexion coupée'; } dessiner(); });
   }
-  function brancher(z) {
-    var champs = z.querySelectorAll('[data-enr-filtre]');
-    for (var i = 0; i < champs.length; i++) champs[i].addEventListener('change', function (e) { var k = e.target.getAttribute('data-enr-filtre'), v = e.target.value; if (k === 'jour' && !/^\d{4}-\d\d-\d\d$/.test(v)) return; E.filtres[k] = v; if (k === 'jour') E.filtres.par = ''; charger(); });
-  }
+  /* Les filtres répondent dès l'ouverture de la page : une seule écoute, sur le document (le contenu de la page est redessiné à chaque réponse). */
+  doc.addEventListener('change', function (e) {
+    var t = e.target; if (!t || !t.getAttribute || !t.getAttribute('data-enr-filtre') || !doc.getElementById('enr-zone')) return;
+    var k = t.getAttribute('data-enr-filtre'), v = t.value; if (k === 'jour' && !/^\d{4}-\d\d-\d\d$/.test(v)) return;
+    E.filtres[k] = v; if (k === 'jour') E.filtres.par = ''; charger();
+  });
   racine.pgEnregistrements = function () {
     if (!E.filtres.jour) E.filtres.jour = aujourdhui();
     E.rep = null; E.refus = false; E.erreur = null;
