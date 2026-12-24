@@ -116,7 +116,11 @@
         '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><label for="param-trace-val" style="font-size:13px">Jours de conservation</label><input class="fc" id="param-trace-val" type="number" min="1" max="3650" value="' + n + '" style="width:100px" aria-describedby="param-trace-bornes">' +
         '<button class="btn btn-sm btn-prim" data-action="enregistrer-conservation" onclick="enregistrerParamTrace()">Enregistrer</button></div>' +
         '<div id="param-trace-bornes" style="font-size:12px;color:var(--ink-muted);margin-top:6px" data-param-trace-bornes="1">Entier de 1 à 3650 jours (90 par défaut). Vaut pour les lignes écrites ensuite ; les lignes déjà écrites gardent leur durée.</div>';
-    }).catch(function () { el.innerHTML = '<div style="font-size:13px" data-param-trace-reserve="1">Réglage réservé au directeur.</div>'; });
+    }).catch(function (x) {
+      /* Un refus du serveur (401, 403) : réservé au directeur. Toute autre cause est une panne de lecture, dite comme telle — jamais un faux « réservé ». */
+      if (/^HTTP 40[13]/.test(String((x && x.message) || x))) el.innerHTML = '<div style="font-size:13px" data-param-trace-reserve="1">Réglage réservé au directeur.</div>';
+      else el.innerHTML = '<div style="font-size:13px" data-param-trace-panne="1" role="alert">La durée de conservation ne se lit pas pour le moment. Rien n\'est changé : rouvrez « Paramètres » dans un instant.</div>';
+    });
   };
   racine.enregistrerParamTrace = function () {
     var c = doc.getElementById('param-trace-val'), n = c ? parseInt(c.value, 10) : NaN;

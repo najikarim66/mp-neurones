@@ -31,6 +31,7 @@ async function monter(page, o = {}) {
     if (u.pathname === '/api/role') return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ email: etat.dg ? A : B, role: etat.dg ? 'dg' : 'comptable', isDg: etat.dg }) });
     if (u.pathname === '/api/traces-enregistrements') {
       etat.lectures.push(Object.fromEntries(u.searchParams));
+      if (etat.panne) return r.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'base indisponible' }) });
       if (!etat.dg) return r.fulfill({ status: 403, contentType: 'application/json', body: JSON.stringify({ error: 'Reserve au DG' }) });
       const jour = u.searchParams.get('jour'), du = jour === '2026-12-23' ? LIGNES : [];
       return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(Object.assign({ jour, conservation_jours: etat.conservation }, P.page(du, { par: u.searchParams.get('par'), resultat: u.searchParams.get('resultat') }))) });
@@ -124,6 +125,18 @@ test('Paramètres : la conservation dit ses bornes, refuse hors bornes sans rien
   await expect(carte.locator('[data-param-trace-actuel]')).toContainText('180 jours');
   expect(etat.ecritures).toEqual([{ chemin: '/api/parametres-mp', corps: { trace_conservation_jours: 180 } }]);
   expect(etat.invites).toBe(0);
+});
+
+test('panne de lecture : dite comme une panne, jamais comme « réservé au directeur », sur la page et dans Paramètres', async ({ page }) => {
+  const etat = await monter(page);
+  etat.panne = true;
+  await page.evaluate(() => nav('enregistrements'));
+  await expect(page.locator('[data-enr-erreur]')).toContainText('La trace ne se lit pas pour le moment : erreur 500 du serveur');
+  await expect(page.locator('[data-enr-refus]')).toHaveCount(0);
+  await page.evaluate(() => nav('parametres'));
+  await expect(page.locator('[data-param-trace-panne]')).toContainText('ne se lit pas pour le moment');
+  await expect(page.locator('[data-param-trace-reserve]')).toHaveCount(0);
+  expect(etat.ecritures.length).toBe(0);
 });
 
 test('au téléphone : le registre ne déborde pas, les filtres restent atteignables, le texte reste lisible', async ({ page }) => {
