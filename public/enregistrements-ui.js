@@ -94,8 +94,10 @@
   function dessiner() { var z = doc.getElementById('enr-zone'); if (z) { z.innerHTML = html(E); brancher(z); } }
   function charger() {
     var f = E.filtres, url = '/api/traces-enregistrements?vue=page&jour=' + encodeURIComponent(f.jour) + (f.par ? '&par=' + encodeURIComponent(f.par) : '') + (f.resultat ? '&resultat=' + encodeURIComponent(f.resultat) : '');
-    return racine.apiFetch(url).then(function (r) { E.rep = r; E.refus = false; E.erreur = null; dessiner(); })
-      .catch(function (x) { var m = String((x && x.message) || x); E.rep = null; if (/^HTTP 40[13]/.test(m)) { E.refus = true; E.erreur = null; } else { E.refus = false; E.erreur = /^HTTP (\d+)/.test(m) ? 'erreur ' + RegExp.$1 + ' du serveur' : 'connexion coupée'; } dessiner(); });
+    /* Seule la DERNIÈRE demande compte : une réponse arrivée en retard (filtre changé entre-temps) est ignorée. */
+    var rang = (E.rang = (E.rang || 0) + 1);
+    return racine.apiFetch(url).then(function (r) { if (rang !== E.rang) return; E.rep = r; E.refus = false; E.erreur = null; dessiner(); })
+      .catch(function (x) { if (rang !== E.rang) return; var m = String((x && x.message) || x); E.rep = null; if (/^HTTP 40[13]/.test(m)) { E.refus = true; E.erreur = null; } else { E.refus = false; E.erreur = /^HTTP (\d+)/.test(m) ? 'erreur ' + RegExp.$1 + ' du serveur' : 'connexion coupée'; } dessiner(); });
   }
   function brancher(z) {
     var champs = z.querySelectorAll('[data-enr-filtre]');

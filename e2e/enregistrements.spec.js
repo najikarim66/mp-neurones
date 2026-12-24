@@ -31,6 +31,7 @@ async function monter(page, o = {}) {
     if (u.pathname === '/api/role') return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ email: etat.dg ? A : B, role: etat.dg ? 'dg' : 'comptable', isDg: etat.dg }) });
     if (u.pathname === '/api/traces-enregistrements') {
       etat.lectures.push(Object.fromEntries(u.searchParams));
+      if (etat.retard && u.searchParams.get('jour') === etat.retard.jour) { const jr = etat.retard; etat.retard = null; return new Promise((ok) => setTimeout(ok, jr.ms)).then(() => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(Object.assign({ jour: jr.jour, conservation_jours: 90 }, P.page([], {}))) })); }
       if (etat.panne) return r.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'base indisponible' }) });
       if (!etat.dg) return r.fulfill({ status: 403, contentType: 'application/json', body: JSON.stringify({ error: 'Reserve au DG' }) });
       const jour = u.searchParams.get('jour'), du = jour === '2026-12-23' ? LIGNES : [];
@@ -125,6 +126,20 @@ test('Paramètres : la conservation dit ses bornes, refuse hors bornes sans rien
   await expect(carte.locator('[data-param-trace-actuel]')).toContainText('180 jours');
   expect(etat.ecritures).toEqual([{ chemin: '/api/parametres-mp', corps: { trace_conservation_jours: 180 } }]);
   expect(etat.invites).toBe(0);
+});
+
+test('une réponse en retard n\'écrase pas le filtre choisi ensuite : seule la dernière demande s\'affiche', async ({ page }) => {
+  const etat = await monter(page);
+  await page.evaluate(() => nav('enregistrements'));
+  await page.waitForSelector('[data-vue="enregistrements"]');
+  etat.retard = { jour: '2026-12-20', ms: 900 };                         // la réponse du 20/12 mettra 900 ms
+  await page.locator('#enr-jour').fill('2026-12-20'); await page.locator('#enr-jour').dispatchEvent('change');
+  await page.locator('#enr-jour').fill('2026-12-23'); await page.locator('#enr-jour').dispatchEvent('change');
+  await expect(page.locator('[data-enr-a-regarder]')).toHaveAttribute('data-enr-a-regarder', '3');
+  await page.waitForTimeout(1300);                                        // la réponse en retard est arrivée entre-temps
+  await expect(page.locator('[data-enr-a-regarder]')).toHaveAttribute('data-enr-a-regarder', '3');
+  await expect(page.locator('[data-enr-ligne]')).toHaveCount(6);
+  await expect(page.locator('#enr-jour')).toHaveValue('2026-12-23');
 });
 
 test('panne de lecture : dite comme une panne, jamais comme « réservé au directeur », sur la page et dans Paramètres', async ({ page }) => {
