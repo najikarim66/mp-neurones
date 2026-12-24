@@ -582,6 +582,7 @@ function apiLoadAll(){
   .then(function(res){
     S.aos=res[0]; S.marches=res[1]; S.cautions=res[2]; S.paiements=res[3]; S.indices=res[4]; S.bordereaux=res[5]; S.banques=res[6]; S.avenants=res[7]||[]; S.releves=res[8]||[]; S.contrats=res[9]||[];
     S._loaded=true;
+    setTimeout(ouvrirDepuisLien,0);
     setStatus('Synchronise '+new Date().toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'}));
     sbStats();
   }).catch(function(e){
@@ -716,6 +717,17 @@ function resetDemo(){
 }
 
 // NAVIGATION
+/* Lien direct vers un écran (cockpit du directeur, message 032) : https://mp.neurones.ma/#cautions, #coffre, #veille, #etudes, #marches…,
+   et #etude:<appel d'offres> pour une étude. Un lien inconnu n'ouvre rien et ne casse rien : l'accueil reste affiché. */
+function ouvrirDepuisLien(){
+  var h=''; try{h=decodeURIComponent(String(location.hash||'').replace(/^#/,''));}catch(e){h='';}
+  if(!h) return false;
+  if(h.indexOf('etude:')===0){ var id=h.slice(6); if(id&&typeof window.etudeOuvrir==='function'){window.etudeOuvrir(id);return true;} return false; }
+  if(!/^[a-z_]{2,30}$/.test(h)||!TITLES[h]) return false;
+  if(h==='enregistrements'&&!S._isDg) return false;
+  nav(h); return true;
+}
+window.addEventListener('hashchange',function(){ouvrirDepuisLien();});
 var TITLES={dashboard:'Tableau de bord',ao:"Appels d'offres",marches:'Marches',cautions:'Cautions bancaires',releves:'Relevés banque',paiements:'Paiements',rapports:'Rapports',indices:'Indices HCP',parametres:'Parametres',enregistrements:'Derniers enregistrements'};
 function nav(page){
   objVals(S._charts).forEach(function(c){try{c.destroy();}catch(e){}});

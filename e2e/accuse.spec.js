@@ -221,3 +221,27 @@ test('au téléphone : la demande tient dans la fenêtre, ses boutons sont attei
   const m = await page.locator('#accuse-demande [data-acc-demande]').evaluate((el) => { const r = el.getBoundingClientRect(), o = el.querySelector('[data-acc-d="oui"]').getBoundingClientRect(); return [r.left >= 0, r.right <= window.innerWidth, o.bottom <= window.innerHeight, parseFloat(getComputedStyle(el.querySelector('p')).fontSize) >= 12]; });
   expect(m).toEqual([true, true, true, true]);
 });
+
+/* Message 032 (24/12/2026) : les liens du cockpit du directeur ouvrent directement l'écran de MP. */
+test('lien direct : #cautions, #marches et #etudes ouvrent leur écran ; un lien inconnu n\'ouvre rien et ne casse rien', async ({ page }) => {
+  const erreurs = []; page.on('pageerror', (e) => erreurs.push(String(e.message)));
+  await monter(page);
+  const titre = () => page.evaluate(() => S.page);
+  for (const p of ['cautions', 'marches', 'etudes', 'coffre', 'veille']) {
+    await page.evaluate((x) => { location.hash = '#' + x; }, p);
+    await expect.poll(titre).toBe(p);
+  }
+  await page.evaluate(() => { location.hash = '#page_qui_n_existe_pas'; });
+  await page.waitForTimeout(300);
+  expect(await titre()).toBe('veille');
+  await page.evaluate(() => { location.hash = '#<script>alert(1)</script>'; });
+  await page.waitForTimeout(300);
+  expect([await titre(), erreurs.length]).toEqual(['veille', 0]);
+  // Une étude : le lien appelle l'ouverture de l'étude de cet appel d'offres.
+  await page.evaluate(() => { window.__ouverte = null; window.etudeOuvrir = function (id) { window.__ouverte = id; }; location.hash = '#etude:veille_test_1'; });
+  await expect.poll(() => page.evaluate(() => window.__ouverte)).toBe('veille_test_1');
+  // La page réservée au directeur ne s'ouvre pas par un lien pour un autre profil.
+  await page.evaluate(() => { S._isDg = false; location.hash = '#enregistrements'; });
+  await page.waitForTimeout(300);
+  expect(await titre()).not.toBe('enregistrements');
+});

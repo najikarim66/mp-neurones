@@ -62,7 +62,9 @@ const PARAMS_DEFAUT = { id: "etude_params", seuil_pre_etude: 50, pre_etude_activ
   /* Import des certificats (boîte MP 015-016) : seuil de « lecture sûre » (sur 100) et limites d'un lot — des paramètres, jamais des valeurs en dur. */
   certificats_seuil_lecture_sure: 80, certificats_lot_max_fichiers: 20, certificats_fichier_max_mo: 10,
   /* DG 20/12/2026 : règle de validité par type de document ({ type: { regle, jours } }, vide = « validité à renseigner ») et seuils des rappels d'échéance d'un AO en étude. */
-  coffre_validite: {}, rappels_ao_jours: MPEtude.RAPPELS_AO_JOURS.slice() };
+  coffre_validite: {}, rappels_ao_jours: MPEtude.RAPPELS_AO_JOURS.slice(),
+  /* Fenêtre des échéances du cockpit du directeur (message 032) : 7 jours par défaut, de 1 à 60. */
+  cockpit_jours: 7 };
 
 function blobSvc() {
   const conn = process.env.STORAGE_CONNECTION_STRING;
@@ -1236,6 +1238,7 @@ module.exports = async function routesEtude(fn, context, req, outils) {
         for (const [cle, min, max, lib] of [["certificats_seuil_lecture_sure", 50, 100, "Seuil de lecture sûre entre 50 et 100"], ["certificats_lot_max_fichiers", 1, 50, "Fichiers par lot entre 1 et 50"], ["certificats_fichier_max_mo", 1, 15, "Taille d'un fichier entre 1 et 15 Mo"]]) {
           if (b[cle] != null && b[cle] !== "") { const n = num(b[cle], min, max); if (n == null) { json(400, { error: lib }); return true; } maj[cle] = Math.round(n); }
         }
+        if (b.cockpit_jours != null && b.cockpit_jours !== "") { const nc = num(b.cockpit_jours, 1, 60); if (nc == null) { json(400, { error: "Fenêtre des échéances du cockpit entre 1 et 60 jours" }); return true; } maj.cockpit_jours = Math.round(nc); }
         if (b.coffre_rappel_jours != null && b.coffre_rappel_jours !== "") { const n = num(b.coffre_rappel_jours, 1, 365); if (n == null) { json(400, { error: "Rappel de renouvellement entre 1 et 365 jours" }); return true; } maj.coffre_rappel_jours = Math.round(n); }
         if (typeof b.coffre_analyse_ia === "boolean") maj.coffre_analyse_ia = b.coffre_analyse_ia;
         /* DG 20/12/2026 : règle de validité par type (document | duree + jours | sans_expiration ; vide = à renseigner) et seuils des rappels J-x. */

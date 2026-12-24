@@ -1178,7 +1178,7 @@ async function traiterRequete(context, req, fn) {
   if (fn === "cockpitSynthese") {
     try {
       const interne = require("./etude/routes.js")._interne;
-      const r = await require("./cockpit/route.js").traiter(req, { db: getDb(), secretAttendu: process.env.MP_RELANCE_HEBDO_SECRET, etudesPretes: interne.etudesPretes, PARAMS_DEFAUT: interne.PARAMS_DEFAUT });
+      const r = await require("./cockpit/route.js").traiter(req, { db: getDb(), secretAttendu: process.env.MP_RELANCE_HEBDO_SECRET, base: process.env.MP_URL_PUBLIQUE || null, etudesPretes: interne.etudesPretes, PARAMS_DEFAUT: interne.PARAMS_DEFAUT });
       context.res = r.body === undefined ? { status: r.status } : { status: r.status, headers: r.headers, body: r.body };
       return;
     } catch (e) {

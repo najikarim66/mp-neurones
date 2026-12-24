@@ -25,10 +25,10 @@ async function charger(db, deps, nowMs) {
 
   const CHAMPS_DATES = 'c.id, c.statut, c.termine_le, c.date_notification, c.delai_caution_definitive_jours, c.date_commencement, c.duree_mois, c.reconduction_tacite, c.preavis_denonciation_jours, c.preavis_denonciation, c.facturation_recurrente';
   const [veille, aos, cautions, marches, coffreDocs, params, battement, contrats] = await Promise.all([
-    lire(() => requete(db, C_VEILLE, 'SELECT c.id, c.ao_id_lie, c.date_limite, c.heure_limite, c.date_derniere_mise_a_jour FROM c')),
-    lire(() => requete(db, C_AOS, 'SELECT c.id, c.veille_id, c.statut, c.date_limite, c.heure_limite, c.caution_prov FROM c')),
+    lire(() => requete(db, C_VEILLE, 'SELECT c.id, c.ao_id_lie, c.date_limite, c.heure_limite, c.date_derniere_mise_a_jour, c.date_premiere_decouverte FROM c')),
+    lire(() => requete(db, C_AOS, 'SELECT c.id, c.veille_id, c.ref, c.objet, c.statut, c.date_limite, c.heure_limite, c.caution_prov FROM c')),
     lire(() => requete(db, C_CAUTIONS, 'SELECT * FROM c')),
-    lire(() => requete(db, C_MARCHES, 'SELECT ' + CHAMPS_DATES + ' FROM c')),
+    lire(() => requete(db, C_MARCHES, 'SELECT ' + CHAMPS_DATES + ', c.ref FROM c')),
     lire(() => requete(db, C_COFFRE, 'SELECT * FROM c')),
     lire(async () => { const r = (await db.container(C_CONFIG).item('etude_params', 'etude_params').read()).resource; return Object.assign({}, deps.PARAMS_DEFAUT || {}, r || {}); }),
     lire(async () => { const r = (await db.container(C_BATTEMENTS_RH).item('battement_' + JOB_RELANCE, JOB_RELANCE).read()).resource; return r ? (r.dernierSucces || null) : null; }),
@@ -51,7 +51,7 @@ async function charger(db, deps, nowMs) {
       const dl = (fiche && fiche.date_limite) || MPEtude.dateISO(v && v.date_limite);
       const docs = illisible(coffre) ? [] : coffre.documents;
       const lignes = et.type === 'pre' ? null : (et.pieces || []).map((pc) => MPEtude.ligneDossier(pc, { coffre: docs, dateDepot: dl, aujourdhui: auj, validations: et.validations, regles }));
-      out.push({ type: et.type, date_limite: dl, heure_limite: (fiche && fiche.heure_limite) || (v && v.heure_limite) || null, ref: et.ref || null, lignes, additif: et.additif || null });
+      out.push({ type: et.type, date_limite: dl, heure_limite: (fiche && fiche.heure_limite) || (v && v.heure_limite) || null, ref: et.ref || null, objet: et.objet || null, veilleId: et.veilleId || null, lignes, additif: et.additif || null });
     }
     return out;
   });
@@ -61,9 +61,12 @@ async function charger(db, deps, nowMs) {
   if (illisible(veille)) veilleAo = veille;
   else { let max = null; veille.forEach((v) => { if (v.date_derniere_mise_a_jour && (!max || v.date_derniere_mise_a_jour > max)) max = v.date_derniere_mise_a_jour; }); veilleAo = max; }
 
+  /* Délai d'alerte « en attente de la banque » : le paramètre du directeur (mp_config/parametres), sinon le défaut de l'écran Cautions. */
+  const delaiBanque = await lire(async () => { const r = (await db.container(C_CONFIG).item('parametres', 'parametres').read()).resource; return r && Number.isInteger(r.delai_alerte_banque_jours) ? r.delai_alerte_banque_jours : null; });
   return {
     veille, aos, cautions, marches, contrats, coffre, etudes,
-    params: illisible(params) ? {} : { rappels_ao_jours: params.rappels_ao_jours, coffre_rappel_jours: params.coffre_rappel_jours },
+    delai_alerte_banque_jours: illisible(delaiBanque) ? null : delaiBanque,
+    params: illisible(params) ? {} : { rappels_ao_jours: params.rappels_ao_jours, coffre_rappel_jours: params.coffre_rappel_jours, cockpit_jours: params.cockpit_jours },
     automatismes: { veille_ao: veilleAo, relance_hebdo: battement }
   };
 }

@@ -62,6 +62,16 @@
   Message 012 (21/12/2026, forme demandée par la RH) : deux blocs sous `echeances` — `cautionnementsDefinitifs { aDeposerSous7j, enRetard, prochaineLe, sansDateConfirmee }`
   et `denonciations { sous7j, prochaineLe, sansDateConfirmee }` — sur les marchés et contrats rattachés EN COURS, par `MPOS.datesDerivees` ; dates CONFIRMÉES
   seulement, une fiche concernée sans date confirmée est comptée à part (jamais dans zéro) ; bloc incalculable : `{ illisible: "<raison>" }`.
+  **Listes du cockpit** (go du directeur, 24/12/2026, boîte MP message 032) : la MÊME route, sur demande `?listes=1`, ajoute `listes` sans rien changer à la
+  forme convenue (sans le paramètre, réponse identique au 21/12). Module pur `api/cockpit/listes.js` : blocs `depots_en_etude` (études dont le dépôt tombe dans
+  la fenêtre, à l'HEURE près ; sans heure = fin du jour, heure `null`), `coffre` (expirées, expirent, à renseigner), `cautions` (en attente de la banque, à
+  demander à la banque, mainlevée demandée au client, libérées sans accusé ; `verite: "MP"`), `decisions` (dossiers non prêts, propositions à confirmer),
+  `veille` (dernier passage réussi, dernier nouvel AO, heures OUVRÉES sans nouvel AO ; dernier échec = `null` + raison, MP ne le reçoit pas). Chaque rubrique
+  = `{ total, elements[] }` dont le total est compté par un chemin et la liste bâtie par un autre : désaccord → `{ illisible }`, jamais un nombre faux. Chaque
+  élément porte `lien` ; chaque bloc `calcule_le`. AUCUN montant, numéro de caution, banque ni personne (`sansInterdit`, garde au service et gate). Fenêtre =
+  paramètre `cockpit_jours` (défaut 7, 1 à 60, page Études → Paramètres), coffre = `coffre_rappel_jours`, banque = `delai_alerte_banque_jours`.
+  **Liens directs** : `https://mp.neurones.ma/#<page>` et `#etude:<appel d'offres>` (`ouvrirDepuisLien` dans `index.html`, à la fin du chargement et sur
+  `hashchange` ; lien inconnu = rien ; la page réservée au directeur ne s'ouvre pas pour un autre profil).
 - Échéance des cautions (DG par délégation, 21/12/2026) : `echeance-caution` — l'échéance d'une caution est une PROPOSITION à confirmer, jamais acquise :
   module pur `public/echeance-caution.js` (MPEchCaution, copie `api/echeance-caution.js` tenue par `module-copy`) : la source est le MARCHÉ (décision 011 du
   21/12, après la mesure : 0 échéance lisible sur 57 actes ; l'acte n'est plus lu par la route) — `proposer(caution, marche)` pour les retenues de garantie

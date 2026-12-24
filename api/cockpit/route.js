@@ -10,6 +10,7 @@
 const MPMainlevee = require('../pv-mainlevee.js');
 const { synthese, formeValide } = require('./synthese.js');
 const { charger } = require('./charger.js');
+const { listes, sansInterdit } = require('./listes.js');
 
 function enteteDe(req) {
   const h = (req && req.headers) || {};
@@ -23,6 +24,13 @@ async function traiter(req, deps) {
   const src = await charger(deps.db, { etudesPretes: deps.etudesPretes, PARAMS_DEFAUT: deps.PARAMS_DEFAUT }, nowMs);
   const corps = synthese(src, nowMs);
   if (!formeValide(corps)) return { status: 500, body: { erreur: 'synthèse hors forme' } };
+  /* Listes du cockpit (message 032) : seulement sur demande, pour ne rien changer à la forme convenue de la synthèse. */
+  const q = (req && req.query) || {};
+  if (String(q.listes || '') === '1') {
+    const L = listes(src, nowMs, { base: deps.base });
+    if (!sansInterdit(L)) return { status: 500, body: { erreur: 'listes hors forme' } };
+    corps.listes = L;
+  }
   return { status: 200, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }, body: corps };
 }
 
