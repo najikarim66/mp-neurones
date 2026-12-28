@@ -1342,7 +1342,7 @@ function delMarche(id){
      supprime pas : les annuler d'abord (motif, archive), sinon rien n'est touché. */
   var cautionsDuMarche=S.cautions.filter(function(x){return x.marche_id===id;});
   if(cautionsDuMarche.length){alert('Le marché '+m.ref+' porte '+cautionsDuMarche.length+' caution(s). Une caution ne se supprime pas : annuler d\'abord chaque caution (bouton « Annuler », motif obligatoire), puis supprimer le marché. Rien n\'a été supprimé.');return;}
-  if(!MPAccuse.accordee()){MPAccuse.rejouer(delMarche,arguments,{titre:'Supprimer ce marché ?',texte:'Marché « '+(m.ref||'')+' »'+(m.titre?' — '+m.titre:'')+'.',perdu:'La fiche du marché et ses '+S.paiements.filter(function(x){return x.marche_id===id;}).length+' décompte(s). Aucune trace n\'en reste dans MP.',bouton:'Supprimer le marché',danger:true});return;}
+  if(!MPAccuse.accordee()){MPAccuse.rejouer(delMarche,arguments,{titre:'Supprimer ce marché ?',texte:'Marché « '+(m.ref||'')+' »'+(m.titre?' — '+m.titre:'')+'.',perdu:'La fiche du marché et ses '+S.paiements.filter(function(x){return x.marche_id===id;}).length+' décompte(s). Aucune trace n\'en reste dans MP. Un projet RH peut être rattaché à ce marché : il perdrait son origine.',bouton:'Supprimer le marché',danger:true});return;}
   var paiementsToDelete=S.paiements.filter(function(x){return x.marche_id===id;});
   var delP=paiementsToDelete.map(function(p){return deleteItem('paiements',p.id,p.marche_id);});
   Promise.all(delP).then(function(){return deleteItem('marches',id);}).then(function(){sbStats();render();toast('Marche supprime');}).catch(function(e){toast('Erreur suppression: '+e.message);});

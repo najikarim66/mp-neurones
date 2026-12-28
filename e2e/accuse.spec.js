@@ -169,6 +169,7 @@ test('supprimer un marché : la demande est dans la page, dit ce qui sera suppri
   await expect(d.locator('[data-acc-d-texte]')).toContainText('MRC-2026-014');
   await expect(d.locator('[data-acc-d-perdu]')).toContainText('Ne pourra pas être rétabli');
   await expect(d.locator('[data-acc-d-perdu]')).toContainText('La fiche du marché et ses 0 décompte(s)');
+  await expect(d.locator('[data-acc-d-perdu]')).toContainText('Un projet RH peut être rattaché à ce marché : il perdrait son origine.'); // message 034
   // Le bouton sûr a le curseur ; Échap et « Non » ferment sans rien envoyer.
   await expect(d.locator('[data-acc-d="non"]')).toBeFocused();
   await page.keyboard.press('Escape');
