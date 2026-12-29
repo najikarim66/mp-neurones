@@ -1773,7 +1773,7 @@ async function traiterRequete(context, req, fn) {
 
       // (5) Document du relevé (lignes, totaux, rapprochement avec fiches réduites).
       const fiche = function (f) { return f ? { kind: f.kind, id: f.id, aoId: f.aoId || null, marcheId: f.marcheId || null, num: f.num, referenceBanque: f.referenceBanque, type: f.type, montant: f.montant, statut: f.statut, marche_ref: f.marche_ref, beneficiaire: f.beneficiaire, date_emission: f.date_emission } : null; };
-      const reduire = function (x) { return { ligne: x.ligne, fiche: fiche(x.fiche), via: x.via, ecart_montant: x.ecart_montant, date_mainlevee: x.date_mainlevee || null, date_liberation: x.date_liberation || null, mois_depuis_mainlevee: (x.mois_depuis_mainlevee === undefined ? null : x.mois_depuis_mainlevee), commission_relevee: (x.commission_relevee === undefined ? null : x.commission_relevee), motif: x.motif || null }; };
+      const reduire = function (x) { return { ligne: x.ligne, fiche: fiche(x.fiche), via: x.via, ecart_montant: x.ecart_montant, date_mainlevee: x.date_mainlevee || null, date_liberation: x.date_liberation || null, mois_depuis_mainlevee: (x.mois_depuis_mainlevee === undefined ? null : x.mois_depuis_mainlevee), commission_relevee: (x.commission_relevee === undefined ? null : x.commission_relevee), doublon: x.doublon === true, motif: x.motif || null }; };
       const doc = {
         id: releveId, banque: banque, periode: periode, lecteur: lecture.lecteur, lecteur_version: lecture.lecteur_version,
         periode_du: lecture.periode_du || null, periode_au: lecture.periode_au || null,

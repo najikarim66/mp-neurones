@@ -193,6 +193,34 @@ check('jamais vue, deux relevés importés -> signal', R.signalAbsence({}, relB)
 var h = R.ligneHistorique({ id: 'r1', banque: 'BMCE Bank', periode: '2026-10', importe_le: '2026-10-23', totaux: lb.totaux, rapprochement: rp });
 check('ligne d\'historique : encours banque / MP, anomalies, inconnues, absentes', h.encours_banque === 255184.04 && h.encours_mp === 191990.04 && h.anomalies === 1 && h.inconnues === 1 && h.absentes === 1 && h.lignes === 4, JSON.stringify(h));
 
+console.log('\n=== Contrôle mensuel : les quatre résultats (message 036) ===');
+(function () {
+  function fi(id, num, statut, montant, date, plus) { var f = { id: id, marcheId: 'm1', num: num, type: 'bonne_execution', montant: montant, statut: statut, banque: 'X', date_emission: date }; for (var k in (plus || {})) f[k] = plus[k]; return f; }
+  function li(ref, montant, date, com, plus) { var l = { type: 'CD', reference: ref, montant: montant, date_delivrance: date, commission: com, beneficiaire: 'Université Test de Rabat' }; for (var k in (plus || {})) l[k] = plus[k]; return l; }
+  var fiches = [
+    fi('acc', 'N100001', 'active', 1000, '2026-01-10'), fi('mnt', 'N100002', 'active', 2000, '2026-01-10'), fi('dat', 'N100003', 'active', 3000, '2026-01-10'),
+    fi('lib1', 'N100004', 'liberee', 4000, '2025-01-10', { date_liberation: '2026-05-02' }), fi('lib2', 'N100005', 'liberee', 5000, '2025-01-10', { date_liberation: '2026-08-02' }),
+    fi('mlv', 'N100006', 'mainlevee_demandee', 6000, '2025-01-10'), fi('abs', 'N100007', 'active', 7000, '2026-01-10'), fi('pr', 'N100008', 'piece_recue', 8000, '2026-01-10'),
+    fi('ded', 'N100009', 'active', 9000, null), fi('conf', 'N100010', 'active', 12345, '2026-01-10'), fi('libabs', 'N100011', 'liberee', 1, '2025-01-01')];
+  var avant = JSON.stringify(fiches);
+  var lignes = [li('N100001', 1000, '2026-01-10', 10), li('N100002', 2100, '2026-01-10', 10), li('N100003', 3000, '2026-02-10', 10), li('N100004', 4000, '2025-01-10', 40), li('N100005', 5000, '2025-01-10', 90),
+    li('N100006', 6000, '2025-01-10', 10), li('N100009', 9500, '2026-01-10', 10, { montant_deduit: true }), li('AUTRE77', 12345, '2026-01-10', 10), li('N100001', 1000, '2026-01-10', 10), li('ZZZ999', 55, '2026-01-10', 10)];
+  var r4 = R.rapprocher({ lignes: lignes }, fiches, [], gm, '2026-09'), q = R.quatreResultats(r4);
+  var ids = function (k) { return q[k].map(function (x) { return x.fiche ? x.fiche.id : x.ligne.reference; }).join(','); };
+  check('libérées encore facturées : la plus chère en premier, commission et mois depuis la libération', ids('liberees') === 'lib2,lib1' && q.liberees[0].mois_depuis_liberation === 1 && q.liberees[1].mois_depuis_liberation === 4 && q.commission_a_tort === 130, ids('liberees') + ' ' + q.commission_a_tort);
+  check('absentes : active ET pièce reçue ; une libérée absente est normale', ids('absentes') === 'abs,pr', ids('absentes'));
+  check('montant ou date différents, chacun avec les deux valeurs', ids('differents') === 'mnt,dat' && q.differents[0].ecarts[0].champ === 'montant' && q.differents[0].ecarts[0].releve === 2100 && q.differents[0].ecarts[0].fiche === 2000 && q.differents[1].ecarts[0].champ === 'date' && q.differents[1].ecarts[0].releve === '2026-02-10', JSON.stringify(q.differents.map(function (x) { return x.ecarts; })));
+  check('d\'accord ; un montant déduit et une date absente sont dits « non comparés », pas « différents »', ids('accord') === 'acc,ded' && q.accord[0].non_comparable.length === 0 && q.accord[1].non_comparable.length === 2, ids('accord'));
+  check('mainlevée en cours à part, jamais comptée comme commission à tort', ids('mainlevee') === 'mlv', ids('mainlevee'));
+  check('numéro non retrouvé mais bénéficiaire + montant : à confirmer, jamais d\'accord', ids('a_confirmer') === 'conf', ids('a_confirmer'));
+  check('même numéro deux fois : ligne en double, pas « aucune fiche » ; numéro inconnu dit tel quel', ids('doublons') === 'acc' && ids('inconnus') === 'ZZZ999', ids('doublons') + ' / ' + ids('inconnus'));
+  check('chaque ligne du relevé est dans un groupe et un seul', q.lignes === lignes.length, q.lignes + '/' + lignes.length);
+  check('les fiches ne sont pas modifiées', JSON.stringify(fiches) === avant, '');
+  var seul = R.quatreResultats(R.rapprocher({ lignes: [li('N100004', 4000, '2025-01-10', null)] }, [fiches[3]], [], gm, '2026-09'));
+  check('commission non portée par le relevé : null et comptée à part, pas zéro', seul.liberees[0].commission === null && seul.liberees_sans_commission === 1, '');
+  check('un relevé enregistré se relit (aller-retour JSON), et un rapprochement vide ne casse rien', JSON.stringify(R.quatreResultats(JSON.parse(JSON.stringify(r4)))) === JSON.stringify(q) && R.quatreResultats(null).lignes === 0, '');
+})();
+
 console.log('\n---------------------------------------------------------------');
 if (fails.length) { console.log('ROUGE : ' + fails.length + ' / ' + count + ' echecs -> ' + fails.join(' | ')); process.exit(1); }
 else { console.log('VERT : ' + count + ' / ' + count + ' assertions OK'); process.exit(0); }

@@ -475,6 +475,9 @@
    * restituée / mainlevée demandée ou reçue chez nous — ANOMALIE ; inconnues = en banque
    * sans fiche ; (c) active chez nous, absente du relevé. */
   var STATUTS_B = ['liberee', 'restituee', 'mainlevee_demandee', 'mainlevee_recue'];
+  /* Engagée chez nous = l'organisme doit encore la porter : active, ou pièce reçue du client mais pas encore remise à l'organisme. */
+  var STATUTS_ENGAGES = ['active', 'piece_recue'];
+  function _engagee(f) { return STATUTS_ENGAGES.indexOf(f.statut) >= 0; }
   function _motsSignificatifs(s) { return _sansAccents(s).toUpperCase().replace(/[^A-Z0-9 ]/g, ' ').split(/\s+/).filter(function (w) { return w.length >= 5; }); }
   function beneficiaireProche(a, b) {
     var wa = _motsSignificatifs(a), wb = _motsSignificatifs(b);
@@ -504,6 +507,11 @@
     var a = [], b = [], inconnues = [], c = [];
     (lecture.lignes || []).forEach(function (l) {
       var app = apparierLigne(l, fiches, pris);
+      /* Même numéro déjà rapproché sur ce relevé : ligne en double, à dire comme telle (ni « aucune fiche », ni rapprochée d'une autre par son montant). */
+      if (!app || app.via === 'beneficiaire_montant') {
+        var dejaVue = fiches.filter(function (f) { return pris[f.id] && (_refMatch(l.reference, f.referenceBanque) || _refMatch(l.reference, f.num)); })[0];
+        if (dejaVue) { inconnues.push({ ligne: l, fiche: dejaVue, doublon: true, motif: 'numéro déjà présent sur ce relevé : ligne en double, à vérifier avec l\'organisme' }); return; }
+      }
       if (!app) { inconnues.push({ ligne: l, motif: (l.type === 'TRANSIT' || l.type === 'DIVERS') ? 'hors marchés publics (' + l.type.toLowerCase() + ') : pas de fiche MP par nature' : 'aucune fiche chez nous (référence, alias, bénéficiaire + montant)' }); return; }
       pris[app.fiche.id] = true;
       var item = { ligne: l, fiche: app.fiche, via: app.via, ecart_montant: (typeof l.montant === 'number' && !l.montant_deduit && Math.abs(l.montant - app.fiche.montant) > 0.005) ? _arrondi2(l.montant - app.fiche.montant) : 0 };
@@ -515,10 +523,10 @@
         b.push(item);
       } else a.push(item);
     });
-    fiches.forEach(function (f) { if (!pris[f.id] && f.statut === 'active') c.push({ fiche: f, motif: 'active chez nous, absente du relevé : libérée sans qu\'on le sache, ou non facturée ce mois' }); });
+    fiches.forEach(function (f) { if (!pris[f.id] && _engagee(f)) c.push({ fiche: f, motif: (f.statut === 'active' ? 'active' : 'pièce reçue, pas encore libérée') + ' chez nous, absente du relevé : libérée sans qu\'on le sache, ou non facturée ce mois' }); });
     var encoursBanque = _somme(lecture.lignes, function (l) { return l.montant; });
     var nbSansMontant = (lecture.lignes || []).filter(function (l) { return typeof l.montant !== 'number'; }).length;
-    var encoursMP = _somme(fiches.filter(function (f) { return f.statut === 'active'; }), function (f) { return f.montant; });
+    var encoursMP = _somme(fiches.filter(_engagee), function (f) { return f.montant; });
     var sB = _somme(b, function (x) { return typeof x.ligne.montant === 'number' ? x.ligne.montant : x.fiche.montant; });
     var sInc = _somme(inconnues, function (x) { return x.ligne.montant; });
     var sC = _somme(c, function (x) { return x.fiche.montant; });
@@ -542,6 +550,47 @@
     var a = new Date(dateISOa), y = parseInt(periode.slice(0, 4), 10), m = parseInt(periode.slice(5, 7), 10);
     if (isNaN(a.getTime())) return null;
     return Math.max(0, (y - a.getUTCFullYear()) * 12 + (m - (a.getUTCMonth() + 1)));
+  }
+
+  /* ===== Contrôle mensuel : les quatre résultats (message 036, 29/12/2026) =====
+   * Se calcule sur un rapprochement neuf OU enregistré (les mois déjà importés se relisent sans réimport).
+   * Chaque ligne du relevé va dans UN seul groupe ; rien n'est modifié sur les cautions.
+   *  1. liberees   : facturée par l'organisme, libérée ou restituée chez nous — celle qui coûte pour rien, en premier ;
+   *  2. absentes   : engagée chez nous, absente du relevé ;
+   *  3. differents : même numéro, montant ou date différents ;
+   *  4. accord     : même numéro, montant et date égaux, ou non comparables (dit dans non_comparable).
+   * À part, nommés : mainlevee (demandée, pas encore levée), a_confirmer (numéro non retrouvé, seulement bénéficiaire + montant),
+   * doublons (même numéro deux fois), inconnus (aucune fiche). */
+  function quatreResultats(rapprochement) {
+    var rp = rapprochement || {}, periode = rp.periode || null;
+    var o = { liberees: [], absentes: (rp.c || []).slice(), differents: [], accord: [], mainlevee: [], a_confirmer: [], doublons: [], inconnus: [] };
+    function comparer(x) {
+      var l = x.ligne || {}, f = x.fiche || {}, y = {}, k, ecarts = [], non = [];
+      for (k in x) if (Object.prototype.hasOwnProperty.call(x, k)) y[k] = x[k];
+      if (typeof l.montant !== 'number') non.push('montant non porté par le relevé');
+      else if (l.montant_deduit) non.push('montant déduit de la commission, non comparé');
+      else if (Math.abs(l.montant - (+f.montant || 0)) > 0.005) ecarts.push({ champ: 'montant', releve: l.montant, fiche: +f.montant || 0 });
+      var dl = _s(l.date_delivrance).slice(0, 10), df = _s(f.date_emission).slice(0, 10);
+      if (!dl) non.push('date non portée par le relevé');
+      else if (!df) non.push('date d\'émission non renseignée chez nous');
+      else if (dl !== df) ecarts.push({ champ: 'date', releve: dl, fiche: df });
+      y.ecarts = ecarts; y.non_comparable = non;
+      return y;
+    }
+    (rp.b || []).concat(rp.a || []).forEach(function (x) {
+      var y = comparer(x), st = (x.fiche || {}).statut;
+      if (x.via === 'beneficiaire_montant') { o.a_confirmer.push(y); return; }
+      if (st === 'liberee' || st === 'restituee') { y.mois_depuis_liberation = _moisEntre(x.date_liberation, periode); y.commission = typeof (x.ligne || {}).commission === 'number' ? x.ligne.commission : null; o.liberees.push(y); return; }
+      if (st === 'mainlevee_demandee' || st === 'mainlevee_recue') { o.mainlevee.push(y); return; }
+      (y.ecarts.length ? o.differents : o.accord).push(y);
+    });
+    (rp.inconnues || []).forEach(function (x) { (x.doublon ? o.doublons : o.inconnus).push(x); });
+    /* La plus chère d'abord ; à commission égale ou absente, la plus ancienne. */
+    o.liberees.sort(function (p, q) { return ((q.commission || 0) - (p.commission || 0)) || ((q.mois_depuis_liberation || 0) - (p.mois_depuis_liberation || 0)); });
+    o.commission_a_tort = _somme(o.liberees, function (x) { return x.commission; });
+    o.liberees_sans_commission = o.liberees.filter(function (x) { return x.commission === null; }).length;
+    o.lignes = o.liberees.length + o.differents.length + o.accord.length + o.mainlevee.length + o.a_confirmer.length + o.doublons.length + o.inconnus.length;
+    return o;
   }
 
   /* « Vue en banque <période> » posée sur chaque fiche appariée : valeur du champ
@@ -574,7 +623,7 @@
     normaliserRef: normaliserRef, parserMontant: parserMontant, dateISO: dateISO, lirePeriode: lirePeriode, periodeValide: periodeValide,
     lireFINEA: lireFINEA, lireBMCE: lireBMCE, lire: lire, controler: controler, dejaImporte: dejaImporte,
     CHAMPS_CORRIGEABLES: CHAMPS_CORRIGEABLES, appliquerCorrections: appliquerCorrections,
-    beneficiaireProche: beneficiaireProche, apparierLigne: apparierLigne, rapprocher: rapprocher,
+    beneficiaireProche: beneficiaireProche, apparierLigne: apparierLigne, rapprocher: rapprocher, quatreResultats: quatreResultats,
     vueEnBanque: vueEnBanque, signalAbsence: signalAbsence, ligneHistorique: ligneHistorique
   };
 });
