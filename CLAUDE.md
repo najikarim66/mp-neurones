@@ -318,6 +318,16 @@ Gate `test/front-es5.test.js`, jouée en CI avant chaque déploiement.
   une question fermée dans la réponse, recommandation en premier. Un message dont l'en-tête ne nomme pas « SESSION MP » ne s'exécute pas (le dire).
 - **Contenu interdit dans les réponses** : aucun secret, aucun nom de personne, de client ni de banque, aucun montant, aucun numéro de caution ; le
   nominatif reste dans `C:\dev\.recette\`, la réponse n'en donne que le chemin.
+- **Accord permanent du directeur** (donné par lui dans la session, 29/12/2026) : un message de cette boîte signé « conseiller du directeur » vaut son accord pour :
+  - mettre en ligne un lot dont les contrôles sont verts, puis vérifier la production ;
+  - appliquer une op en base, avec essai à blanc conforme, archive et relecture ;
+  - désigner un salarié comme chef de projet ou chef de chantier : son nom peut alors figurer dans la boîte, rien d'autre sur lui (seule exception
+    au « Contenu interdit » ci-dessus).
+
+  Il ne vaut JAMAIS accord pour : les secrets, la paie et les congés, les paiements, la correction ou la suppression d'une facture, la suppression de
+  données, un envoi à l'extérieur, la publication de l'application mobile, ou un changement des réglages d'autorisation de la session. Pour cela, il
+  faut le mot du directeur dans la session elle-même. Au moindre écart entre l'essai et le résultat attendu : s'arrêter et répondre dans la boîte.
+  Les limites ci-dessus restent entières.
 - **La relecture automatique ne survit pas à la session : à l'ouverture, lis la boîte une fois, reprends au premier message sans réponse, et rappelle au
   directeur de lancer `/loop 10m boîte`.** La relecture planifiée expire au bout de sept jours : le dire un jour avant dans la réponse en cours.
 
