@@ -5,7 +5,7 @@
  * La cause est un message technique : adresses, identifiants et textes longs en sont retirés avant de sortir, quoi que le robot ait écrit.
  * ========================================================================= */
 'use strict';
-var ID = 'veille_dernier_echec', LONGUEUR = 240, DEPUIS = '30/12/2026';
+var ID = 'veille_dernier_echec', ID_PASSAGE = 'veille_dernier_passage', LONGUEUR = 240, DEPUIS = '30/12/2026';
 
 function causePropre(c) {
   var t = String(c == null ? '' : c).split(/\r?\n/)[0].replace(/\s+/g, ' ')
@@ -23,4 +23,9 @@ function lireEchec(doc) {
   var r = Date.parse(doc.repare_le);
   return { le: new Date(t).toISOString().replace(/\.\d{3}Z$/, 'Z'), cause: causePropre(doc.cause), repare: !isNaN(r) && r >= t };
 }
-module.exports = { ID: ID, DEPUIS: DEPUIS, causePropre: causePropre, lireEchec: lireEchec };
+/* Date du dernier passage réussi (message 038), écrite par le robot seul. Absente ou illisible : null, jamais déduite d'une autre date. */
+function lirePassage(doc) {
+  var t = Date.parse(doc && doc.le);
+  return isNaN(t) ? null : new Date(t).toISOString().slice(0, 19) + 'Z';
+}
+module.exports = { ID: ID, ID_PASSAGE: ID_PASSAGE, lirePassage: lirePassage, DEPUIS: DEPUIS, causePropre: causePropre, lireEchec: lireEchec };

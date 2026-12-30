@@ -32,7 +32,7 @@ var TOLERANCE_MIN = 90; /* même tolérance que la garde des passages de la veil
 
 /* Horaires des automatismes (UTC — décision DG 11/11/2026, « Casablanca est à UTC »). jours : 0 = dimanche … 6 = samedi. */
 var HORAIRES = {
-  veille_ao: { jours: [1, 2, 3, 4, 5], heures: ['08:00', '14:00'], tolerance_min: TOLERANCE_MIN, source: 'mp_veille_ao.date_derniere_mise_a_jour (maximum)' },
+  veille_ao: { jours: [1, 2, 3, 4, 5], heures: ['08:00', '14:00'], tolerance_min: TOLERANCE_MIN, source: 'mp_config/veille_dernier_passage (écrit par le robot)' },
   relance_hebdo: { jours: [1], heures: ['08:00'], tolerance_min: TOLERANCE_MIN, source: 'rh_jobs_battements.dernierSucces (lecture seule)' }
 };
 

@@ -156,13 +156,14 @@ function heuresOuvrees(deMs, aMs) {
 function veille(src, nowMs, lien) {
   var out = { calcule_le: iso(nowMs), lien: lien.page('veille'), heures_ouvrees: 'du lundi au vendredi, de 08:00 à 18:00 UTC' };
   if (!Array.isArray(src.veille)) return Object.assign(out, { illisible: raison('veille', src.veille) });
-  var reussi = null, nouveau = null;
+  var nouveau = null, passage = (src.automatismes || {}).veille_ao;
   src.veille.forEach(function (v) {
-    if (v.date_derniere_mise_a_jour && (!reussi || v.date_derniere_mise_a_jour > reussi)) reussi = v.date_derniere_mise_a_jour;
     if (v.date_premiere_decouverte && (!nouveau || v.date_premiere_decouverte > nouveau)) nouveau = v.date_premiere_decouverte;
   });
   var tn = nouveau ? Date.parse(nouveau) : NaN;
-  out.dernier_passage_reussi = reussi || null;
+  /* Date écrite par le robot (message 038), la même que celle de la synthèse. */
+  out.dernier_passage_reussi = passage && !illisible(passage) ? String(passage) : null;
+  out.dernier_passage_reussi_raison = out.dernier_passage_reussi ? null : passage === undefined || illisible(passage) ? raison('dernier passage réussi du robot', passage) : 'aucun passage réussi reçu : le robot écrit cette date depuis le ' + ECHEC.DEPUIS;
   /* Dernier échec (message 037) : écrit par le robot. Aucun document, source illisible, date illisible : trois cas dits chacun par sa raison. */
   out.dernier_echec = null; out.dernier_echec_cause = null; out.passage_reussi_depuis = null; out.dernier_echec_raison = null;
   if (src.echec_veille === undefined || illisible(src.echec_veille)) out.dernier_echec_raison = raison('dernier échec du robot', src.echec_veille);

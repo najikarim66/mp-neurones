@@ -171,7 +171,7 @@ function fauxDb(data, casse) {
 }
 var etudesPretesDocs = [{ id: 'e_1', veilleId: 'v_1', version: 2, type: 'complete', ref: 'AO-77/2026', validations: {}, pieces: [{ dossier: 'administratif', piece: 'Attestation fiscale' }, { dossier: 'administratif', piece: 'Attestation CNSS' }, { dossier: 'offre', piece: 'CPS paraphé et signé' }, { dossier: 'technique', piece: 'Références similaires' }] }];
 var base = { mp_veille_ao: veille, mp_aos: aos, mp_cautions: cautions, mp_marches: marches, mp_coffre_docs: coffreDocs,
-  mp_config: [{ id: 'etude_params', coffre_validite: {}, rappels_ao_jours: [7, 3, 1], coffre_rappel_jours: 30 }],
+  mp_config: [{ id: 'etude_params', coffre_validite: {}, rappels_ao_jours: [7, 3, 1], coffre_rappel_jours: 30 }, { id: 'veille_dernier_passage', le: '2026-12-21T14:04:10Z' }],
   rh_jobs_battements: [{ id: 'battement_mp-relance-hebdo', job: 'mp-relance-hebdo', dernierSucces: '2026-12-21T08:00:30Z' }],
   mp_etudes_ao: etudesPretesDocs, mp_contrats: contrats };
 /* etudesPretes lit la base comme la vraie (api/etude/routes.js) : une base vide la rend illisible, elle n'invente pas une liste vide. */
@@ -179,7 +179,10 @@ var deps = { etudesPretes: function (db) { return db.container('mp_etudes_ao').i
 (async function () {
   var ch = await C.charger(fauxDb(base), deps, NOW);
   check('veille, aos, cautions, marches lus', Array.isArray(ch.veille) && Array.isArray(ch.aos) && Array.isArray(ch.cautions) && Array.isArray(ch.marches));
-  eq('dernier passage veille = max de date_derniere_mise_a_jour', ch.automatismes.veille_ao, '2026-12-21T14:06:00Z');
+  eq('dernier passage veille = date écrite par le robot, PAS la mise à jour d’un appel d’offres (14:06)', ch.automatismes.veille_ao, '2026-12-21T14:04:10Z');
+  var chS = await C.charger(fauxDb(Object.assign({}, base, { mp_config: [base.mp_config[0]] })), deps, NOW), rcS = S.synthese(chS, NOW).automatismes.detail[0], LSv = require('../api/cockpit/listes.js').listes(chS, NOW, {}).veille;
+  eq('robot muet, appels d’offres modifiés à l’écran : passage INCONNU, jamais « à l’heure »', [chS.automatismes.veille_ao, rcS.dernierReussi, rcS.enRetard, rcS.raison, LSv.dernier_passage_reussi], [null, null, null, 'dernier passage réussi inconnu', null]);
+  check('listes : passage inconnu, raison dite', /aucun passage réussi reçu/.test(LSv.dernier_passage_reussi_raison));
   eq('battement RH lu (dernierSucces)', ch.automatismes.relance_hebdo, '2026-12-21T08:00:30Z');
   eq('étude prête : date de dépôt de la fiche AO, lignes du dossier calculées', [ch.etudes[0].date_limite, ch.etudes[0].lignes.map(function (L) { return L.etat; })], ['2026-12-26', ['jointe', 'expiree', 'a_signer', 'a_valider']]);
   var rc = S.synthese(ch, NOW);

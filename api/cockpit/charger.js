@@ -26,7 +26,7 @@ async function charger(db, deps, nowMs) {
 
   const CHAMPS_DATES = 'c.id, c.statut, c.termine_le, c.date_notification, c.delai_caution_definitive_jours, c.date_commencement, c.duree_mois, c.reconduction_tacite, c.preavis_denonciation_jours, c.preavis_denonciation, c.facturation_recurrente';
   const [veille, aos, cautions, marches, coffreDocs, params, battement, contrats] = await Promise.all([
-    lire(() => requete(db, C_VEILLE, 'SELECT c.id, c.ao_id_lie, c.date_limite, c.heure_limite, c.date_derniere_mise_a_jour, c.date_premiere_decouverte FROM c')),
+    lire(() => requete(db, C_VEILLE, 'SELECT c.id, c.ao_id_lie, c.date_limite, c.heure_limite, c.date_premiere_decouverte FROM c')),
     lire(() => requete(db, C_AOS, 'SELECT c.id, c.veille_id, c.ref, c.objet, c.statut, c.date_limite, c.heure_limite, c.caution_prov FROM c')),
     lire(() => requete(db, C_CAUTIONS, 'SELECT * FROM c')),
     lire(() => requete(db, C_MARCHES, 'SELECT ' + CHAMPS_DATES + ', c.ref, c.contrat_pieces, c.retenue_garantie, c.cautionnement_definitif FROM c')),
@@ -57,10 +57,9 @@ async function charger(db, deps, nowMs) {
     return out;
   });
 
-  /* Dernier passage réussi de la veille : la veille remet date_derniere_mise_a_jour sur chaque AO revu à chaque passage. */
-  let veilleAo;
-  if (illisible(veille)) veilleAo = veille;
-  else { let max = null; veille.forEach((v) => { if (v.date_derniere_mise_a_jour && (!max || v.date_derniere_mise_a_jour > max)) max = v.date_derniere_mise_a_jour; }); veilleAo = max; }
+  /* Dernier passage réussi de la veille : la date que le robot écrit lui-même (message 038). Jamais déduite de la mise à jour d'un
+     appel d'offres, que l'écran change aussi. Document absent = pas encore de passage reçu : inconnu, dit comme tel. */
+  const veilleAo = await lire(async () => ECHEC.lirePassage((await db.container(C_CONFIG).item(ECHEC.ID_PASSAGE, ECHEC.ID_PASSAGE).read()).resource));
 
   /* Délai d'alerte « en attente de la banque » : le paramètre du directeur (mp_config/parametres), sinon le défaut de l'écran Cautions. */
   const delaiBanque = await lire(async () => { const r = (await db.container(C_CONFIG).item('parametres', 'parametres').read()).resource; return r && Number.isInteger(r.delai_alerte_banque_jours) ? r.delai_alerte_banque_jours : null; });
