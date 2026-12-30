@@ -17,28 +17,35 @@ const RELEVES = [
 
 test.beforeEach(async ({ page }) => {
   await page.route('**/cdnjs.cloudflare.com/**', (r) => r.fulfill({ status: 200, contentType: 'application/javascript', body: '' }));
-  await page.route('**/api/releves-banque**', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(RELEVES) }));
   await page.route('**/api/**', (r) => LISTES.test(r.request().url())
     ? r.fulfill({ status: 200, contentType: 'application/json', body: '[]' })
     : r.fulfill({ status: 200, contentType: 'application/json', body: '{}' }));
+  // posée après « **/api/** » : la dernière route déclarée l'emporte
+  await page.route('**/api/releves-banque**', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(RELEVES) }));
+  await page.clock.setFixedTime(new Date('2026-12-15T10:00:00Z')); // la grille « Mois par mois » finit au mois courant
   await page.goto('/index.html');
   await page.waitForFunction(() => typeof window.nav === 'function' && typeof window.pgReleves === 'function' && !!window.S && !!window.MPReleves);
   await page.evaluate((rel) => { S.releves = rel; S.marches = [{ id: 'm1', ref: 'MRC-1', titre: 'Travaux X' }]; S.cautions = []; S.aos = []; S.paiements = S.paiements || []; }, RELEVES);
 });
 
-test('la page Relevés banque : banques, dépôt, historique une ligne par relevé', async ({ page }) => {
+test('la page : organismes, dépôt, grille mois par mois', async ({ page }) => {
   await page.evaluate(() => nav('releves'));
   const sel = page.locator('[data-releves="banque"]');
   await expect(sel).toHaveCount(1);
   await expect(sel.locator('option')).toHaveCount(5); // 4 banques + « choisir »
-  await expect(sel.locator('option', { hasText: 'Attijariwafa Bank (relevé scanné : lecteur OCR à venir)' })).toHaveCount(1);
-  await expect(sel.locator('option', { hasText: "Banque Populaire (en attente de l'état d'encours demandé à l'agence)" })).toHaveCount(1);
+  await expect(sel.locator('option', { hasText: 'Attijariwafa Bank (relevé de cet organisme pas encore lu)' })).toHaveCount(1);
+  await expect(sel.locator('option', { hasText: 'Banque Populaire (relevé de cet organisme pas encore lu)' })).toHaveCount(1);
   await expect(page.locator('[data-releves="fichier"]')).toHaveAttribute('accept', /pdf/);
-  await expect(page.locator('[data-releves="historique-ligne"]')).toHaveCount(2);
-  await expect(page.locator('[data-releves="historique"]')).toContainText('octobre 2026');
-  // aucune donnée rendue par un tiret nu (les replis sont nommés : « sans commissions », « non renseigné »)
-  await expect(page.locator('[data-releves="historique-ligne"]').first()).not.toContainText('—');
-  await expect(page.locator('[data-releves="historique-ligne"]').first()).toContainText('sans commissions');
+  await expect(page.locator('[data-releves="historique-ligne"]')).toHaveCount(4); // une ligne par organisme
+  const h = page.locator('[data-releves="historique"]');
+  await expect(h.locator('th')).toHaveText(['Organisme', 'Septembre', 'Octobre', 'Novembre', 'Décembre']);
+  await expect(h.locator('[data-releves="mois"]')).toHaveCount(2);
+  await expect(h).toContainText('Non déposé');
+  await expect(h).toContainText('Pas encore lu');
+  await expect(h).toContainText('Aucun relevé plus ancien');
+  await h.locator('[data-releves="mois-avant"]').click();
+  await expect(h.locator('th').nth(4)).toHaveText('Août');
+  await expect(h).toContainText('2 plus récents');
 });
 
 test('un aperçu refusé montre le refus nommé et désactive Importer ; un aperçu OK sans période la demande', async ({ page }) => {
@@ -109,4 +116,70 @@ test('écran Cautions : « absente des deux derniers relevés » et « vue en ba
   // FINEA : aucun relevé importé -> aucun signal (on ne signale pas une absence sans relevé)
   const ligneFinea = page.locator('tr', { hasText: '133243' }).first();
   await expect(ligneFinea.locator('[data-vue-banque]')).toHaveCount(0);
+});
+
+/* Écran des commissions (maquette validée le 30/12/2026) : comparaison jouée par le vrai calcul, données fictives. */
+async function monterCommissions(page) {
+  await page.evaluate(() => {
+    const fi = (id, num, statut, montant, date, plus) => Object.assign({ id, marcheId: 'm1', marche_ref: 'MRC-1', num, type: 'bonne_execution', montant, statut, banque: 'FINEA', date_emission: date }, plus || {});
+    const li = (ref, montant, date, com) => ({ type: 'CD', reference: ref, montant, date_delivrance: date, commission: com, beneficiaire: 'Université Test' });
+    const fiches = [fi('acc', 'N100001', 'active', 1000, '2026-01-10'), fi('mnt', 'N100002', 'active', 2000, '2026-01-10'), fi('l1', 'N100004', 'liberee', 4000, '2025-01-10', { date_liberation: '2026-05-02' }),
+      fi('l2', 'N100005', 'liberee', 5000, '2025-01-10', { date_liberation: '2026-08-02' }), fi('mlv', 'N100006', 'mainlevee_demandee', 6000, '2025-01-10'), fi('abs', 'N100007', 'active', 7000, '2026-01-10')];
+    const lignes = [li('N100001', 1000, '2026-01-10', 10), li('N100002', 2100, '2026-01-10', 10), li('N100004', 4000, '2025-01-10', 40), li('N100005', 5000, '2025-01-10', 90), li('N100006', 6000, '2025-01-10', 10), li('ZZZ999', 55, '2026-01-10', 10)];
+    const rp = MPReleves.rapprocher({ lignes }, fiches, [], (id) => S.marches.filter((m) => m.id === id)[0], '2026-12');
+    const doc = { id: 'rel_2026-12', banque: 'FINEA', periode: '2026-12', importe_le: '2026-12-14T09:00:00Z', lignes, ecartes: [{ texte: 'FRAIS DE DOSSIER 50,00', motif: 'frais de dossier, pas une caution' }], rapprochement: rp };
+    window.__doc = doc; window.__appels = [];
+    S.releves = [{ id: doc.id, banque: 'FINEA', periode: '2026-12', quatre: MPReleves.compteQuatre(rp) }, { id: 'rel_2026-11', banque: 'FINEA', periode: '2026-11', quatre: MPReleves.compteQuatre({}) }];
+    const vrai = window.apiFetch;
+    window.apiFetch = function (u, o) { if (String(u).indexOf('/api/releves-banque?id=') === 0) { window.__appels.push(u); return Promise.resolve(Object.assign({}, doc, u.indexOf('11') > 0 ? { id: 'rel_2026-11', periode: '2026-11', lignes: [], ecartes: [], rapprochement: {} } : {})); } return vrai.apply(this, arguments); };
+    nav('releves');
+  });
+}
+test('commissions : le dernier mois s\'ouvre seul, les constats sont dans l\'ordre et le compte boucle', async ({ page }) => {
+  await monterCommissions(page);
+  const b = page.locator('[data-releves="groupe-b"]');
+  await expect(b.locator('h3')).toHaveText('2 cautions libérées coûtent encore une commission');
+  await expect(b).toContainText('130,00 MAD ce mois');
+  await expect(b).toContainText('MRC-1 — Travaux X');
+  await expect(page.locator('[data-releves="groupe-c"] h3')).toHaveText('1 caution active chez nous, absente du relevé');
+  await expect(page.locator('[data-releves="groupe-differents"] tbody tr')).toHaveCount(1);
+  await expect(page.locator('[data-releves="groupe-inconnues"] h3')).toHaveText('2 lignes que le contrôle ne tranche pas');
+  await expect(page.locator('[data-releves="creer-fiche"]')).toHaveCount(1);
+  await expect(page.locator('[data-releves="groupe-a"] summary')).toHaveText('1 caution d\'accord : numéro, montant et date');
+  await expect(page.locator('[data-releves="compte"]')).toContainText('Relevé : 7 lignes = 2 libérées + 1 différente + 2 non tranchées + 1 d\'accord + 1 écartée.');
+  await expect(page.locator('[data-releves="compte"]')).not.toContainText('ne boucle pas');
+  await expect(page.locator('[data-periode="2026-12"]')).toHaveText('2 libérées facturées');
+  await expect(page.locator('[data-periode="2026-12"]')).toHaveAttribute('aria-current', 'true');
+  await page.locator('[data-periode="2026-11"]').click();
+  await expect(page.locator('[data-releves="groupe-b"] h3')).toHaveText('Aucune caution libérée sur ce relevé');
+  await expect(page.locator('[data-periode="2026-11"]')).toHaveAttribute('aria-current', 'true');
+});
+test('commissions : un relevé sans commission ne dit jamais « coûte »', async ({ page }) => {
+  await monterCommissions(page);
+  await page.evaluate(() => { const d = JSON.parse(JSON.stringify(window.__doc)); d.rapprochement.b.forEach((x) => { x.ligne.commission = null; if ('commission' in x) x.commission = null; }); relState().resultat = d; render(); });
+  const b = page.locator('[data-releves="groupe-b"]');
+  await expect(b.locator('h3')).toHaveText('2 cautions libérées figurent encore sur le relevé');
+  await expect(b).toContainText('Ce relevé ne porte pas la commission.');
+});
+test('commissions : téléphone sans défilement horizontal, aucun texte sous 12 px', async ({ page }) => {
+  for (const l of [390, 1280]) {
+    await page.setViewportSize({ width: l, height: 900 });
+    await monterCommissions(page);
+    await expect(page.locator('[data-releves="groupe-b"]')).toBeVisible();
+    if (process.env.CAPTURES) { await page.setViewportSize({ width: l, height: 2600 }); await page.screenshot({ path: process.env.CAPTURES + '/commissions-' + l + '.png' }); };
+    const m = await page.evaluate(() => { const v = document.querySelector('[data-vue="commissions"]'); let min = 99; v.querySelectorAll('*').forEach((e) => { if (e.tagName !== 'STYLE' && e.childNodes.length && [...e.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim())) min = Math.min(min, parseFloat(getComputedStyle(e).fontSize)); }); return { min, deborde: v.scrollWidth - v.clientWidth, page: document.documentElement.scrollWidth - innerWidth }; });
+    expect(m.min).toBeGreaterThanOrEqual(12);
+    expect(m.deborde).toBeLessThanOrEqual(0);
+    expect(m.page).toBeLessThanOrEqual(0);
+  }
+});
+test('menu : chaque entrée active reste lisible, sous-entrées comprises (contraste 4,5 au moins)', async ({ page }) => {
+  const faibles = await page.evaluate(() => {
+    const lum = (c) => { const v = c.match(/[0-9.]+/g).slice(0, 3).map((x) => { const y = x / 255; return y <= 0.03928 ? y / 12.92 : Math.pow((y + 0.055) / 1.055, 2.4); }); return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]; };
+    const ks = [...document.querySelectorAll('.ni')]; const r = [];
+    ks.forEach((e) => { ks.forEach((x) => x.classList.remove('on')); e.style.transition = 'none'; e.classList.add('on'); const st = getComputedStyle(e), a = lum(st.color), b = lum(st.backgroundColor), k = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05); if (k < 4.5) r.push(e.dataset.page + ' ' + k.toFixed(1)); });
+    return { n: ks.length, r };
+  });
+  expect(faibles.n).toBeGreaterThan(8);
+  expect(faibles.r).toEqual([]);
 });

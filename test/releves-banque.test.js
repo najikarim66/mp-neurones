@@ -215,6 +215,9 @@ console.log('\n=== Contrôle mensuel : les quatre résultats (message 036) ===')
   check('numéro non retrouvé mais bénéficiaire + montant : à confirmer, jamais d\'accord', ids('a_confirmer') === 'conf', ids('a_confirmer'));
   check('même numéro deux fois : ligne en double, pas « aucune fiche » ; numéro inconnu dit tel quel', ids('doublons') === 'acc' && ids('inconnus') === 'ZZZ999', ids('doublons') + ' / ' + ids('inconnus'));
   check('chaque ligne du relevé est dans un groupe et un seul', q.lignes === lignes.length, q.lignes + '/' + lignes.length);
+  var cq = R.compteQuatre(r4);
+  check('grille mois par mois : les nombres des quatre résultats, sans aucune ligne ni fiche', JSON.stringify(cq) === JSON.stringify({ liberees: 2, commission_a_tort: 130, absentes: 2, differents: 2, a_verifier: 3, mainlevee: 1, accord: 2, lignes: 10 }), JSON.stringify(cq));
+  check('une ligne hors marchés ne demande rien : pas « à vérifier »', R.compteQuatre({ inconnues: [{ ligne: { type: 'TRANSIT' } }, { ligne: { type: 'CD' } }] }).a_verifier === 1, '');
   check('les fiches ne sont pas modifiées', JSON.stringify(fiches) === avant, '');
   var seul = R.quatreResultats(R.rapprocher({ lignes: [li('N100004', 4000, '2025-01-10', null)] }, [fiches[3]], [], gm, '2026-09'));
   check('commission non portée par le relevé : null et comptée à part, pas zéro', seul.liberees[0].commission === null && seul.liberees_sans_commission === 1, '');

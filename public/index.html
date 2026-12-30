@@ -47,7 +47,7 @@ body{font-family:var(--F);background:var(--cream);min-height:100vh;color:var(--i
 .sb-lbl{padding:14px 18px 4px;font-size:12px;color:var(--nav-texte-dim);text-transform:uppercase;letter-spacing:.06em;font-weight:600}
 .ni{display:flex;align-items:center;gap:9px;margin:1px 8px;padding:7px 10px;border-radius:6px;color:var(--nav-texte);cursor:pointer;transition:color .12s,background .12s;font-size:14px;user-select:none}
 .ni:hover{background:var(--nav-fond-2);color:var(--nav-texte)}
-.ni.on{background:var(--nav-clair);color:var(--nav-encre-clair);font-weight:600}
+.ni.on{background:var(--nav-clair);color:var(--nav-encre-clair)!important;font-weight:600}
 .ni-ic{font-size:14px;width:18px;text-align:center}
 .sb-foot{margin-top:auto;padding:14px 18px;border-top:1px solid var(--nav-ligne)}
 .sf-row{display:flex;justify-content:space-between;padding:3px 0;font-size:12px}
@@ -576,7 +576,7 @@ function apiLoadAll(){
   setStatus('Chargement...');
   return Promise.all([apiList('aos'), apiList('marches'), apiList('cautions'), apiList('paiements'), apiListIndices(), apiListSafe('bordereaux'), apiListSafe('banques'), apiListSafe('avenants'),
     /* relevés banque (historique léger) : route dédiée, tolérante si absente */
-    apiFetch('/api/releves-banque').then(function(r){return Array.isArray(r)?r:[];}).catch(function(e){console.warn('releves-banque non charges:', e.message);return [];}),
+    apiFetch('/api/releves-banque').then(function(r){S._relevesErreur=!Array.isArray(r);return Array.isArray(r)?r:[];}).catch(function(e){S._relevesErreur=true;console.warn('releves-banque non charges:', e.message);return [];}),
     /* contrats rattachés aux marchés (message 008, 21/12/2026) : conteneur mp_contrats, tolérant s'il n'existe pas encore */
     apiListSafe('contrats')])
   .then(function(res){

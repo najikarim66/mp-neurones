@@ -593,6 +593,13 @@
     return o;
   }
 
+  /* Les nombres des quatre résultats, sans aucune ligne : la grille « Mois par mois » (une mainlevée en cours et une ligne hors marchés ne demandent rien). */
+  function compteQuatre(rapprochement) {
+    var q = quatreResultats(rapprochement);
+    var aVoir = q.inconnus.filter(function (x) { var t = (x.ligne || {}).type; return t !== 'TRANSIT' && t !== 'DIVERS'; }).length;
+    return { liberees: q.liberees.length, commission_a_tort: q.commission_a_tort, absentes: q.absentes.length, differents: q.differents.length, a_verifier: aVoir + q.doublons.length + q.a_confirmer.length, mainlevee: q.mainlevee.length, accord: q.accord.length, lignes: q.lignes };
+  }
+
   /* « Vue en banque <période> » posée sur chaque fiche appariée : valeur du champ
    * derniere_vue_banque (on ne garde que la période la plus récente). */
   function vueEnBanque(actuelle, periode, releveId) {
@@ -623,7 +630,7 @@
     normaliserRef: normaliserRef, parserMontant: parserMontant, dateISO: dateISO, lirePeriode: lirePeriode, periodeValide: periodeValide,
     lireFINEA: lireFINEA, lireBMCE: lireBMCE, lire: lire, controler: controler, dejaImporte: dejaImporte,
     CHAMPS_CORRIGEABLES: CHAMPS_CORRIGEABLES, appliquerCorrections: appliquerCorrections,
-    beneficiaireProche: beneficiaireProche, apparierLigne: apparierLigne, rapprocher: rapprocher, quatreResultats: quatreResultats,
+    beneficiaireProche: beneficiaireProche, apparierLigne: apparierLigne, rapprocher: rapprocher, quatreResultats: quatreResultats, compteQuatre: compteQuatre,
     vueEnBanque: vueEnBanque, signalAbsence: signalAbsence, ligneHistorique: ligneHistorique
   };
 });

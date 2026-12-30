@@ -1730,7 +1730,9 @@ async function traiterRequete(context, req, fn) {
           context.res = { status: 200, body: r[0] }; return;
         }
         // Historique : les relevés remplacés par une relecture (lecteur plus récent) n'y figurent plus ; ils restent lisibles par ?id=.
-        const liste = (await relC.items.query("SELECT c.id, c.banque, c.periode, c.importe_le, c.importe_par, c.totaux, c.fichier, c.lecteur, c.lecteur_version, c.remplace, c.rapprochement.compteurs AS compteurs, c.rapprochement.encours AS encours, ARRAY_LENGTH(c.corrections) AS nb_corrections FROM c WHERE NOT IS_DEFINED(c.remplace_par)").fetchAll()).resources;
+        const liste = (await relC.items.query("SELECT c.id, c.banque, c.periode, c.importe_le, c.importe_par, c.totaux, c.fichier, c.lecteur, c.lecteur_version, c.remplace, c.rapprochement, ARRAY_LENGTH(c.corrections) AS nb_corrections FROM c WHERE NOT IS_DEFINED(c.remplace_par)").fetchAll()).resources;
+        // Les nombres des quatre résultats pour « Mois par mois » ; le détail des lignes ne part que par ?id=.
+        liste.forEach(function (r) { const rp = r.rapprochement || {}; r.compteurs = rp.compteurs; r.encours = rp.encours; r.quatre = r.rapprochement ? MPReleves.compteQuatre(rp) : null; delete r.rapprochement; });
         liste.sort(function (a, b) { return (a.banque + a.periode) < (b.banque + b.periode) ? -1 : 1; });
         context.res = { status: 200, body: liste }; return;
       }
