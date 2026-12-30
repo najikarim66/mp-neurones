@@ -467,7 +467,7 @@ function renderParamBanquesHTML(){
     var aConf=ags.filter(function(a){return a.statut==='a_confirmer';}).length;
     var lignes=ags.map(function(a,i){
       var nbRatt=cautions.filter(function(c){return String(c.agence_id||'')===String(a.id);}).length;
-      var src=(a.sources||[]).length?('lue sur '+(a.sources||[]).length+' acte(s) : '+(a.sources||[]).map(function(x){return x.caution_num;}).filter(Boolean).slice(0,6).join(', ')):'saisie';
+      var src=(a.sources||[]).length?('lue sur '+(a.sources||[]).length+' acte(s) : '+(a.sources||[]).map(function(x){return x.caution_num;}).filter(Boolean).join(', ')):'saisie';
       var champ=function(k,ph){return dg?'<input class="fc" data-ag="'+i+'" data-k="'+k+'" value="'+esc(a[k]||'')+'" placeholder="'+ph+'" style="min-width:120px">':'<span>'+(a[k]?esc(a[k]):'<i style="color:var(--terra)">manquant</i>')+'</span>';};
       return '<tr data-agence-id="'+esc(a.id)+'"><td>'+champ('nom','Nom de l\'agence')+'</td><td>'+champ('adresse','Adresse complète')+'</td><td>'+champ('ville','Ville')+'</td><td>'+champ('destinataire','Service ou fonction')+'</td><td style="text-align:center">'+(dg?'<input type="radio" name="defaut-'+slugBanque(nom)+'" data-ag="'+i+'" data-k="par_defaut"'+(a.par_defaut?' checked':'')+'>':(a.par_defaut?'oui':'non'))+'</td><td><span class="charte-statut'+(a.statut==='a_confirmer'?' charte-statut--alerte':'')+'" data-statut-agence="'+esc(a.statut)+'">'+(a.statut==='a_confirmer'?'! à confirmer':'confirmée')+'</span><div style="font-size:12px;color:var(--ink-muted)">'+esc(src)+' · '+nbRatt+' caution(s) rattachée(s)</div></td><td>'+(dg&&a.statut==='a_confirmer'?'<button class="btn btn-sm" onclick="confirmerAgence(\''+esc(nom)+'\','+i+')">Confirmer</button>':'')+(dg?' <button class="act red" title="Retirer" onclick="retirerAgence(\''+esc(nom)+'\','+i+')">Retirer</button>':'')+'</td></tr>';
     }).join('');
@@ -651,7 +651,10 @@ function gm(id){return S.marches.find(function(m){return m.id==id;})||{ref:'?',t
 /* Option marché pour un <select> : coupe LISIBLE dans la liste (illisible sinon,
    intitulés jusqu'a ~280 car) + intitulé ENTIER au survol (title). Le titre complet
    de la sélection est aussi montré sous le select via mfull(). */
-function mopt(m,sel){var t=m.titre||m.objet||'';var lab=m.ref+' — '+(t.length>55?t.slice(0,55)+'…':t);return '<option value="'+m.id+'"'+(sel?' selected':'')+' title="'+esc(m.ref+' — '+t)+'">'+esc(lab)+'</option>';}
+/* Une liste raccourcie dit combien d'éléments manquent (doctrine §7) ; rien à dire si tout est montré. */
+function resteDe(n,max){return n>max?'et '+(n-max)+(n-max>1?' autres':' autre'):'';}
+/* Intitulé entier, jamais coupé : la liste déroulante garde la largeur de son champ, l'intitulé se lit en l'ouvrant. */
+function mopt(m,sel){var t=m.titre||m.objet||'';return '<option value="'+m.id+'"'+(sel?' selected':'')+'>'+esc(m.ref+(t?' — '+t:''))+'</option>';}
 function mfull(selId){var el=document.getElementById(selId);if(!el)return;var m=gm(el.value)||{};var t=document.getElementById(selId+'-full');if(t)t.textContent=m.titre||m.objet||'';}
 function gc(id){return S.cautions.find(function(c){return c.id==id;})||null;}
 function days(d){return Math.round((new Date(d)-Date.now())/86400000);}
@@ -801,7 +804,7 @@ function cautionsSansActeHTML(){
 function cautionsSansMarcheHTML(){
   var sans=(S.cautions||[]).filter(function(c){ return typeof MPMainlevee!=='undefined' ? !MPMainlevee.cautionMarcheIdValide(c) : !c.marche_id; });
   if(!sans.length) return '';
-  var items=sans.slice(0,20).map(function(c){ return '<li style="font-size:12px;margin-bottom:2px">N° '+esc(c.num||'—')+' — '+esc(c.banque||'banque non renseignée')+' — '+fmad(c.montant)+'</li>'; }).join('');
+  var items=sans.slice(0,20).map(function(c){ return '<li style="font-size:12px;margin-bottom:2px">N° '+esc(c.num||'—')+' — '+esc(c.banque||'banque non renseignée')+' — '+fmad(c.montant)+'</li>'; }).join('')+(sans.length>20?'<li style="font-size:12px;color:var(--ink-muted)">'+resteDe(sans.length,20)+'</li>':'');
   return '<div class="card" style="border-left:3px solid var(--terra)"><div class="sh"><div class="st">Cautions sans marché ('+sans.length+')</div></div><div style="font-size:12px;color:var(--ink-muted);margin-bottom:6px">Anomalie : une caution doit être rattachée à un marché (l\'API refuse désormais toute caution sans marché).</div><ul style="margin:0;padding-left:18px">'+items+'</ul></div>';
 }
 /* Carte « Mesure OCR (cas B) » — rend la lecture renvoyee par /api/ocr-mesure. */
@@ -838,6 +841,7 @@ function pgDash(){
     var ld=dd.limite_denonciation; if(ld.date&&ld.jours<=30&&ld.jours>=-30) alerts+='<div class="ai-box ai-r" data-alerte="denonciation"><div class="ai-t">'+(ld.jours<0?'Date limite de dénonciation dépassée de '+(-ld.jours)+' jours':'Dénonciation possible jusque dans '+ld.jours+' jours')+' (fin de période le '+fdat(dd.fin_periode.date)+')</div><div class="ai-s">'+esc(m.ref)+' - '+esc(m.titre||'')+'</div></div>';
   });
   pap.slice(0,3).forEach(function(p){alerts+='<div class="ai-box"><div class="ai-t">Decompte '+p.numero+' en attente</div><div class="ai-s">'+gm(p.marche_id).ref+' - '+fmad(p.net)+'</div></div>';});
+  if(pap.length>3)alerts+='<div class="ai-box"><div class="ai-s">Décomptes en attente : '+resteDe(pap.length,3)+', voir Paiements</div></div>';
   var byType=['travaux','fournitures','services'].map(function(t){
     var ms=S.marches.filter(function(m){return m.type===t;});
     var tot=ms.reduce(function(a,m){return a+m.montant;},0);
@@ -2327,7 +2331,7 @@ function ocrSectionHTML(){
 function ocrBadge(etat){
   var m={lu:{l:'lu',bg:'#dcfce7',fg:'#166534'},douteux:{l:'a confirmer',bg:'#fef3c7',fg:'#92400e'},non_lu:{l:'non lu',bg:'#e5e7eb',fg:'#374151'}};
   var s=m[etat]||m.non_lu;
-  return '<span style="font-size:11px;padding:1px 6px;border-radius:9px;background:'+s.bg+';color:'+s.fg+'">'+s.l+'</span>';
+  return '<span style="font-size:12px;padding:1px 6px;border-radius:9px;background:'+s.bg+';color:'+s.fg+'">'+s.l+'</span>';
 }
 function optionExiste(sel,val){if(!sel)return false;for(var i=0;i<sel.options.length;i++){if(sel.options[i].value===String(val))return true;}return false;}
 /* Pose une banque dans le select verrouille ; si absente du referentiel -> "Autre". */
@@ -2371,7 +2375,7 @@ function ocrPanelHTML(o){
     var valTxt=(val!=null)?esc(String(val)):'<span style="color:#b45309">non lu</span>';
     return '<div style="display:flex;align-items:center;gap:8px;padding:3px 0;font-size:12px;flex-wrap:wrap"><span style="width:78px;color:#7A7369">'+esc(lbl)+'</span>'+ocrBadge(etat)+'<span>'+valTxt+'</span>'+trace+conf+'</div>';
   }).join('');
-  html+='<div class="info-box info-blue" style="font-size:11px;margin-top:6px">Les champs « a confirmer » exigent la case cochee avant d\'enregistrer. Corrige librement — c\'est toi qui valides.</div>';
+  html+='<div class="info-box info-blue" style="font-size:12px;margin-top:6px">Les champs « à confirmer » exigent la case cochée avant d\'enregistrer. Corrigez librement : c\'est vous qui validez.</div>';
   return html;
 }
 /* Validation humaine BLOQUANTE : tout champ douteux doit avoir sa case cochee. */
@@ -2561,16 +2565,16 @@ function rapprLigneHTML(r,i){
   var lu=r.champs?('N° '+esc(r.champs.num||'—')+' · '+esc(r.champs.banque||'—')+' · '+(r.champs.montant!=null?fmad(r.champs.montant):'—')+' · '+esc(r.champs.type?(TC[r.champs.type]||r.champs.type):'—')):(r.message||'—');
   var selMarche='',selCible='',act='';
   if(r.etat==='lu'||r.etat==='a_choisir'||r.etat==='sans'){
-    selMarche='<select class="fc" style="font-size:12px" onchange="rapprSetMarche('+i+',this.value)">'+rapprMarcheOptions(r.marcheSel)+'</select>';
+    selMarche='<select class="fc" style="font-size:12px;min-width:200px;max-width:320px" onchange="rapprSetMarche('+i+',this.value)">'+rapprMarcheOptions(r.marcheSel)+'</select>';
     selCible='<select class="fc" style="font-size:12px" id="rappr_cible_'+i+'" onchange="rapprSetCible('+i+',this.value)">'+rapprCibleOptions(r)+'</select>';
     act='<button class="act" onclick="rapprAttacherLigne('+i+')">Attacher</button>';
   } else if(r.etat==='rapproche'){
     act=(r.ecartsCount>0)?('<span style="color:#b45309;font-size:12px">'+r.ecartsCount+' écart(s) à vérifier</span>'):'<span style="color:#166534;font-size:12px">concordant</span>';
   } else if(r.etat==='doublon'){ act='<span style="font-size:12px;color:#7A7369">'+esc(r.message||'')+'</span>'; }
   else if(r.etat==='deja'||r.etat==='refus'||r.etat==='erreur'){ act='<span style="font-size:12px;color:#b91c1c">'+esc(r.message||'')+'</span>'; }
-  return '<tr><td style="font-size:12px">'+esc(r.fileName)+'</td><td style="font-size:12px">'+lu+'</td><td>'+selMarche+'</td><td>'+selCible+'</td><td><span class="badge '+et.c+'" style="font-size:11px">'+et.l+'</span></td><td>'+act+'</td></tr>';
+  return '<tr><td style="font-size:12px">'+esc(r.fileName)+'</td><td style="font-size:12px">'+lu+'</td><td>'+selMarche+'</td><td>'+selCible+'</td><td><span class="badge '+et.c+'" style="font-size:12px">'+et.l+'</span></td><td>'+act+'</td></tr>';
 }
-function rapprMarcheOptions(sel){ return '<option value="">— marché —</option>'+S.marches.map(function(m){return '<option value="'+m.id+'"'+(String(sel)===String(m.id)?' selected':'')+'>'+esc(m.ref+' — '+((m.titre||m.objet||'').slice(0,40)))+'</option>';}).join(''); }
+function rapprMarcheOptions(sel){ return '<option value="">— marché —</option>'+S.marches.map(function(m){return '<option value="'+m.id+'"'+(String(sel)===String(m.id)?' selected':'')+'>'+esc(m.ref+((m.titre||m.objet)?' — '+(m.titre||m.objet):''))+'</option>';}).join(''); }
 function rapprCibleOptions(r){
   var mid=r.marcheSel||'';var opts='<option value="">— caution —</option>';
   rapprCandidats(mid?mid:null).forEach(function(c){ if(c.acte)return; var lab='N° '+(c.num||'—')+' · '+(TC[c.type]||c.type)+' · '+(c.montant!=null?fmad(c.montant):'—')+(c.kind==='provisoire'?' (provisoire/AO)':''); var val=c.kind+':'+c.id+':'+c.marcheId; opts+='<option value="'+esc(val)+'"'+(r.cibleVal===val?' selected':'')+'>'+esc(lab)+'</option>'; });
@@ -2897,7 +2901,7 @@ function initCharts(){
 }
 function mkC(id,type,labels,data,colors){
   var ctx=document.getElementById(id);if(!ctx)return;
-  var ch=new Chart(ctx,{type:type,data:{labels:labels,datasets:[{data:data,backgroundColor:colors,borderColor:type==='bar'?colors[0]:colors,borderWidth:type==='bar'?0:2,borderRadius:type==='bar'?4:0}]},options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{position:type==='bar'?'top':'right',labels:{font:{size:11},boxWidth:12,padding:10}}},scales:type==='bar'?{y:{ticks:{font:{size:10},callback:function(v){return v>=1000000?(v/1000000).toFixed(1)+'M':v>=1000?(v/1000).toFixed(0)+'k':v;}},grid:{color:'#f3f4f6'}},x:{ticks:{font:{size:10}},grid:{display:false}}}:{}}});
+  var ch=new Chart(ctx,{type:type,data:{labels:labels,datasets:[{data:data,backgroundColor:colors,borderColor:type==='bar'?colors[0]:colors,borderWidth:type==='bar'?0:2,borderRadius:type==='bar'?4:0}]},options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{position:type==='bar'?'top':'right',labels:{font:{size:12},boxWidth:12,padding:10}}},scales:type==='bar'?{y:{ticks:{font:{size:12},callback:function(v){return v>=1000000?(v/1000000).toFixed(1)+'M':v>=1000?(v/1000).toFixed(0)+'k':v;}},grid:{color:'#f3f4f6'}},x:{ticks:{font:{size:12}},grid:{display:false}}}:{}}});
   S._charts[id]=ch;
 }
 
@@ -3344,7 +3348,7 @@ function processImportedRows(rows){
 
   if(toImport.length===0){
     var msg='Aucune ligne valide a importer.';
-    if(errors.length>0) msg+='\n\nErreurs :\n'+errors.slice(0,5).join('\n');
+    if(errors.length>0) msg+='\n\nErreurs :\n'+errors.slice(0,5).join('\n')+(errors.length>5?'\n'+resteDe(errors.length,5):'');
     alert(msg);
     return;
   }
@@ -3360,7 +3364,7 @@ function processImportedRows(rows){
   confirmMsg+='- '+nouvelles+' nouvelle(s)\n';
   confirmMsg+='- '+existantes+' existante(s) (seront mises a jour)';
   if(errors.length>0){
-    confirmMsg+='\n\n'+errors.length+' erreur(s) ignoree(s) :\n'+errors.slice(0,3).join('\n');
+    confirmMsg+='\n\n'+errors.length+' erreur(s) ignoree(s) :\n'+errors.slice(0,3).join('\n')+(errors.length>3?'\n'+resteDe(errors.length,3):'');
     if(errors.length>3) confirmMsg+='\n...';
   }
   confirmMsg+='\n\nContinuer ?';
@@ -3773,13 +3777,13 @@ function processBordereauRows(rows){
   }
 
   if(!postes.length){
-    alert('Aucun poste valide\n'+(errors.length?errors.slice(0,5).join('\n'):''));
+    alert('Aucun poste valide\n'+(errors.length?errors.slice(0,5).join('\n')+(errors.length>5?'\n'+resteDe(errors.length,5):''):''));
     return;
   }
 
   var msg = postes.length+' poste(s) a importer';
   if(ignoredTotals>0) msg += '\n'+ignoredTotals+' ligne(s) TOTAL/TVA/TTC ignoree(s)';
-  if(errors.length) msg += '\n'+errors.length+' erreur(s) ignoree(s) :\n- '+errors.slice(0,3).join('\n- ');
+  if(errors.length) msg += '\n'+errors.length+' erreur(s) ignoree(s) :\n- '+errors.slice(0,3).join('\n- ')+(errors.length>3?'\n'+resteDe(errors.length,3):'');
   if(S._tmpPostes.length) msg += '\n\nRemplacer les '+S._tmpPostes.length+' postes existants ?';
   if(!MPAccuse.accordee()){MPAccuse.rejouer(processBordereauRows,arguments,{titre:'Importer ces postes ?',texte:msg,bouton:'Importer les postes',danger:S._tmpPostes.length>0});return;}
 
