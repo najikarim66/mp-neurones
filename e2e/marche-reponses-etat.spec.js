@@ -7,15 +7,18 @@
 const { test, expect } = require('@playwright/test');
 const LONG = 'Travaux d\'aménagement et de mise à niveau des installations électriques et de climatisation du bâtiment administratif';
 const M1 = { id: 'm1', ref: 'MRC-2026-014/DIR/TEST', titre: LONG, maitre_ouvrage: 'Commune urbaine de Testville-les-Essais', type: 'fournitures', statut: 'en_cours', montant: 12345678.9, avancement: 45, garantie: 5, date_commencement: '2026-01-05', delai_execution: 365, date_fin_calculee: '2027-01-05', date_reception_provisoire: '2027-01-06', date_reception_definitive: '2028-01-06', ordres_service: [{ id: 1, type: 'arret', date: '2026-03-01' }, { id: 2, type: 'reprise', date: '2026-04-01' }], os_pieces: [] };
+/* Aussi chargé que les vrais marchés : mots longs sans espace, cinq cautions, client long (l'ancien état dépassait la page). */
+const M3 = Object.assign({}, M1, { id: 'm3', ref: 'MRC/2026/LOT-UNIQUE/DIRECTION-TEST/0042', titre: 'Fourniture/installation/raccordement et maintenance de matériels anticonstitutionnellement-interconnectés', maitre_ouvrage: 'Établissement-public/direction-régionale des essais et contrôles', montant: 987654321.99 });
 const M2 = { id: 'm2', ref: 'MRC-2', titre: 'Marché sans dates', maitre_ouvrage: 'Client test', type: 'services', statut: 'en_cours', montant: 1000, avancement: 0, garantie: 5, ordres_service: [], os_pieces: [] };
-const CAUTIONS = ['bonne_execution', 'retenue_garantie'].map((t, i) => ({ id: 'c' + i, marche_id: 'm1', type: t, montant: 370370.37, banque: 'Banque test', num: 'T-' + i, statut: 'active' }));
+const CAUTIONS = ['bonne_execution', 'retenue_garantie'].map((t, i) => ({ id: 'c' + i, marche_id: 'm1', type: t, montant: 370370.37, banque: 'Banque test', num: 'T-' + i, statut: 'active' }))
+  .concat([0, 1, 2, 3, 4].map((i) => ({ id: 'd' + i, marche_id: 'm3', type: i % 2 ? 'retenue_garantie' : 'bonne_execution', montant: 9876543.21, banque: 'Banque test', num: 'U-' + i, statut: 'active' })));
 async function monter(page) {
   const posts = [];
   await page.route('**/cdnjs.cloudflare.com/**', (r) => r.fulfill({ status: 200, contentType: 'application/javascript', body: '' }));
   await page.route('**/api/**', (r) => {
     const url = r.request().url(), json = (x) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(x) });
     if (r.request().method() === 'POST' && url.includes('/api/data/mp_marches')) { const d = JSON.parse(r.request().postData()); posts.push(d); return json(d); }
-    if (url.includes('/api/data/mp_marches')) return json([M1, M2]);
+    if (url.includes('/api/data/mp_marches')) return json([M1, M2, M3]);
     if (url.includes('/api/data/')) return json([]);
     return json({});
   });
@@ -70,12 +73,15 @@ test('état des marchés : A4 paysage, 12 px au moins, rien ne dépasse, textes 
   const r = await etat.evaluate(() => {
     const petits = [], tirets = [];
     document.querySelectorAll('body *').forEach((e) => { const t = [].filter.call(e.childNodes, (n) => n.nodeType === 3).map((n) => n.nodeValue.trim()).join(''); if (!t || /^(SCRIPT|STYLE)$/.test(e.tagName)) return; if (parseFloat(getComputedStyle(e).fontSize) < 12) petits.push(t.slice(0, 30)); if (/^[-—–]$/.test(t)) tirets.push(e.tagName); });
-    return { petits, tirets, largeur: Math.max(document.documentElement.scrollWidth, Math.ceil(document.querySelector('table').getBoundingClientRect().right)), css: document.querySelector('style').textContent, texte: document.body.innerText, colonnes: document.querySelectorAll('thead th').length, pied: [].reduce.call(document.querySelectorAll('tfoot td'), (s, c) => s + c.colSpan, 0) };
+    const coupes = [].filter.call(document.querySelectorAll('td,th'), (c) => c.scrollWidth > c.clientWidth + 1).map((c) => c.innerText.slice(0, 30));
+    return { petits, tirets, coupes, haut: Math.max(...[].map.call(document.querySelectorAll('tbody'), (x) => x.getBoundingClientRect().height)), largeur: Math.max(document.documentElement.scrollWidth, Math.ceil(document.querySelector('table').getBoundingClientRect().right)), css: document.querySelector('style').textContent, texte: document.body.innerText, colonnes: document.querySelectorAll('thead th').length, pied: [].reduce.call(document.querySelectorAll('tfoot td'), (s, c) => s + c.colSpan, 0) };
   });
   expect(r.css).toContain('size:A4 landscape');
   expect([r.petits, r.tirets]).toEqual([[], []]);
   expect(r.largeur).toBeLessThanOrEqual(1054);
-  expect([r.colonnes, r.pied]).toEqual([15, 15]);
+  expect(r.coupes).toEqual([]);
+  expect(r.haut).toBeLessThan(200); // un marché tient en quelques lignes, même avec cinq cautions
+  expect([r.colonnes, r.pied]).toEqual([13, 13]);
   expect(r.texte).toContain(LONG);
   if (process.env.ETAT_PNG) await etat.screenshot({ path: process.env.ETAT_PNG, fullPage: true });
 });
