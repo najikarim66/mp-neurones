@@ -15,12 +15,12 @@ function causePropre(c) {
   if (!t) return null;
   return t.length > LONGUEUR ? t.slice(0, LONGUEUR).replace(/\s+\S*$/, '') + ' (suite dans le courriel d\'alerte)' : t;
 }
-/* doc : le document lu (null s'il n'existe pas). dernierReussi : date du dernier passage réussi (texte ISO) ou null.
-   Rend null sans échec reçu ; sinon { le, cause, repare } — repare = un passage a réussi depuis, null si on ne sait pas. */
-function lireEchec(doc, dernierReussi) {
+/* doc : le document lu (null s'il n'existe pas). Rend null sans échec reçu ; sinon { le, cause, repare }.
+   repare : le robot a dit qu'un passage a réussi depuis (repare_le). La date de mise à jour des AO ne le prouve pas : l'écran la change aussi. */
+function lireEchec(doc) {
   if (!doc) return null;
   var t = Date.parse(doc.le); if (isNaN(t)) return { le: null, cause: causePropre(doc.cause), repare: null };
-  var r = dernierReussi ? Date.parse(dernierReussi) : NaN;
-  return { le: new Date(t).toISOString().replace(/\.\d{3}Z$/, 'Z'), cause: causePropre(doc.cause), repare: isNaN(r) ? null : r > t };
+  var r = Date.parse(doc.repare_le);
+  return { le: new Date(t).toISOString().replace(/\.\d{3}Z$/, 'Z'), cause: causePropre(doc.cause), repare: !isNaN(r) && r >= t };
 }
 module.exports = { ID: ID, DEPUIS: DEPUIS, causePropre: causePropre, lireEchec: lireEchec };

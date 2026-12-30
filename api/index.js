@@ -1178,9 +1178,7 @@ async function traiterRequete(context, req, fn) {
     try {
       const ECHEC = require("./cockpit/echec-veille.js");
       const doc = (await getDb().container("mp_config").item(ECHEC.ID, ECHEC.ID).read()).resource || null;
-      let reussi = null;
-      if (doc) reussi = (await getDb().container("mp_veille_ao").items.query("SELECT VALUE MAX(c.date_derniere_mise_a_jour) FROM c").fetchAll()).resources[0] || null;
-      context.res = { status: 200, headers: { "Cache-Control": "no-store" }, body: { echec: ECHEC.lireEchec(doc, reussi), depuis: ECHEC.DEPUIS } };
+      context.res = { status: 200, headers: { "Cache-Control": "no-store" }, body: { echec: ECHEC.lireEchec(doc), depuis: ECHEC.DEPUIS } };
     } catch (e) {
       context.log.error("veilleEchec error:", e.message);
       context.res = { status: 500, body: { error: "dernier echec de la veille illisible" } };

@@ -167,7 +167,7 @@ function veille(src, nowMs, lien) {
   out.dernier_echec = null; out.dernier_echec_cause = null; out.passage_reussi_depuis = null; out.dernier_echec_raison = null;
   if (src.echec_veille === undefined || illisible(src.echec_veille)) out.dernier_echec_raison = raison('dernier échec du robot', src.echec_veille);
   else {
-    var ec = ECHEC.lireEchec(src.echec_veille, reussi);
+    var ec = ECHEC.lireEchec(src.echec_veille);
     if (!ec) out.dernier_echec_raison = 'aucun échec reçu : le robot transmet ses échecs à MP depuis le ' + ECHEC.DEPUIS;
     else {
       out.dernier_echec = ec.le; out.dernier_echec_cause = ec.cause; out.passage_reussi_depuis = ec.repare;
