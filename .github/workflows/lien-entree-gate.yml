@@ -1,0 +1,29 @@
+name: Gate page d'entree des liens
+
+# Garde-fou (message 038, accord du directeur le 30/12/2026) : /lien.html est la SEULE page ouverte sans connexion. Ce job echoue si une
+# autre adresse s'ouvre, si la page affiche une donnee, appelle un serveur, ou accepte autre chose que la liste fermee des ecrans.
+
+on:
+  push:
+    paths:
+      - 'public/lien.html'
+      - 'public/staticwebapp.config.json'
+      - 'test/lien-entree.test.js'
+      - '.github/workflows/lien-entree-gate.yml'
+  pull_request:
+    paths:
+      - 'public/lien.html'
+      - 'public/staticwebapp.config.json'
+      - 'test/lien-entree.test.js'
+      - '.github/workflows/lien-entree-gate.yml'
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Gate page d'entree des liens (node, sans dependances)
+        run: node test/lien-entree.test.js

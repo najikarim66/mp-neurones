@@ -213,7 +213,8 @@ function marches(src, nowMs, lien) {
 
 function liens(base) {
   var b = String(base || BASE_DEFAUT).replace(/\/+$/, '');
-  return { page: function (p) { return b + '/#' + p; }, etude: function (veilleId) { return veilleId ? b + '/#etude:' + encodeURIComponent(String(veilleId)) : b + '/#etudes'; } };
+  /* Un écran : par la page d'entrée, qui survit à une session expirée. Une étude garde son lien direct (la page d'entrée n'accepte aucun identifiant). */
+  return { page: function (p) { return b + '/lien.html#' + p; }, etude: function (veilleId) { return veilleId ? b + '/#etude:' + encodeURIComponent(String(veilleId)) : b + '/lien.html#etudes'; } };
 }
 /* Les listes du cockpit. src = sources chargées par charger.js ; o = { base } (adresse publique de MP). */
 function listes(src, nowMs, o) {

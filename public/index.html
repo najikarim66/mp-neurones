@@ -729,6 +729,13 @@ function ouvrirDepuisLien(){
   if(h==='enregistrements'&&!S._isDg) return false;
   nav(h); return true;
 }
+/* Écran retenu par la page d'entrée /lien.html avant la connexion (message 038) : lu une fois, oublié aussitôt. L'adresse complète l'emporte ;
+   la valeur repasse par les règles de ouvrirDepuisLien, comme n'importe quel lien. */
+function reprendreLien(){
+  var p=null; try{p=window.sessionStorage.getItem('mp_lien');window.sessionStorage.removeItem('mp_lien');}catch(e){p=null;}
+  if(!p||location.hash||!/^[a-z_]{2,30}$/.test(p)) return;
+  try{history.replaceState(null,'','#'+p);}catch(e){/* l'accueil reste affiché */}
+}
 window.addEventListener('hashchange',function(){ouvrirDepuisLien();});
 var TITLES={dashboard:'Tableau de bord',ao:"Appels d'offres",marches:'Marches',cautions:'Cautions bancaires',releves:'Relevés banque',paiements:'Paiements',rapports:'Rapports',indices:'Indices HCP',parametres:'Parametres',enregistrements:'Derniers enregistrements'};
 function nav(page){
@@ -5449,7 +5456,7 @@ apiLoadAll = function(){
    ======================================================================== */
 
 
-window.onload=function(){sbStats();nav('dashboard');loadUser();addIndicesNavLink();addImportNavLink();demarrerGardeVersion();chargerRole();apiLoadAll().then(function(){render();updateSyncIndicator();ouvrirDepuisLien();}).catch(function(){/* erreur deja toastee */});};
+window.onload=function(){reprendreLien();sbStats();nav('dashboard');loadUser();addIndicesNavLink();addImportNavLink();demarrerGardeVersion();chargerRole();apiLoadAll().then(function(){render();updateSyncIndicator();ouvrirDepuisLien();}).catch(function(){/* erreur deja toastee */});};
 </script>
 <!-- Étude d'AO + Documents de la société : APRÈS le script principal (surcharge render / pgDash). -->
 <script src="etude-ui.js"></script>

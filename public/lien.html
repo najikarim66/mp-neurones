@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>MP Manager</title>
+<style>:root{color-scheme:light}body{margin:0;padding:24px;font:16px/1.5 system-ui,sans-serif}</style>
+</head>
+<body>
+<!-- Page d'entrée des liens (message 038, accord du directeur le 30/12/2026). SEULE page de MP ouverte sans connexion.
+     Elle retient l'écran demandé dans l'onglet, puis envoie vers MP, qui demande la connexion comme d'habitude.
+     Elle n'affiche aucune donnée, n'appelle aucun serveur et n'accepte que les écrans de la liste. Contrôle : test/lien-entree.test.js -->
+<p>Ouverture de MP…</p>
+<noscript><p>Le JavaScript est désactivé : ouvrir <a href="/">MP</a>.</p></noscript>
+<script>
+(function () {
+  var ECRANS = ['dashboard', 'ao', 'veille', 'etudes', 'coffre', 'references', 'marches', 'cautions', 'releves', 'paiements', 'rapports', 'indices', 'import', 'parametres', 'enregistrements'];
+  var demande = String(window.location.hash || '').replace(/^#/, '');
+  try {
+    window.sessionStorage.removeItem('mp_lien');
+    if (ECRANS.indexOf(demande) >= 0) window.sessionStorage.setItem('mp_lien', demande);
+  } catch (e) { /* stockage refusé par le navigateur : MP s'ouvre sur l'accueil */ }
+  window.location.replace('/');
+})();
+</script>
+</body>
+</html>

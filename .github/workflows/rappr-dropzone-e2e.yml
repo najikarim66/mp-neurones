@@ -9,6 +9,7 @@ on:
   push:
     paths:
       - 'public/index.html'
+      - 'public/lien.html'
       - 'public/accuse.js'
       - 'public/enregistrements-ui.js'
       - 'public/contrat-lecture-ui.js'
@@ -24,6 +25,7 @@ on:
   pull_request:
     paths:
       - 'public/index.html'
+      - 'public/lien.html'
       - 'public/accuse.js'
       - 'public/enregistrements-ui.js'
       - 'public/contrat-lecture-ui.js'
