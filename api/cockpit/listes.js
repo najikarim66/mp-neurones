@@ -194,7 +194,9 @@ function marches(src, nowMs, lien) {
     if (c.type === 'retenue_garantie' || c.type === 'rg') types[k].retenue = true;
   });
   var inconnu = cautionsLues ? 'non renseigné : ni le contrat lu ni une caution enregistrée ne le disent' : raison('cautions', src.cautions);
-  out.a_savoir = 'MP sait si une pièce du contrat est jointe, pas si elle est signée. Les assurances demandées ne sont pas enregistrées dans MP.';
+  out.a_savoir = 'Pièce signée et assurances demandées : réponses de l\'équipe sur la fiche du marché. Vide = non renseigné ; MP ne répond jamais à sa place.';
+  /* Une réponse de l'équipe (message 038), telle quelle ; toute autre valeur vaut « non renseigné ». */
+  function equipe(v, quoi) { return ['oui', 'non', 'sans objet'].indexOf(v) >= 0 ? reponse(v, 'répondu par l\'équipe sur la fiche du marché') : reponse(null, 'non renseigné sur la fiche du marché : ' + quoi); }
   return Object.assign(out, rubrique(src.marches.length, src.marches.map(function (m) {
     var t = types[String(m.id)] || {}, cd = m.cautionnement_definitif || {}, rg = m.retenue_garantie || {}, jointe = Array.isArray(m.contrat_pieces) && m.contrat_pieces.length > 0;
     var taux = cd.taux_pct == null || cd.taux_pct === '' ? NaN : Number(cd.taux_pct);
@@ -203,9 +205,9 @@ function marches(src, nowMs, lien) {
     /* Le champ « garantie » de la fiche vaut 5 % par défaut : il ne prouve rien, il n'est pas lu ici. */
     var ret = t.retenue ? reponse('oui', 'une caution est enregistrée') : rg.applicable === true ? reponse('oui', 'retenue prévue par le contrat lu ; caution possible en remplacement') : rg.applicable === false ? reponse('sans objet', 'le contrat lu ne prévoit pas de retenue de garantie') : reponse(null, inconnu);
     return { marche: texte(m.ref), termine: m.statut === 'termine', piece_du_contrat_jointe: jointe ? 'oui' : 'non',
-      piece_signee_jointe: jointe ? reponse(null, 'non renseigné : une pièce du contrat est jointe, MP ne vérifie pas la signature') : reponse('non', 'aucune pièce du contrat jointe'),
+      piece_signee_jointe: equipe(m.piece_signee, jointe ? 'une pièce du contrat est jointe, sa signature reste à dire' : 'aucune pièce du contrat jointe'),
       caution_definitive_demandee: def, caution_de_retenue_de_garantie_demandee: ret,
-      assurances_demandees: reponse(null, 'non renseigné : MP n\'enregistre pas les assurances demandées'), lien: lien.page('marches') };
+      assurances_demandees: equipe(m.assurances_demandees, 'assurances demandées à dire'), lien: lien.page('marches') };
   })));
 }
 
