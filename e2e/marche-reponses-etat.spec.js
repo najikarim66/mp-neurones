@@ -27,24 +27,30 @@ async function monter(page) {
 
 test('fiche du marché : deux réponses vides au départ, enregistrées, relues, remises à vide', async ({ page }) => {
   const posts = await monter(page), sec = page.locator('[data-section="marche-reponses"]'), enregistrer = page.locator('#mbox .mf .btn-prim');
+  // La réponse du serveur remplace le marché en mémoire : on l'attend avant de rouvrir. Rouverte plus tôt, la fiche lirait l'ancienne valeur.
+  const enregistrerEtAttendre = async () => {
+    await page.evaluate(() => { window.__avant = S.marches.find((x) => x.id === 'm2'); });
+    await enregistrer.click();
+    await page.waitForFunction(() => S.marches.find((x) => x.id === 'm2') !== window.__avant);
+  };
   await page.evaluate(() => editMarche('m2'));
   await expect(sec).toContainText('Pièce signée');
   await expect(sec).toContainText('Assurances demandées');
   for (const id of ['#mpsignee', '#massur']) { await expect(page.locator(id)).toHaveValue(''); expect(await page.locator(id + ' option').allTextContents()).toEqual(['non renseigné', 'oui', 'non', 'sans objet']); }
   // Enregistrer sans répondre ne répond pas à la place de l'équipe.
-  await enregistrer.click();
+  await enregistrerEtAttendre();
   await expect.poll(() => posts.length).toBe(1);
   expect([posts[0].piece_signee, posts[0].assurances_demandees]).toEqual([null, null]);
   await page.evaluate(() => editMarche('m2'));
   await page.selectOption('#mpsignee', 'oui'); await page.selectOption('#massur', 'sans objet');
-  await enregistrer.click();
+  await enregistrerEtAttendre();
   await expect.poll(() => posts.length).toBe(2);
   expect([posts[1].piece_signee, posts[1].assurances_demandees]).toEqual(['oui', 'sans objet']);
   await page.evaluate(() => editMarche('m2'));
   await expect(page.locator('#mpsignee')).toHaveValue('oui');
   await expect(page.locator('#massur')).toHaveValue('sans objet');
   await page.selectOption('#mpsignee', '');
-  await enregistrer.click();
+  await enregistrerEtAttendre();
   await expect.poll(() => posts.length).toBe(3);
   expect([posts[2].piece_signee, posts[2].assurances_demandees]).toEqual([null, 'sans objet']);
   // Au téléphone : l'une sous l'autre, rien ne dépasse.
