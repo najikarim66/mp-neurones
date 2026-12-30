@@ -8,6 +8,7 @@
 'use strict';
 
 const MPEtude = require('../etude-calc.js');
+const ECHEC = require('./echec-veille.js');
 
 const C_VEILLE = 'mp_veille_ao', C_AOS = 'mp_aos', C_CAUTIONS = 'mp_cautions', C_MARCHES = 'mp_marches', C_COFFRE = 'mp_coffre_docs', C_CONFIG = 'mp_config';
 const C_BATTEMENTS_RH = 'rh_jobs_battements', JOB_RELANCE = 'mp-relance-hebdo';
@@ -28,7 +29,7 @@ async function charger(db, deps, nowMs) {
     lire(() => requete(db, C_VEILLE, 'SELECT c.id, c.ao_id_lie, c.date_limite, c.heure_limite, c.date_derniere_mise_a_jour, c.date_premiere_decouverte FROM c')),
     lire(() => requete(db, C_AOS, 'SELECT c.id, c.veille_id, c.ref, c.objet, c.statut, c.date_limite, c.heure_limite, c.caution_prov FROM c')),
     lire(() => requete(db, C_CAUTIONS, 'SELECT * FROM c')),
-    lire(() => requete(db, C_MARCHES, 'SELECT ' + CHAMPS_DATES + ', c.ref FROM c')),
+    lire(() => requete(db, C_MARCHES, 'SELECT ' + CHAMPS_DATES + ', c.ref, c.contrat_pieces, c.retenue_garantie, c.cautionnement_definitif FROM c')),
     lire(() => requete(db, C_COFFRE, 'SELECT * FROM c')),
     lire(async () => { const r = (await db.container(C_CONFIG).item('etude_params', 'etude_params').read()).resource; return Object.assign({}, deps.PARAMS_DEFAUT || {}, r || {}); }),
     lire(async () => { const r = (await db.container(C_BATTEMENTS_RH).item('battement_' + JOB_RELANCE, JOB_RELANCE).read()).resource; return r ? (r.dernierSucces || null) : null; }),
@@ -63,7 +64,10 @@ async function charger(db, deps, nowMs) {
 
   /* Délai d'alerte « en attente de la banque » : le paramètre du directeur (mp_config/parametres), sinon le défaut de l'écran Cautions. */
   const delaiBanque = await lire(async () => { const r = (await db.container(C_CONFIG).item('parametres', 'parametres').read()).resource; return r && Number.isInteger(r.delai_alerte_banque_jours) ? r.delai_alerte_banque_jours : null; });
+  /* Dernier échec écrit par le robot de veille (message 037) ; document absent = aucun échec reçu. */
+  const echecVeille = await lire(async () => (await db.container(C_CONFIG).item(ECHEC.ID, ECHEC.ID).read()).resource || null);
   return {
+    echec_veille: echecVeille,
     veille, aos, cautions, marches, contrats, coffre, etudes,
     delai_alerte_banque_jours: illisible(delaiBanque) ? null : delaiBanque,
     params: illisible(params) ? {} : { rappels_ao_jours: params.rappels_ao_jours, coffre_rappel_jours: params.coffre_rappel_jours, cockpit_jours: params.cockpit_jours },

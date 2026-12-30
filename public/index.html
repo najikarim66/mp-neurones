@@ -4823,6 +4823,21 @@ function veilleScrapeBar(){
   '</div>';
 }
 
+/* Bandeau « le robot de veille a échoué » (message 037, 30/12/2026) : tant qu'aucun passage n'a réussi depuis. */
+function veilleEchecCharger(){
+  return apiFetch('/api/veille-echec').then(function(r){S._veilleEchec=(r&&r.echec)||null;S._veilleEchecIllisible=false;})
+    .catch(function(){S._veilleEchec=null;S._veilleEchecIllisible=true;})
+    .then(function(){if(S.page==='veille') render();});
+}
+function veilleEchecBandeau(){
+  var st='border:1px solid;border-radius:6px;padding:10px 14px;margin-bottom:12px;font-size:14px;line-height:1.5;overflow-wrap:anywhere;';
+  if(S._veilleEchecIllisible) return '<div data-veille-echec="illisible" role="status" style="'+st+'color:var(--charte-statut-alerte-texte);background:var(--charte-statut-alerte-fond);border-color:var(--charte-statut-alerte-bord)">MP n\'a pas pu lire si le dernier passage du robot de veille a échoué. Rechargez la page.</div>';
+  var e=S._veilleEchec; if(!e||e.repare===true) return '';
+  var d=e.le?new Date(e.le):null, quand='à une date illisible';
+  if(d&&!isNaN(d.getTime())) quand='le '+d.toLocaleDateString('fr-FR',{timeZone:'Africa/Casablanca'})+' à '+d.toLocaleTimeString('fr-FR',{timeZone:'Africa/Casablanca',hour:'2-digit',minute:'2-digit'});
+  return '<div data-veille-echec="actif" role="status" style="'+st+'color:var(--charte-statut-refus-texte);background:var(--charte-statut-refus-fond);border-color:var(--charte-statut-refus-bord)"><b>Le robot de veille a échoué '+quand+'.</b> '+(e.repare===false?'Aucun passage n\'a réussi depuis : de nouveaux appels d\'offres peuvent manquer dans cette liste.':'MP ne sait pas si un passage a réussi depuis.')+'<br>Cause : '+(e.cause?esc(e.cause):'non transmise par le robot')+'</div>';
+}
+
 /* === Rendu === */
 function pgVeille(){
   var rows=S.veille.slice();
@@ -5011,7 +5026,7 @@ function pgVeille(){
       '<th>Actions</th>'+
     '</tr></thead><tbody>'+tbody+'</tbody></table></div></div>';
 
-  return aide+veilleKeywordsCard()+veilleDceEmailCard()+veilleScrapeBar()+kpi+toolbar+echusNote+table;
+  return veilleEchecBandeau()+aide+veilleKeywordsCard()+veilleDceEmailCard()+veilleScrapeBar()+kpi+toolbar+echusNote+table;
 }
 
 /* === Bouton DCE adaptatif selon dce_status === */
@@ -5391,6 +5406,7 @@ apiLoadAll = function(){
     S.veille=aos;
     S.veilleConfig=cfg;
     veilleUpdateCounter();
+    veilleEchecCharger();
   });
 };
 

@@ -20,6 +20,7 @@
 var MPEtude = require('../etude-calc.js');
 var MPCaution = require('../cautions-calc.js');
 var MPMainlevee = require('../pv-mainlevee.js');
+var ECHEC = require('./echec-veille.js');
 
 var JOUR_MS = 86400000, JOURS_DEFAUT = 7, JOURS_MAX = 60, BASE_DEFAUT = 'https://mp.neurones.ma';
 /* Heures ouvrées de la veille : du lundi au vendredi, de 08:00 à 18:00 UTC (les deux passages prévus sont à 08:00 et 14:00 UTC). */
@@ -162,11 +163,49 @@ function veille(src, nowMs, lien) {
   });
   var tn = nouveau ? Date.parse(nouveau) : NaN;
   out.dernier_passage_reussi = reussi || null;
-  /* MP ne garde pas la trace d'un passage raté : c'est le robot de la veille qui écrit au directeur. Dit, jamais inventé. */
-  out.dernier_echec = null; out.dernier_echec_raison = 'non renseigné : MP ne reçoit pas les échecs du robot de la veille (le robot écrit au directeur)';
+  /* Dernier échec (message 037) : écrit par le robot. Aucun document, source illisible, date illisible : trois cas dits chacun par sa raison. */
+  out.dernier_echec = null; out.dernier_echec_cause = null; out.passage_reussi_depuis = null; out.dernier_echec_raison = null;
+  if (src.echec_veille === undefined || illisible(src.echec_veille)) out.dernier_echec_raison = raison('dernier échec du robot', src.echec_veille);
+  else {
+    var ec = ECHEC.lireEchec(src.echec_veille, reussi);
+    if (!ec) out.dernier_echec_raison = 'aucun échec reçu : le robot transmet ses échecs à MP depuis le ' + ECHEC.DEPUIS;
+    else {
+      out.dernier_echec = ec.le; out.dernier_echec_cause = ec.cause; out.passage_reussi_depuis = ec.repare;
+      if (!ec.le) out.dernier_echec_raison = 'un échec est reçu mais sa date est illisible'; else if (!ec.cause) out.dernier_echec_raison = 'cause non transmise par le robot';
+    }
+  }
   out.dernier_nouvel_appel_d_offres = nouveau || null;
   out.heures_ouvrees_sans_nouvel_appel_d_offres = isNaN(tn) ? null : heuresOuvrees(tn, nowMs);
   return out;
+}
+
+/* ---------- 6. Par marché : pièce signée, cautions et assurances demandées (message 037) ---------- */
+/* Chaque réponse est 'oui', 'non', 'sans objet' ou null (non renseigné, avec sa raison). Jamais « non » faute de savoir. */
+function reponse(v, pourquoi) { return { reponse: v, raison: pourquoi }; }
+function marches(src, nowMs, lien) {
+  var out = { calcule_le: iso(nowMs) };
+  if (!Array.isArray(src.marches)) return Object.assign(out, { illisible: raison('marchés', src.marches) });
+  var cautionsLues = Array.isArray(src.cautions), types = {};
+  (cautionsLues ? src.cautions : []).forEach(function (c) {
+    if (!c || c.marche_id == null || c.statut === 'annulee') return;
+    var k = String(c.marche_id); types[k] = types[k] || {};
+    if (c.type === 'bonne_execution' || c.type === 'definitive') types[k].definitive = true;
+    if (c.type === 'retenue_garantie' || c.type === 'rg') types[k].retenue = true;
+  });
+  var inconnu = cautionsLues ? 'non renseigné : ni le contrat lu ni une caution enregistrée ne le disent' : raison('cautions', src.cautions);
+  out.a_savoir = 'MP sait si une pièce du contrat est jointe, pas si elle est signée. Les assurances demandées ne sont pas enregistrées dans MP.';
+  return Object.assign(out, rubrique(src.marches.length, src.marches.map(function (m) {
+    var t = types[String(m.id)] || {}, cd = m.cautionnement_definitif || {}, rg = m.retenue_garantie || {}, jointe = Array.isArray(m.contrat_pieces) && m.contrat_pieces.length > 0;
+    var taux = cd.taux_pct == null || cd.taux_pct === '' ? NaN : Number(cd.taux_pct);
+    var delai = cd.delai_depot_jours == null ? m.delai_caution_definitive_jours : cd.delai_depot_jours;
+    var def = taux > 0 || Number(delai) > 0 ? reponse('oui', 'demandée par le contrat ou l\'ordre de service confirmé') : t.definitive ? reponse('oui', 'une caution est enregistrée') : taux === 0 ? reponse('sans objet', 'le contrat lu porte un taux de 0 %') : reponse(null, inconnu);
+    /* Le champ « garantie » de la fiche vaut 5 % par défaut : il ne prouve rien, il n'est pas lu ici. */
+    var ret = t.retenue ? reponse('oui', 'une caution est enregistrée') : rg.applicable === true ? reponse('oui', 'retenue prévue par le contrat lu ; caution possible en remplacement') : rg.applicable === false ? reponse('sans objet', 'le contrat lu ne prévoit pas de retenue de garantie') : reponse(null, inconnu);
+    return { marche: texte(m.ref), termine: m.statut === 'termine', piece_du_contrat_jointe: jointe ? 'oui' : 'non',
+      piece_signee_jointe: jointe ? reponse(null, 'non renseigné : une pièce du contrat est jointe, MP ne vérifie pas la signature') : reponse('non', 'aucune pièce du contrat jointe'),
+      caution_definitive_demandee: def, caution_de_retenue_de_garantie_demandee: ret,
+      assurances_demandees: reponse(null, 'non renseigné : MP n\'enregistre pas les assurances demandées'), lien: lien.page('marches') };
+  })));
 }
 
 function liens(base) {
@@ -184,7 +223,8 @@ function listes(src, nowMs, o) {
     coffre: coffre(src, nowMs, joursCoffre, lien),
     cautions: cautions(src, nowMs, src.delai_alerte_banque_jours, lien),
     decisions: decisions(src, nowMs, lien),
-    veille: veille(src, nowMs, lien)
+    veille: veille(src, nowMs, lien),
+    marches: marches(src, nowMs, lien)
   };
 }
 /* Forme : aucune clé de montant, de numéro ni de banque ne peut sortir (garde au service et gate). */

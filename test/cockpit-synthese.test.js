@@ -212,7 +212,7 @@ var deps = { etudesPretes: function (db) { return db.container('mp_etudes_ao').i
 
   console.log('\n=== Message 032 (24/12/2026) : les LISTES du cockpit — chaque compteur égal à sa liste, par deux chemins de calcul ===');
   var LS = require('../api/cockpit/listes.js');
-  var srcL = Object.assign({}, src, { etudes: etudes.map(function (e, i) { return Object.assign({ veilleId: 'veille_' + i, objet: 'Objet de l\'appel d\'offres ' + i }, e); }),
+  var srcL = Object.assign({}, src, { echec_veille: null, etudes: etudes.map(function (e, i) { return Object.assign({ veilleId: 'veille_' + i, objet: 'Objet de l\'appel d\'offres ' + i }, e); }),
     veille: veille.map(function (v, i) { return Object.assign({ date_premiere_decouverte: i === 0 ? '2026-12-18T14:03:00Z' : '2026-12-01T08:00:00Z' }, v); }) });
   var L = LS.listes(srcL, NOW, {}), S1 = S.synthese(srcL, NOW);
   function tout(o, f, chemin) { if (!o || typeof o !== 'object') return; if (Array.isArray(o)) { o.forEach(function (x, i) { tout(x, f, chemin + '[' + i + ']'); }); return; } f(o, chemin); Object.keys(o).forEach(function (k) { tout(o[k], f, chemin + '.' + k); }); }
@@ -242,11 +242,11 @@ var deps = { etudesPretes: function (db) { return db.container('mp_etudes_ao').i
   eq('la vérité des cautions est dans MP ; un type de caution est dit en mots', [LB.verite, LB.en_attente_de_la_banque.elements[0].type, LB.en_attente_de_la_banque.elements[1].type], ['MP', 'caution définitive', 'caution de retenue de garantie']);
   /* Liens, heure du calcul, rien d'interdit. */
   var liens = []; tout(L, function (o) { if (typeof o.lien === 'string') liens.push(o.lien); }, '');
-  check('chaque élément porte un lien vers son écran dans MP (' + liens.length + ' liens)', liens.length >= 8 && liens.every(function (u) { return /^https:\/\/mp\.neurones\.ma\/#(cautions|coffre|veille|etudes|etude:[A-Za-z0-9_%.-]+)$/.test(u); }), liens.filter(function (u) { return !/^https:\/\/mp\.neurones\.ma\/#/.test(u); }).join(' '));
+  check('chaque élément porte un lien vers son écran dans MP (' + liens.length + ' liens)', liens.length >= 8 && liens.every(function (u) { return /^https:\/\/mp\.neurones\.ma\/#(cautions|coffre|veille|marches|etudes|etude:[A-Za-z0-9_%.-]+)$/.test(u); }), liens.filter(function (u) { return !/^https:\/\/mp\.neurones\.ma\/#/.test(u); }).join(' '));
   var elts = []; tout(L, function (o) { if (Array.isArray(o.elements)) o.elements.forEach(function (x) { elts.push(x); }); }, '');
   check('aucun élément sans lien', elts.length > 0 && elts.every(function (x) { return typeof x.lien === 'string' && x.lien.length > 0; }));
   eq('une étude a son lien direct ; sans identifiant, le lien mène à la liste des études', [L.depots_en_etude.elements[0].lien, LS.liens().etude(null), LS.liens('https://exemple.test/').page('coffre')], ['https://mp.neurones.ma/#etude:veille_0', 'https://mp.neurones.ma/#etudes', 'https://exemple.test/#coffre']);
-  check('chaque bloc porte l\'heure de son calcul', ['depots_en_etude', 'coffre', 'cautions', 'decisions', 'veille'].every(function (b) { return L[b].calcule_le === '2026-12-22T10:00:00Z'; }));
+  check('chaque bloc porte l\'heure de son calcul', ['depots_en_etude', 'coffre', 'cautions', 'decisions', 'veille', 'marches'].every(function (b) { return L[b].calcule_le === '2026-12-22T10:00:00Z'; }));
   var texteL = JSON.stringify(LS.listes(srcB, NOW, {}));
   check('PIÈGE : aucun montant, aucun numéro de caution, aucune banque, aucun nom de personne dans les listes', !/BANQUE POPULAIRE|ATTIJARIWAFA|C-2024-0017|RG-2025-88|C-B1|123456\.78|98000|45500|777777|EL AMRANI/.test(texteL) && LS.sansInterdit(LS.listes(srcB, NOW, {})));
   check('la garde refuse une clé interdite où qu\'elle soit', !LS.sansInterdit({ a: [{ b: { montant: 1 } }] }) && !LS.sansInterdit({ banque: 'x' }) && LS.sansInterdit({ marche_ou_appel_d_offres: 'M-1', type: 'caution' }));
@@ -255,12 +255,31 @@ var deps = { etudesPretes: function (db) { return db.container('mp_etudes_ao').i
   check('source illisible : le bloc le DIT avec sa raison, sans total ni liste', /études illisible : code 503/.test(LX.depots_en_etude.illisible) && LX.depots_en_etude.total === undefined && /cautions illisible/.test(LX.cautions.illisible) && /coffre illisible/.test(LX.coffre.illisible) && /veille illisible/.test(LX.veille.illisible) && /études illisible/.test(LX.decisions.dossiers_non_prets.illisible));
   /* Santé de la veille. */
   eq('veille : dernier passage réussi, dernier nouvel appel d\'offres, heures OUVRÉES écoulées depuis (ven. 18/12 14:03 → mar. 22/12 10:00 = 3 + 10 + 2)', [L.veille.dernier_passage_reussi, L.veille.dernier_nouvel_appel_d_offres, L.veille.heures_ouvrees_sans_nouvel_appel_d_offres], [S1.automatismes.detail.filter(function (x) { return x.nom === 'veille_ao'; })[0].dernierReussi, '2026-12-18T14:03:00Z', 15]);
-  check('veille : le dernier échec est « non renseigné », avec sa raison — jamais inventé', L.veille.dernier_echec === null && /MP ne reçoit pas les échecs/.test(L.veille.dernier_echec_raison));
+  /* Message 037 (30/12/2026) : le dernier échec du robot, écrit par lui dans mp_config. */
+  var EV = require('../api/cockpit/echec-veille.js');
+  function vEchec(d) { return LS.listes(Object.assign({}, srcL, { echec_veille: d }), NOW, {}).veille; }
+  check('robot : aucun échec reçu — dit, avec la date depuis laquelle MP les reçoit', L.veille.dernier_echec === null && /aucun échec reçu.*30\/12\/2026/.test(L.veille.dernier_echec_raison));
+  check('robot : source illisible ou non lue — dit, jamais « aucun échec »', /illisible : code 503/.test(vEchec({ erreur: 'code 503 : x' }).dernier_echec_raison) && /non fournie/.test(vEchec(undefined).dernier_echec_raison));
+  eq('robot : échec après le dernier succès (21/12 14:06) — non réparé ; avant — réparé', [vEchec({ le: '2026-12-22T08:07:00.123456+00:00', cause: 'portail indisponible' }), vEchec({ le: '2026-12-21T08:07:00Z', cause: 'x' })].map(function (v) { return [v.dernier_echec, v.dernier_echec_cause, v.passage_reussi_depuis]; }), [['2026-12-22T08:07:00Z', 'portail indisponible', false], ['2026-12-21T08:07:00Z', 'x', true]]);
+  var sale = EV.causePropre('Mail NON envoye a jean.dupont@exemple.ma : HTTP 401 trace 11111111-2222-3333-4444-555555555555 jeton ' + new Array(60).join('Ab') + '\nligne 2 secrète');
+  check('PIÈGE : adresse, identifiant, valeur longue et lignes suivantes ne sortent jamais de la cause', !/jean|dupont|exemple\.ma|11111111|AbAb|ligne 2/.test(sale) && /HTTP 401/.test(sale), sale);
+  check('cause longue : la coupe est dite', /suite dans le courriel/.test(EV.causePropre(new Array(100).join('mot long '))));
+  /* Par marché : pièce signée, cautions et assurances demandées. */
+  var Lm = LS.listes(Object.assign({}, srcL, { marches: [
+    { id: 'm_a', ref: 'M-A', statut: 'en_cours', contrat_pieces: [{ id: 'p', nom_original: 'CONTRAT EL AMRANI.pdf', depose_par: 'EL AMRANI' }], cautionnement_definitif: { taux_pct: 3 }, retenue_garantie: { applicable: false } },
+    { id: 'm_b', ref: 'M-B', statut: 'termine', garantie: 5 }, { id: 'm_c', ref: 'M-C', statut: 'en_cours', cautionnement_definitif: { taux_pct: 0 }, retenue_garantie: { applicable: true } }, { id: 'm_6', ref: 'M-6', statut: 'en_cours' }] }), NOW, {});
+  function rep(e) { return [e.marche, e.piece_du_contrat_jointe, e.piece_signee_jointe.reponse, e.caution_definitive_demandee.reponse, e.caution_de_retenue_de_garantie_demandee.reponse, e.assurances_demandees.reponse]; }
+  eq('marchés : pièce jointe, signée, caution définitive, retenue, assurances — oui, non, sans objet, ou null jamais deviné', Lm.marches.elements.map(rep), [['M-A', 'oui', null, 'oui', 'sans objet', null], ['M-B', 'non', 'non', null, null, null], ['M-C', 'non', 'non', 'sans objet', 'oui', null], ['M-6', 'non', 'non', 'oui', null, null]]);
+  check('marchés : chaque réponse porte sa raison ; aucun nom de fichier ni de personne', Lm.marches.elements.every(function (e) { return ['piece_signee_jointe', 'caution_definitive_demandee', 'caution_de_retenue_de_garantie_demandee', 'assurances_demandees'].every(function (k) { return e[k].raison; }); }) && !/AMRANI|\.pdf/.test(JSON.stringify(Lm)) && LS.sansInterdit(Lm));
+  var Lc = LS.listes(Object.assign({}, srcL, { cautions: { erreur: 'code 404 : x' } }), NOW, {});
+  check('marchés : cautions illisibles — la raison le dit, aucune réponse « non »', Lc.marches.elements.some(function (e) { return e.caution_de_retenue_de_garantie_demandee.reponse === null && /cautions illisible/.test(e.caution_de_retenue_de_garantie_demandee.raison); }));
+  check('marchés illisibles : le bloc le dit, sans total', (function () { var x = LS.listes(Object.assign({}, srcL, { marches: { erreur: 'code 500 : x' } }), NOW, {}).marches; return /marchés illisible/.test(x.illisible) && x.total === undefined; })());
+  check('dépôts proches : le nombre de pièces qui bloquent et le lien sont servis ; une pré-étude dit null', L.depots_en_etude.elements[0].pieces_bloquantes > 0 && /#etude:/.test(L.depots_en_etude.elements[0].lien) && dep([{ type: 'pre', ref: 'P', date_limite: '2026-12-24', lignes: null }]).elements[0].pieces_bloquantes === null);
   eq('heures ouvrées : un week-end ne compte pas ; une nuit non plus ; jamais négatif', [LS.heuresOuvrees(Date.UTC(2026, 11, 19, 9), Date.UTC(2026, 11, 20, 17)), LS.heuresOuvrees(Date.UTC(2026, 11, 21, 17), Date.UTC(2026, 11, 22, 9)), LS.heuresOuvrees(NOW, NOW - 1000)], [0, 2, 0]);
   eq('veille sans aucun appel d\'offres connu : « non renseigné », pas zéro heure', LS.listes(Object.assign({}, srcL, { veille: [] }), NOW, {}).veille.heures_ouvrees_sans_nouvel_appel_d_offres, null);
   /* La route : les listes seulement sur demande ; la forme de la synthèse du 21/12 ne change pas. */
   var sansL = await R.traiter({ headers: { 'x-mp-relance-secret': 'attendu-de-test' } }, okDeps), avecL = await R.traiter({ headers: { 'x-mp-relance-secret': 'attendu-de-test' }, query: { listes: '1' } }, okDeps);
-  eq('route : sans demande, aucune liste (forme du 21/12 inchangée) ; avec ?listes=1, les listes en plus', [sansL.status, sansL.body.listes === undefined, avecL.status, Object.keys(avecL.body.listes).sort()], [200, true, 200, ['cautions', 'coffre', 'decisions', 'depots_en_etude', 'parametres', 'veille']]);
+  eq('route : sans demande, aucune liste (forme du 21/12 inchangée) ; avec ?listes=1, les listes en plus', [sansL.status, sansL.body.listes === undefined, avecL.status, Object.keys(avecL.body.listes).sort()], [200, true, 200, ['cautions', 'coffre', 'decisions', 'depots_en_etude', 'marches', 'parametres', 'veille']]);
   eq('route : les listes ne se servent pas sans la clé', (await R.traiter({ headers: {}, query: { listes: '1' } }, okDeps)).status, 401);
   check('route : la synthèse garde exactement ses clés, que les listes soient demandées ou non', S.formeValide((function () { var c = JSON.parse(JSON.stringify(avecL.body)); delete c.listes; return c; })()));
 
