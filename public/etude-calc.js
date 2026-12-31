@@ -84,6 +84,8 @@
   ];
   /* Rappel de renouvellement : jours avant la fin de validité (paramètre « coffre_rappel_jours », DG). */
   var COFFRE_RAPPEL_JOURS = 30;
+  /* Rappels suivants d'une pièce qui expire (DG 31/12/2026, message 040), en plus du premier : paramètre « coffre_rappels_suivants ». */
+  var COFFRE_RAPPELS_SUIVANTS = [7, 3, 1];
   /* Règle de validité par type (DG 20/12/2026) : paramètre « coffre_validite » { type: { regle, jours } }. AUCUNE durée en dur ni supposée :
    * une règle non renseignée laisse la pièce « validité à renseigner » (rubrique à traiter) tant qu'aucune date de fin n'est saisie ou confirmée. */
   var COFFRE_REGLES = [
@@ -1359,6 +1361,44 @@
     var d = dateISO(dateLimite), a = dateISO(aujourdhui); if (!d || !a) return null;
     return Math.round((Date.parse(d + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / 86400000);
   }
+  /* Le courrier ne part que les jours ouvrés : un rappel qui tombe un samedi ou un dimanche part le vendredi (DG 31/12/2026, message 040).
+   * Rend le nombre de jours à prendre d'avance : 2 le vendredi, 1 le samedi, 0 sinon. Le texte garde toujours le nombre de jours réel. */
+  function joursAvance(aujourdhui) {
+    var a = dateISO(aujourdhui); if (!a) return 0;
+    var d = new Date(a + 'T00:00:00Z').getUTCDay();
+    return d === 5 ? 2 : (d === 6 ? 1 : 0);
+  }
+  /* Seuils saisis à l'écran : tous entiers et dans les bornes, sinon refus (jamais écartés en silence). Rend les seuils triés sans doublon, ou null. */
+  function seuilsSaisis(liste, min, max) {
+    var out = [];
+    for (var i = 0; i < (liste || []).length; i++) {
+      var n = liste[i];
+      if (typeof n !== 'number' || !isFinite(n) || Math.floor(n) !== n || n < min || n > max) return null;
+      if (out.indexOf(n) < 0) out.push(n);
+    }
+    return out.sort(function (a, b) { return b - a; });
+  }
+  /* Seuils d'expiration d'une pièce : le premier rappel et les suivants, réunis. Suivants absents = défaut ; liste vide = le premier rappel seul. */
+  function seuilsExpiration(premier, suivants) {
+    return seuilsRappels([premier == null ? COFFRE_RAPPEL_JOURS : premier].concat(Array.isArray(suivants) ? suivants : COFFRE_RAPPELS_SUIVANTS));
+  }
+  /* Pièces de la société qui expirent : le seuil le plus proche atteint, une clé par pièce, version, date de fin et seuil → un seul courriel par seuil. */
+  function rappelsExpiration(docs, aujourdhui, premier, suivants, regles) {
+    var S = seuilsExpiration(premier, suivants), av = joursAvance(aujourdhui), out = [];
+    for (var i = 0; i < (docs || []).length; i++) {
+      var d = docs[i], v = versionCourante(d);
+      if (!v || d.archive) continue;
+      var val = validiteDocument(d, regles).date, j = val ? joursAvantDepot(val, aujourdhui) : null;
+      if (j == null || j < 0 || j - av > S[0]) continue;
+      var k = 0, s;
+      for (s = 0; s < S.length; s++) if (j - av <= S[s]) k = s;
+      var lib = d.libelle || libelleDe(COFFRE_TYPES, d.type);
+      out.push({ cle: 'expiration:' + d.id + ':v' + v.v + ':' + val + ':' + S[k], docId: d.id, libelle: lib, validite: val, jours: j, seuil: S[k],
+        texte: lib + ' expire le ' + dateFR(val) + (j === 0 ? ', aujourd\'hui' : (j === 1 ? ', demain' : ', dans ' + j + ' jours')) + ' : demander la nouvelle' });
+    }
+    out.sort(function (a, b) { return a.validite < b.validite ? -1 : (a.validite > b.validite ? 1 : 0); });
+    return out;
+  }
   function seuilsRappels(seuils) {
     var s = (seuils && seuils.length ? seuils : RAPPELS_AO_JOURS).map(Number).filter(function (n) { return isFinite(n) && n >= 0; }), out = [];
     s.sort(function (a, b) { return b - a; });
@@ -1369,12 +1409,12 @@
   /* etudes = [{ veilleId, ref, objet, date_limite, heure_limite, lignes }]. Un rappel par AO dont le dépôt est à J-seuil ou moins : le seuil le plus proche
    * atteint ; niveau par rang du seuil (le plus grand = inventaire, le plus petit = revue finale, entre les deux = pièces obligatoires manquantes). */
   function rappelsEcheance(etudes, aujourdhui, seuils) {
-    var S = seuilsRappels(seuils), out = [];
+    var S = seuilsRappels(seuils), av = joursAvance(aujourdhui), out = [];
     for (var i = 0; i < (etudes || []).length; i++) {
       var et = etudes[i], j = joursAvantDepot(et.date_limite, aujourdhui);
-      if (!et.lignes || j == null || j < 0 || !S.length || j > S[0]) continue; /* lignes = null : pré-étude sans dossier de réponse */
+      if (!et.lignes || j == null || j < 0 || !S.length || j - av > S[0]) continue; /* lignes = null : pré-étude sans dossier de réponse */
       var k = 0, s;
-      for (s = 0; s < S.length; s++) if (j <= S[s]) k = s;
+      for (s = 0; s < S.length; s++) if (j - av <= S[s]) k = s;
       var niveau = S.length === 1 ? 'revue_finale' : (k === 0 ? 'inventaire' : (k === S.length - 1 ? 'revue_finale' : 'obligatoires'));
       var lignes = et.lignes || [], P = dossierPret(lignes), c = compteursDossier(lignes), textes = [], l;
       if (niveau === 'inventaire') {
@@ -1429,12 +1469,14 @@
     p.push((ad.a_revoir || 0) + ' élément(s) de l\'étude marqué(s) « à revoir »' + (ad.a_revoir ? ' ; relancer l\'étude sur le nouveau DCE' : ''));
     return p.join(' ; ');
   }
-  /* Rubrique « à traiter » : ctx = { coffre, etudes: [{ veilleId, ref, objet, date_limite, heure_limite, lignes, additif }], aujourdhui, regles, rappel_jours, rappels }. */
+  /* Rubrique « à traiter » : ctx = { coffre, etudes: [{ veilleId, ref, objet, date_limite, heure_limite, lignes, additif }], aujourdhui, regles, rappel_jours, rappels, rappels_expiration }.
+   * « expirations » = rappels par seuil des pièces déjà listées dans « coffre » (ou qui y entrent ce week-end) : hors du total, pour ne pas compter deux fois. */
   function aTraiter(ctx) {
     ctx = ctx || {};
     var auj = dateISO(ctx.aujourdhui) || new Date().toISOString().slice(0, 10);
     var coffre = (ctx.coffre || []).filter(function (d) { return d && !d.archive; });
-    var out = { aujourdhui: auj, coffre: alertesCoffre(coffre, auj, ctx.rappel_jours, ctx.regles), echeances: rappelsEcheance(ctx.etudes, auj, ctx.rappels), avant_depot: [], additifs: [] };
+    var out = { aujourdhui: auj, coffre: alertesCoffre(coffre, auj, ctx.rappel_jours, ctx.regles), echeances: rappelsEcheance(ctx.etudes, auj, ctx.rappels), avant_depot: [], additifs: [],
+      expirations: rappelsExpiration(coffre, auj, ctx.rappel_jours, ctx.rappels_expiration, ctx.regles) };
     (ctx.etudes || []).forEach(function (et) {
       var dep = dateISO(et.date_limite), ref = et.ref || 'AO sans référence';
       if (dep && dep >= auj) {
@@ -1463,23 +1505,25 @@
   }
   function htmlEsc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
   /* Courrier au DG : dès qu'un élément NOUVEAU existe (clé absente de journal.envoyes). Alertes « expire avant le dépôt », rappels J-x et additifs : une fois par clé ;
-   * récapitulatif du coffre : clé = semaine + contenu (au plus une fois par semaine à contenu égal). Le courrier reprend TOUT l'état courant, les nouveautés marquées. */
-  function courrierDG(at, journal, options) {
-    options = options || {};
-    var deja = (journal && journal.envoyes) || {}, nouvelles = [], sections = [], jours = options.rappel_jours == null ? COFFRE_RAPPEL_JOURS : options.rappel_jours;
+   * pièce qui expire : une fois par pièce et par seuil (message 040), donc hors du récapitulatif ;
+   * récapitulatif du coffre (pièces expirées ou validité à renseigner) : clé = semaine + contenu (au plus une fois par semaine à contenu égal). Le courrier reprend TOUT l'état courant, les nouveautés marquées. */
+  function courrierDG(at, journal) {
+    var deja = (journal && journal.envoyes) || {}, nouvelles = [], sections = [];
+    var bientot = at.expirations || [], recap = at.coffre.filter(function (a) { return a.genre !== 'expire_bientot'; });
     function section(titre, items) { if (items.length) sections.push({ titre: titre, items: items }); }
     function item(cle, texte) { var n = !deja[cle]; if (n) nouvelles.push(cle); return { cle: cle, texte: texte, nouveau: n }; }
     section('Pièces du coffre qui expirent avant un dépôt', at.avant_depot.map(function (x) { return item(x.cle, x.texte); }));
     section('Échéances des AO en étude', at.echeances.map(function (x) { return item(x.cle, x.titre + ' — dépôt le ' + dateFR(x.date_limite) + (x.heure_limite ? ' à ' + x.heure_limite : '') + '\n    ' + x.textes.join('\n    ')); }));
     section('Additifs au DCE', at.additifs.map(function (x) { return item(x.cle, x.texte); }));
-    if (at.coffre.length) {
-      var sig = at.coffre.map(function (a) { return a.id + ':' + (a.validite || a.genre); }).sort().join('|');
-      var rec = item('recap:' + semaineISO(at.aujourdhui) + ':' + empreinte(sig), at.coffre.map(function (a) { return a.libelle + ' — ' + a.texte; }).join('\n'));
-      section('Documents de la société à renouveler ou à renseigner (délai ' + jours + ' jours)', [rec]);
+    section('Documents de la société qui expirent bientôt', bientot.map(function (x) { return item(x.cle, x.texte); }));
+    if (recap.length) {
+      var sig = recap.map(function (a) { return a.id + ':' + (a.validite || a.genre); }).sort().join('|');
+      var rec = item('recap:' + semaineISO(at.aujourdhui) + ':' + empreinte(sig), recap.map(function (a) { return a.libelle + ' — ' + a.texte; }).join('\n'));
+      section('Documents de la société expirés ou à renseigner', [rec]);
     }
     if (!nouvelles.length) return null;
-    var nb = at.avant_depot.length + at.echeances.length + at.additifs.length + at.coffre.length;
-    var sujet = 'MP — ' + nb + ' élément(s) à traiter' + (at.avant_depot.length ? ' — pièce expirant avant un dépôt' : (at.echeances.length ? ' — échéance d\'AO' : (at.additifs.length ? ' — additif au DCE' : ' — documents de la société')));
+    var nb = at.avant_depot.length + at.echeances.length + at.additifs.length + bientot.length + recap.length;
+    var sujet = 'MP — ' + nb + ' élément(s) à traiter' + (at.avant_depot.length ? ' — pièce expirant avant un dépôt' : (at.echeances.length ? ' — échéance d\'AO' : (at.additifs.length ? ' — additif au DCE' : (bientot.length ? ' — document de la société qui expire' : ' — documents de la société'))));
     var texte = 'À traiter dans MP au ' + dateFR(at.aujourdhui) + ' (' + nouvelles.length + ' nouveauté(s), marquées *) :\n\n';
     var html = '<div style="font-family:Arial,Helvetica,sans-serif;max-width:720px"><h2>À traiter dans MP au ' + htmlEsc(dateFR(at.aujourdhui)) + '</h2><p>' + nouvelles.length + ' nouveauté(s), marquée(s) « nouveau ». Tout se traite dans MP Manager : Documents de la société, Études d\'AO.</p>';
     for (var s = 0; s < sections.length; s++) {
@@ -1997,7 +2041,7 @@
     dateEclaircissements: dateEclaircissements, ecartsFiche: ecartsFiche, montantFR: montantFR, montantEnLettres: montantEnLettres,
     versionCourante: versionCourante, etatPieceCoffre: etatPieceCoffre, alertesCoffre: alertesCoffre, COFFRE_REGLES: COFFRE_REGLES, RAPPELS_AO_JOURS: RAPPELS_AO_JOURS, regleValidite: regleValidite, validiteDocument: validiteDocument, typeCoffre: typeCoffre,
     propositionsIa: propositionsIa, valeurProposee: valeurProposee, confirmerLectureCoffre: confirmerLectureCoffre, rapprochementCoffre: rapprochementCoffre, motifsVerification: motifsVerification, dossierPret: dossierPret,
-    joursAvantDepot: joursAvantDepot, rappelsEcheance: rappelsEcheance, detecterAdditif: detecterAdditif, marquerARevoir: marquerARevoir, texteAdditif: texteAdditif, aTraiter: aTraiter, courrierDG: courrierDG, NIVEAUX_RAPPEL: NIVEAUX_RAPPEL,
+    joursAvantDepot: joursAvantDepot, rappelsEcheance: rappelsEcheance, rappelsExpiration: rappelsExpiration, seuilsExpiration: seuilsExpiration, seuilsSaisis: seuilsSaisis, joursAvance: joursAvance, COFFRE_RAPPELS_SUIVANTS: COFFRE_RAPPELS_SUIVANTS, detecterAdditif: detecterAdditif, marquerARevoir: marquerARevoir, texteAdditif: texteAdditif, aTraiter: aTraiter, courrierDG: courrierDG, NIVEAUX_RAPPEL: NIVEAUX_RAPPEL,
     COFFRE_RAPPEL_JOURS: COFFRE_RAPPEL_JOURS, LISIBLE_IA: LISIBLE_IA, nomFichierVersion: nomFichierVersion, typesCoffreCompatibles: typesCoffreCompatibles, chercherDocCoffre: chercherDocCoffre,
     modifierDocCoffre: modifierDocCoffre, annulerDocCoffre: annulerDocCoffre, retablirDocCoffre: retablirDocCoffre, annulerVersionCoffre: annulerVersionCoffre, garderSaisieCoffre: garderSaisieCoffre,
     lireReponseCoffre: lireReponseCoffre, appliquerLectureCoffre: appliquerLectureCoffre, ecartsLectureCoffre: ecartsLectureCoffre, libelleChampCoffre: libelleChampCoffre,

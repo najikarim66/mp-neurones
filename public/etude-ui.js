@@ -626,6 +626,7 @@
   /* DG 20/12/2026 : règle de validité par type de document (aucune durée supposée) et seuils des rappels d'échéance. */
   function reglesTable(pa, estDg) {
     var R = pa.coffre_validite || {}, dis = estDg ? '' : ' disabled';
+    var premier = pa.coffre_rappel_jours == null ? M.COFFRE_RAPPEL_JOURS : pa.coffre_rappel_jours;
     var rows = M.COFFRE_TYPES.filter(function (t) { return t.validite !== 'sans_objet'; }).map(function (t) {
       var r = R[t.cle] || {};
       return '<tr data-regle-type="' + t.cle + '"><td>' + e(t.l) + '</td><td><select class="fc" data-regle="' + t.cle + '"' + dis + ' style="font-size:14px"><option value="">Non renseignée (pièce « validité à renseigner »)</option>' +
@@ -634,7 +635,9 @@
     }).join('');
     return '<div style="margin-top:14px;font-size:14px"><b>Validité des documents de la société</b> — règle par type ; aucune durée n\'est supposée : sans règle ni date confirmée, la pièce est « validité à renseigner » (rubrique à traiter) et « à vérifier » dans le dossier d\'un AO.</div>' +
       '<div class="et-tbl" data-regles-validite="1"><table><thead><tr><th>Type de document</th><th>Règle</th><th>Durée (jours)</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
-      '<label style="display:flex;flex-direction:column;gap:3px;font-size:13px;color:var(--charte-encre2);margin-top:8px">Rappels d\'échéance d\'un AO en étude : jours avant le dépôt, du plus lointain au plus proche (inventaire des pièces, pièces obligatoires manquantes, revue finale)<input class="fc" id="ep-rappels-ao" value="' + e((pa.rappels_ao_jours || M.RAPPELS_AO_JOURS).join(', ')) + '"' + dis + ' style="font-size:14px;max-width:200px"></label>';
+      '<label style="display:flex;flex-direction:column;gap:3px;font-size:13px;color:var(--charte-encre2);margin-top:8px">Rappels d\'un document de la société qui expire : jours avant la fin de validité, en plus du premier rappel à ' + e(premier) + ' jours (laisser vide pour garder le premier rappel seul)<input class="fc" id="ep-rappels-exp" value="' + e((pa.coffre_rappels_suivants || M.COFFRE_RAPPELS_SUIVANTS).join(', ')) + '"' + dis + ' style="font-size:14px;max-width:200px"></label>' +
+      '<label style="display:flex;flex-direction:column;gap:3px;font-size:13px;color:var(--charte-encre2);margin-top:8px">Rappels d\'échéance d\'un AO en étude : jours avant le dépôt, du plus lointain au plus proche (inventaire des pièces, pièces obligatoires manquantes, revue finale)<input class="fc" id="ep-rappels-ao" value="' + e((pa.rappels_ao_jours || M.RAPPELS_AO_JOURS).join(', ')) + '"' + dis + ' style="font-size:14px;max-width:200px"></label>' +
+      '<div class="et-note" data-rappels-regle="1">Ces rappels partent par courriel au directeur seul, une fois par document ou appel d\'offres et par seuil. Un rappel qui tombe un samedi ou un dimanche part le vendredi.</div>';
   }
   function htmlParams(p, estDg) {
     var pa = p.params || {};
@@ -1317,6 +1320,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
     var reg = {}, sels = document.querySelectorAll('[data-regle]');
     for (var i = 0; i < sels.length; i++) { var tc = sels[i].getAttribute('data-regle'), jr = document.querySelector('[data-regle-jours="' + tc + '"]'); if (sels[i].value) reg[tc] = { regle: sels[i].value, jours: jr && jr.value ? Number(jr.value) : null }; }
     if (sels.length) body.coffre_validite = reg;
+    var rx = document.getElementById('ep-rappels-exp'); if (rx) body.coffre_rappels_suivants = rx.value.split(/[ ,;]+/).filter(function (x) { return x !== ''; }).map(Number);
     var ra = document.getElementById('ep-rappels-ao'); if (ra) body.rappels_ao_jours = ra.value.split(/[ ,;]+/).filter(function (x) { return x !== ''; }).map(Number);
     api('/api/etude-params', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
       .then(function () { msg('Paramètres de l\'étude enregistrés', true); chargerParams(); }).catch(function (x) { msg('Enregistrement impossible : ' + x.message); });

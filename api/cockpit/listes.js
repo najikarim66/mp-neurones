@@ -112,23 +112,29 @@ function decisions(src, nowMs, lien) {
   var out = { calcule_le: iso(nowMs) }, auj = jourISO(nowMs);
   if (Array.isArray(src.etudes)) {
     /* Chemin 1 — le compteur : les études complètes à venir dont le dossier n'est pas prêt. Chemin 2 — la liste : pièce par pièce. */
-    var total = 0, elements = [];
+    var total = 0, elements = [], desaccord = false;
     src.etudes.forEach(function (e) {
       var dep = MPEtude.dateISO(e.date_limite); if (!e.lignes || (dep && dep < auj)) return;
-      if (!MPEtude.dossierPret(e.lignes).pret) total++;
-      var n = { a_valider: 0, a_signer: 0, a_verifier: 0, a_obtenir: 0, autres: 0 }, bloque = false;
+      /* Message 040 : le total des pièces bloquantes vient de la règle de l'écran (dossierPret), leur liste de la boucle ci-dessous ; en désaccord, rien n'est servi. */
+      var P = MPEtude.dossierPret(e.lignes);
+      if (!P.pret) total++;
+      var n = { a_valider: 0, a_signer: 0, a_verifier: 0, a_obtenir: 0, a_completer: 0, demande_prete: 0, expiree: 0 }, autres = 0, detail = [];
       e.lignes.forEach(function (l) {
-        if (l.etat === 'a_valider') n.a_valider++; else if (l.etat === 'a_signer') n.a_signer++; else if (l.etat === 'a_verifier') n.a_verifier++; else if (l.etat === 'a_obtenir') n.a_obtenir++;
-        var g = (MPEtude.ETATS_LIGNE && MPEtude.ETATS_LIGNE[l.etat] || {}).groupe || 'manquantes';
-        if (g === 'a_verifier' || g === 'manquantes' || g === 'a_completer') bloque = true;
+        var E = MPEtude.ETATS_LIGNE[l.etat] || null, g = (E || {}).groupe || 'manquantes';
+        if (g !== 'a_verifier' && g !== 'manquantes' && g !== 'a_completer') return;
+        if (n.hasOwnProperty(l.etat)) n[l.etat]++; else autres++;
+        detail.push({ piece: texte(l.piece) || 'pièce sans libellé', etat: E ? E.l : 'état non renseigné' });
       });
-      if (!bloque && e.lignes.length) return;
+      if (!detail.length && e.lignes.length) return;
       var t = instant(e.date_limite, e.heure_limite);
       elements.push({ appel_d_offres: texte(e.ref), objet: texte(e.objet), echeance_jour: t ? t.jour : null, echeance_heure: t ? t.heure : null, heures_restantes: t ? Math.floor((t.ms - nowMs) / 3600000) : null,
-        pieces: e.lignes.length, a_valider: n.a_valider, a_signer: n.a_signer, a_verifier: n.a_verifier, a_obtenir: n.a_obtenir, lien: lien.etude(e.veilleId) });
+        pieces: e.lignes.length, a_valider: n.a_valider, a_signer: n.a_signer, a_verifier: n.a_verifier, a_obtenir: n.a_obtenir,
+        a_completer: n.a_completer, demande_prete: n.demande_prete, expirees: n.expiree, autres_bloquantes: autres,
+        pieces_bloquantes: P.bloquantes.length, detail_bloquantes: detail, lien: lien.etude(e.veilleId) });
+      if (P.bloquantes.length !== detail.length) desaccord = true;
     });
     elements.sort(function (a, b) { return (a.heures_restantes == null ? 1e9 : a.heures_restantes) - (b.heures_restantes == null ? 1e9 : b.heures_restantes); });
-    out.dossiers_non_prets = rubrique(total, elements);
+    out.dossiers_non_prets = desaccord ? { illisible: 'pièces bloquantes : total et liste en désaccord, rien n\'est servi plutôt qu\'un nombre faux' } : rubrique(total, elements);
   } else out.dossiers_non_prets = { illisible: raison('études', src.etudes) };
   var c = src.coffre;
   if (c && !illisible(c) && Array.isArray(c.documents)) {

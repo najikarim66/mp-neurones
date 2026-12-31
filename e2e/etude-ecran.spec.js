@@ -359,6 +359,35 @@ test('Étude : le dialogue affiche des boutons d\'ouverture pour les documents c
   expect(l.tronques).toEqual([]);
 });
 
+/* Message 040 (31/12/2026) : seuils des rappels d'expiration, réglables à l'écran par le directeur. */
+for (const [nom, taille] of [['bureau', { width: 1280, height: 900 }], ['téléphone', { width: 390, height: 844 }]]) {
+  test('Paramètres : rappels d\'expiration d\'un document, lus, modifiés, envoyés tels quels (' + nom + ')', async ({ page }) => {
+    await page.setViewportSize(taille);
+    await monter(page);
+    const envois = [];
+    await page.route('**/api/etude-params', (r) => {
+      if (r.request().method() === 'POST') { envois.push(r.request().postDataJSON()); return r.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' }); }
+      return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ params: { coffre_rappel_jours: 30, coffre_rappels_suivants: [7, 3, 1], rappels_ao_jours: [7, 3, 1], coffre_validite: {} }, scores: [], etudes_mois: [] }) });
+    });
+    const monterParams = (dg) => page.evaluate((dg) => { window.S._isDg = dg; window.nav('dashboard'); window.nav('parametres'); }, dg);
+    await monterParams(true);
+    const champ = page.locator('#ep-rappels-exp');
+    await expect(champ).toHaveValue('7, 3, 1');
+    await expect(page.locator('label:has(#ep-rappels-exp)')).toContainText('en plus du premier rappel à 30 jours');
+    await expect(page.locator('[data-rappels-regle]')).toContainText('part le vendredi');
+    const l = await page.evaluate(() => Array.from(document.querySelectorAll('label:has(#ep-rappels-exp), #ep-rappels-exp, [data-rappels-regle]')).map((x) => [parseFloat(getComputedStyle(x).fontSize), x.getBoundingClientRect().right <= window.innerWidth]));
+    expect(l.every((x) => x[0] >= 12 && x[1]), JSON.stringify(l)).toBe(true);
+    if (process.env.CAPTURES) await page.locator('[data-rappels-regle]').scrollIntoViewIfNeeded().then(() => page.screenshot({ path: process.env.CAPTURES + '/m40-' + taille.width + '.png' }));
+    await champ.fill('10; 5 2');
+    await page.locator('button[onclick="etudeEnregistrerParams()"]').click();
+    await expect.poll(() => envois.length).toBe(1);
+    expect(envois[0].coffre_rappels_suivants).toEqual([10, 5, 2]);
+    await monterParams(false);
+    await expect(page.locator('#ep-rappels-exp')).toBeDisabled();
+    await expect(page.locator('button[onclick="etudeEnregistrerParams()"]')).toHaveCount(0);
+  });
+}
+
 test('Tableau de bord : rubrique « à traiter » (coffre, échéance J-4, additif), lisibilité', async ({ page }) => {
   await monter(page);
   await page.evaluate(() => window.nav('dashboard'));

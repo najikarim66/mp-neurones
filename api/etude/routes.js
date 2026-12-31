@@ -63,6 +63,8 @@ const PARAMS_DEFAUT = { id: "etude_params", seuil_pre_etude: 50, pre_etude_activ
   certificats_seuil_lecture_sure: 80, certificats_lot_max_fichiers: 20, certificats_fichier_max_mo: 10,
   /* DG 20/12/2026 : règle de validité par type de document ({ type: { regle, jours } }, vide = « validité à renseigner ») et seuils des rappels d'échéance d'un AO en étude. */
   coffre_validite: {}, rappels_ao_jours: MPEtude.RAPPELS_AO_JOURS.slice(),
+  /* Message 040 (31/12/2026) : rappels suivants d'une pièce qui expire, en plus du premier (coffre_rappel_jours). */
+  coffre_rappels_suivants: MPEtude.COFFRE_RAPPELS_SUIVANTS.slice(),
   /* Fenêtre des échéances du cockpit du directeur (message 032) : 7 jours par défaut, de 1 à 60. */
   cockpit_jours: 7 };
 
@@ -122,7 +124,7 @@ async function calculerATraiter(db, params, coffre) {
     const lignes = et.type === "pre" ? null : (et.pieces || []).map((pc) => MPEtude.ligneDossier(pc, { coffre, dateDepot: dl, aujourdhui: auj, validations: et.validations, regles }));
     etudes.push({ veilleId: et.veilleId, etudeId: et.id, ref: et.ref || (veille && veille.reference_ao) || null, objet: et.objet, date_limite: dl, heure_limite: (fiche && fiche.heure_limite) || (veille && veille.heure_limite) || null, lignes, additif: et.additif || null });
   }
-  return MPEtude.aTraiter({ coffre, etudes, aujourdhui: auj, regles, rappel_jours: params.coffre_rappel_jours, rappels: params.rappels_ao_jours });
+  return MPEtude.aTraiter({ coffre, etudes, aujourdhui: auj, regles, rappel_jours: params.coffre_rappel_jours, rappels: params.rappels_ao_jours, rappels_expiration: params.coffre_rappels_suivants });
 }
 /* Additif au DCE (DG 20/12/2026) : la veille a re-téléchargé le DCE (autre blob) après l'étude → fichiers comparés par nom et taille, éléments de l'étude
  * cités dans un fichier modifié ou retiré marqués « à revoir ». Un AO par tick ; au-delà de 60 Mo la comparaison n'est pas faite et c'est dit. */
@@ -522,7 +524,7 @@ async function tick(db, context) {
     let journal = null;
     try { journal = (await cfg.item("coffre_alerte_journal", "coffre_alerte_journal").read()).resource; } catch (e) { journal = null; }
     journal = journal || { id: "coffre_alerte_journal", envoyes: {} };
-    const courrier = MPEtude.courrierDG(at, journal, { rappel_jours: params.coffre_rappel_jours });
+    const courrier = MPEtude.courrierDG(at, journal);
     if (courrier) {
       const Cc = await conteneurFiches(db, C_COURRIERS);
       const le = maintenantISO(), id = "courrier_" + Date.now().toString(36);
@@ -1240,6 +1242,11 @@ module.exports = async function routesEtude(fn, context, req, outils) {
         }
         if (b.cockpit_jours != null && b.cockpit_jours !== "") { const nc = num(b.cockpit_jours, 1, 60); if (nc == null) { json(400, { error: "Fenêtre des échéances du cockpit entre 1 et 60 jours" }); return true; } maj.cockpit_jours = Math.round(nc); }
         if (b.coffre_rappel_jours != null && b.coffre_rappel_jours !== "") { const n = num(b.coffre_rappel_jours, 1, 365); if (n == null) { json(400, { error: "Rappel de renouvellement entre 1 et 365 jours" }); return true; } maj.coffre_rappel_jours = Math.round(n); }
+        if (Array.isArray(b.coffre_rappels_suivants)) {
+          const s = MPEtude.seuilsSaisis(b.coffre_rappels_suivants, 0, 365);
+          if (!s) { json(400, { error: "Rappels d'expiration d'un document : des nombres entiers de jours entre 0 et 365, séparés par des virgules" }); return true; }
+          maj.coffre_rappels_suivants = s;
+        }
         if (typeof b.coffre_analyse_ia === "boolean") maj.coffre_analyse_ia = b.coffre_analyse_ia;
         /* DG 20/12/2026 : règle de validité par type (document | duree + jours | sans_expiration ; vide = à renseigner) et seuils des rappels J-x. */
         if (b.coffre_validite && typeof b.coffre_validite === "object") {

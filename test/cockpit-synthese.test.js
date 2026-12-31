@@ -214,7 +214,7 @@ var deps = { etudesPretes: function (db) { return db.container('mp_etudes_ao').i
   eq('en-tête en casse majuscule accepté', bonMaj.status, 200);
 
   console.log('\n=== Message 032 (24/12/2026) : les LISTES du cockpit — chaque compteur égal à sa liste, par deux chemins de calcul ===');
-  var LS = require('../api/cockpit/listes.js');
+  var LS = require('../api/cockpit/listes.js'), MPEtudeT = require('../api/etude-calc.js');
   var srcL = Object.assign({}, src, { echec_veille: null, etudes: etudes.map(function (e, i) { return Object.assign({ veilleId: 'veille_' + i, objet: 'Objet de l\'appel d\'offres ' + i }, e); }),
     veille: veille.map(function (v, i) { return Object.assign({ date_premiere_decouverte: i === 0 ? '2026-12-18T14:03:00Z' : '2026-12-01T08:00:00Z' }, v); }) });
   var L = LS.listes(srcL, NOW, {}), S1 = S.synthese(srcL, NOW);
@@ -226,6 +226,18 @@ var deps = { etudesPretes: function (db) { return db.container('mp_etudes_ao').i
   eq('cautions : à demander à la banque, demandées au client, libérées sans accusé — synthèse = listes', [L.cautions.a_demander_a_la_banque.total, L.cautions.mainlevee_demandee_au_client.total, L.cautions.liberees_sans_accuse.total], [S1.echeances.cautions.mainleveeBanque, S1.echeances.cautions.mainleveeClient, S1.echeances.cautions.libereesSansAccuse]);
   var somme = function (k) { return L.decisions.dossiers_non_prets.elements.reduce(function (n, e) { return n + e[k]; }, 0); };
   eq('décisions : à valider, à signer, à vérifier, à obtenir — synthèse = somme des dossiers listés', [somme('a_valider'), somme('a_signer'), somme('a_verifier'), somme('a_obtenir')], [S1.decisions.aValider, S1.decisions.aSigner, S1.decisions.aVerifier, S1.decisions.aObtenir]);
+  /* Message 040 (31/12/2026) : le total exact des pièces bloquantes et leur nom. */
+  var LE = Object.keys(MPEtudeT.ETATS_LIGNE).map(function (k) { return { piece: 'Pièce ' + k, etat: k }; });
+  var D40 = LS.listes(Object.assign({}, srcL, { etudes: [{ type: 'complete', ref: 'AO-40', veilleId: 'v40', date_limite: '2026-12-29', heure_limite: '10:00', lignes: LE }] }), NOW, {}), E40 = D40.decisions.dossiers_non_prets.elements[0];
+  eq('un état de chaque : le total compte tous les états bloquants, chacun nommé avec son état en mots', [E40.pieces_bloquantes, E40.detail_bloquantes.map(function (x) { return x.piece; })], [7, ['a_valider', 'a_completer', 'a_signer', 'demande_prete', 'a_verifier', 'expiree', 'a_obtenir'].map(function (k) { return 'Pièce ' + k; })]);
+  eq('somme des états = total : aucune pièce bloquante hors décompte', E40.a_valider + E40.a_signer + E40.a_verifier + E40.a_obtenir + E40.a_completer + E40.demande_prete + E40.expirees, E40.pieces_bloquantes);
+  eq('même nombre que le bloc des dépôts', E40.pieces_bloquantes, D40.depots_en_etude.elements[0].pieces_bloquantes);
+  check('un état se dit en mots, jamais par son code', E40.detail_bloquantes.every(function (x) { return x.etat && !/_/.test(x.etat) && Object.keys(x).join() === 'piece,etat'; }), JSON.stringify(E40.detail_bloquantes));
+  /* PIÈGE : le nom servi est celui de la pièce DEMANDÉE par le règlement ; ni le document du coffre, ni ses motifs, ni qui a validé ne sortent. */
+  var LP = [{ piece: 'Relevé d\'identité bancaire', etat: 'a_verifier', libelle: 'RIB BANQUE POPULAIRE', motifs: ['lu : EL AMRANI'], coffre: { id: 'k_9', nom_fichier: 'rib-attijariwafa.pdf' }, validation: { par: 'x@y.ma' } }];
+  var DP = LS.listes(Object.assign({}, srcL, { etudes: [{ type: 'complete', ref: 'A', veilleId: 'v', date_limite: '2026-12-29', lignes: LP }] }), NOW, {}).decisions.dossiers_non_prets;
+  check('PIÈGE : rien du document du coffre ne sort avec le nom de la pièce', DP.elements[0].detail_bloquantes[0].piece === 'Relevé d\'identité bancaire' && !/POPULAIRE|AMRANI|attijariwafa|k_9|x@y/.test(JSON.stringify(DP)) && LS.sansInterdit(DP), JSON.stringify(DP));
+  eq('état inconnu : bloquant, nommé, compté à part — jamais perdu', (function () { var x = LS.listes(Object.assign({}, srcL, { etudes: [{ type: 'complete', ref: 'A', veilleId: 'v', date_limite: '2026-12-29', lignes: [{ piece: 'Z', etat: 'nouvel_etat' }] }] }), NOW, {}).decisions.dossiers_non_prets.elements[0]; return [x.pieces_bloquantes, x.autres_bloquantes, x.detail_bloquantes[0].etat]; })(), [1, 1, 'état non renseigné']);
   eq('propositions de l\'IA à confirmer — synthèse = liste', L.decisions.propositions_a_confirmer.total, S1.decisions.propositionsIA);
   eq('dépôts en étude dans 7 jours : l\'étude du 26/12 à 10:00 (96 heures) ; l\'échue et celle du 05/01 hors fenêtre', [L.depots_en_etude.total, L.depots_en_etude.elements[0].appel_d_offres, L.depots_en_etude.elements[0].echeance_jour, L.depots_en_etude.elements[0].echeance_heure, L.depots_en_etude.elements[0].heures_restantes, L.depots_en_etude.fenetre_jours], [1, 'AO-77/2026', '2026-12-26', '10:00', 96, 7]);
   /* PIÈGES de l'heure : à l'heure près. */

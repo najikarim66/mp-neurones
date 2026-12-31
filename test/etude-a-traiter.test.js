@@ -39,6 +39,48 @@ check('J-8 : rien ; dépôt passé : rien ; pré-étude (sans dossier) : rien', 
 check('seuils en paramètre [2, 10] : J-6 inventaire (10), J-1 revue finale (2) ; défaut 7, 3, 1', M.rappelsEcheance([et('a', '2026-12-26', lignes)], auj, [2, 10])[0].seuil === 10 && M.rappelsEcheance([et('a', '2026-12-21', lignes)], auj, [2, 10])[0].niveau === 'revue_finale' && M.RAPPELS_AO_JOURS.join() === '7,3,1');
 check('clé unique par AO et seuil', r7[0].cle === 'echeance:a:7' && r3[0].cle === 'echeance:a:3');
 
+console.log('\n=== Message 040 (31/12/2026) : un rappel qui tombe un samedi ou un dimanche part le vendredi ===');
+/* 18/12/2026 = vendredi, 19 = samedi, 20 = dimanche, 21 = lundi. */
+var ven = '2026-12-18', jeu = '2026-12-17', lun = '2026-12-21';
+var rap = function (dl, a, s) { return M.rappelsEcheance([et('a', dl, lignes2)], a, s || [7, 3, 1])[0] || null; };
+check('repère du calendrier : le 18/12/2026 est bien un vendredi', new Date(ven + 'T00:00:00Z').getUTCDay() === 5);
+var rs = rap('2026-12-26', ven);
+check('J-7 un samedi (dépôt le 26) : part le vendredi, et le titre garde le nombre de jours réel (J-8)', rs && rs.seuil === 7 && rs.jours === 8 && /^J-8 — /.test(rs.titre), JSON.stringify(rs));
+check('J-7 un dimanche (dépôt le 27) : part le vendredi (J-9)', rap('2026-12-27', ven) && rap('2026-12-27', ven).jours === 9);
+check('J-7 un lundi (dépôt le 28) : rien le vendredi, rappel le lundi', rap('2026-12-28', ven) === null && rap('2026-12-28', lun).seuil === 7);
+check('le jeudi n\'avance rien : J-7 du samedi pas encore parti', rap('2026-12-26', jeu) === null);
+check('dépôt le mardi 22 : J-3 (samedi) part le vendredi, J-1 (lundi) reste au lundi', rap('2026-12-22', ven).seuil === 3 && rap('2026-12-22', lun).seuil === 1);
+check('dépôt le lundi 21 : J-1 (dimanche) part le vendredi, en revue finale', rap('2026-12-21', ven).seuil === 1 && rap('2026-12-21', ven).niveau === 'revue_finale' && rap('2026-12-21', ven).jours === 3);
+
+console.log('\n=== Message 040 : rappels d\'expiration d\'une pièce, une fois par pièce et par seuil ===');
+var pc = function (val, x) { return [Object.assign({ id: 'p1', type: 'cnss', libelle: 'CNSS', versions: [{ v: 2, date_validite: val, date_validite_source: 'saisie' }] }, x || {})]; };
+var rp = function (val, a, prem, suiv, x) { return M.rappelsExpiration(pc(val, x), a, prem == null ? 30 : prem, suiv === undefined ? [7, 3, 1] : suiv, {}); };
+var mar = '2026-12-15'; /* mardi */
+check('seuils par défaut : 30 puis 7, 3, 1', M.COFFRE_RAPPELS_SUIVANTS.join() === '7,3,1' && M.seuilsExpiration(30, null).join() === '30,7,3,1');
+check('seuils réglés : réunis, triés, sans doublon ; liste vide = le premier rappel seul', M.seuilsExpiration(10, [5, 10, 2]).join() === '10,5,2' && M.seuilsExpiration(30, []).join() === '30');
+check('seuils saisis à l\'écran : un nombre faux est REFUSÉ, jamais écarté en silence ; vide accepté', M.seuilsSaisis([1, 7, 3, 7], 0, 365).join() === '7,3,1' && M.seuilsSaisis([7, NaN], 0, 365) === null && M.seuilsSaisis([7, null], 0, 365) === null && M.seuilsSaisis([2.5], 0, 365) === null && M.seuilsSaisis([366], 0, 365) === null && M.seuilsSaisis([], 0, 365).length === 0);
+check('31 jours un mardi : rien ; 30 jours : seuil 30 ; 8 jours : encore 30 ; 7, 3, 1 : leur seuil ; le jour même : 1', rp('2027-01-15', mar).length === 0 && [['2027-01-14', 30], ['2026-12-23', 30], ['2026-12-22', 7], ['2026-12-18', 3], ['2026-12-16', 1], ['2026-12-15', 1]].every(function (x) { var r = rp(x[0], mar); return r.length === 1 && r[0].seuil === x[1]; }));
+check('pièce déjà expirée, archivée ou sans date : aucun rappel d\'expiration', rp('2026-12-14', mar).length === 0 && rp('2026-12-16', mar, 30, [7], { archive: true }).length === 0 && M.rappelsExpiration([{ id: 's', type: 'statuts', versions: [{ v: 1 }] }], mar, 30, [7], {}).length === 0);
+check('week-end : 30 jours un samedi et 7 jours un dimanche partent le vendredi, avec les jours réels', rp('2027-01-18', ven)[0].seuil === 30 && rp('2027-01-18', ven)[0].jours === 31 && rp('2026-12-27', ven)[0].seuil === 7 && rp('2026-12-27', ven)[0].jours === 9);
+check('week-end : 30 jours un lundi ne part pas le vendredi', rp('2027-01-20', ven).length === 0 && rp('2027-01-20', lun)[0].seuil === 30);
+check('texte : pièce, date et jours restants, rien d\'autre', rp('2026-12-22', mar)[0].texte === 'CNSS expire le 22/12/2026, dans 7 jours : demander la nouvelle' && /, demain :/.test(rp('2026-12-16', mar)[0].texte) && /, aujourd'hui :/.test(rp('2026-12-15', mar)[0].texte), JSON.stringify(rp('2026-12-22', mar)));
+/* Une vie entière : un passage par jour ouvré, du 01/11/2026 au lendemain de l'expiration ; combien de courriels, et quels jours ? */
+function vie(val, docs) {
+  var j = { envoyes: {} }, env = [];
+  for (var d = '2026-11-02'; d <= M.ajouterJours(val, 1); d = M.ajouterJours(d, 1)) {
+    var dow = new Date(d + 'T00:00:00Z').getUTCDay(); if (dow === 0 || dow === 6) continue;
+    for (var p = 0; p < 2; p++) { /* deux passages par jour */
+      var c = M.courrierDG(M.aTraiter({ coffre: docs || pc(val), etudes: [], aujourdhui: d, rappel_jours: 30, rappels_expiration: [7, 3, 1] }), j, { rappel_jours: 30 });
+      if (c) { env.push([d, c.cles]); c.cles.forEach(function (k) { j.envoyes[k] = d; }); }
+    }
+  }
+  return env;
+}
+var v1 = vie('2026-12-23'), exp1 = v1.filter(function (x) { return /^expiration:/.test(x[1][0]); });
+check('PIÈGE vie entière (expire le mercredi 23/12) : 4 courriels et pas un de plus avant l\'expiration — 23/11, 16/12, 18/12 (J-3 tombe le dimanche), 22/12', exp1.map(function (x) { return x[0]; }).join() === '2026-11-23,2026-12-16,2026-12-18,2026-12-22' && v1.length === 5 && v1[4][0] === '2026-12-24', JSON.stringify(v1));
+check('PIÈGE : aucun courriel un samedi ni un dimanche, aucune clé en double', (function () { var k = []; v1.forEach(function (x) { k = k.concat(x[1]); }); return k.length === k.filter(function (x, i) { return k.indexOf(x) === i; }).length; })());
+check('nouvelle version ou date corrigée : ses propres rappels', rp('2026-12-22', mar)[0].cle !== M.rappelsExpiration([{ id: 'p1', type: 'cnss', versions: [{ v: 3, date_validite: '2026-12-22', date_validite_source: 'saisie' }] }], mar, 30, [7], {})[0].cle && rp('2026-12-22', mar)[0].cle !== rp('2026-12-21', mar)[0].cle);
+
 console.log('\n=== Additif au DCE ===');
 var anciens = [{ fichier: 'DCE/RC.pdf', taille: 100 }, { fichier: 'DCE/CPS.pdf', taille: 200 }, { fichier: 'DCE/Plan.dwg', taille: 300 }];
 var nouveaux = [{ fichier: 'DCE v2/RC.pdf', taille: 100 }, { fichier: 'DCE v2/CPS.pdf', taille: 250 }, { fichier: 'DCE v2/Additif 1.pdf', taille: 50 }];
@@ -64,22 +106,22 @@ check('échéance J-5 présente ; additif présent (3 à revoir) ; total 5', at.
 
 console.log('\n=== Courrier au DG ===');
 var c1 = M.courrierDG(at, { envoyes: {} }, { rappel_jours: 30 });
-check('4 clés nouvelles : avant dépôt, échéance, additif, récapitulatif de la semaine 52', c1 && c1.cles.length === 4 && c1.cles.some(function (k) { return /^recap:2026-S52:/.test(k); }), JSON.stringify(c1 && c1.cles));
+check('5 clés nouvelles : avant dépôt, échéance, additif, expiration de la CNSS (seuil 3), récapitulatif de la semaine 52', c1 && c1.cles.length === 5 && c1.cles.some(function (k) { return /^expiration:c1:v1:2026-12-24:3$/.test(k); }) && c1.cles.some(function (k) { return /^recap:2026-S52:/.test(k); }), JSON.stringify(c1 && c1.cles));
 check('sujet : nombre d\'éléments et la pièce expirant avant un dépôt', /MP — 5 élément\(s\) à traiter — pièce expirant avant un dépôt/.test(c1.sujet), c1.sujet);
-check('texte : 4 sections, nouveautés marquées *, aucun HTML', /PIÈCES DU COFFRE QUI EXPIRENT AVANT UN DÉPÔT/.test(c1.texte) && /ÉCHÉANCES DES AO EN ÉTUDE/.test(c1.texte) && /ADDITIFS AU DCE/.test(c1.texte) && /DOCUMENTS DE LA SOCIÉTÉ/.test(c1.texte) && /\* CNSS expire le 24\/12\/2026/.test(c1.texte) && c1.texte.indexOf('<') < 0, c1.texte);
+check('texte : 5 sections, nouveautés marquées *, aucun HTML', /DOCUMENTS DE LA SOCIÉTÉ QUI EXPIRENT BIENTÔT/.test(c1.texte) && /PIÈCES DU COFFRE QUI EXPIRENT AVANT UN DÉPÔT/.test(c1.texte) && /ÉCHÉANCES DES AO EN ÉTUDE/.test(c1.texte) && /ADDITIFS AU DCE/.test(c1.texte) && /DOCUMENTS DE LA SOCIÉTÉ/.test(c1.texte) && /\* CNSS expire le 24\/12\/2026/.test(c1.texte) && c1.texte.indexOf('<') < 0, c1.texte);
 check('HTML : titre, marque « nouveau », mention DG seul, texte échappé', /<h2[^>]*>À traiter dans MP au 21\/12\/2026/.test(c1.html) && /nouveau<\/b>/.test(c1.html) && /au DG seul/.test(c1.html) && c1.html.indexOf('<script') < 0);
 var journal = { envoyes: {} }; c1.cles.forEach(function (k) { journal.envoyes[k] = '2026-12-21'; });
 check('tout déjà envoyé : aucun courrier', M.courrierDG(at, journal, {}) === null);
 var at2 = M.aTraiter({ coffre: coffre, etudes: [{ veilleId: 'a', ref: 'AO a', date_limite: '2026-12-26', lignes: lignesEt }], aujourdhui: '2026-12-24', rappel_jours: 30, rappels: [7, 3, 1] });
 var c2 = M.courrierDG(at2, journal, {});
-check('J-2, même semaine : seul le rappel « seuil 3 » est nouveau, le récapitulatif inchangé ne repart pas, mais le courrier reprend tout l\'état (4 éléments)', c2 && c2.cles.length === 1 && c2.cles[0] === 'echeance:a:3' && /DOCUMENTS DE LA SOCIÉTÉ/.test(c2.texte) && c2.nb_total === 4, JSON.stringify(c2 && { cles: c2.cles, total: c2.nb_total }));
+check('J-2, même semaine : nouveaux = rappel de dépôt « seuil 3 » et expiration « seuil 1 » ; le récapitulatif inchangé ne repart pas, le courrier reprend tout l\'état (4 éléments)', c2 && c2.cles.length === 2 && c2.cles.indexOf('echeance:a:3') >= 0 && c2.cles.indexOf('expiration:c1:v1:2026-12-24:1') >= 0 && /DOCUMENTS DE LA SOCIÉTÉ/.test(c2.texte) && c2.nb_total === 4, JSON.stringify(c2 && { cles: c2.cles, total: c2.nb_total }));
 var at3 = M.aTraiter({ coffre: coffre, etudes: [], aujourdhui: '2026-12-28', rappel_jours: 30 });
 check('semaine suivante, coffre inchangé : récapitulatif renvoyé (clé de semaine 53)', M.courrierDG(at3, journal, {}).cles[0].indexOf('recap:2026-S53:') === 0);
 check('rien à traiter : aucun courrier', M.courrierDG({ coffre: [], echeances: [], avant_depot: [], additifs: [], aujourdhui: auj }, {}, {}) === null);
 
 console.log('\n=== Paramètres et chemin réel (fausse base, aucun réseau) ===');
 var RA = R._interne;
-check('paramètres par défaut : aucune règle de validité (rien de supposé), rappels 7, 3, 1', JSON.stringify(RA.PARAMS_DEFAUT.coffre_validite) === '{}' && RA.PARAMS_DEFAUT.rappels_ao_jours.join() === '7,3,1');
+check('paramètres par défaut : aucune règle de validité (rien de supposé), rappels 7, 3, 1 (dépôts et pièces)', JSON.stringify(RA.PARAMS_DEFAUT.coffre_validite) === '{}' && RA.PARAMS_DEFAUT.coffre_rappels_suivants.join() === '7,3,1' && RA.PARAMS_DEFAUT.rappels_ao_jours.join() === '7,3,1');
 function fauxDb(data) {
   return { container: function (nom) {
     var docs = data[nom] || [];
